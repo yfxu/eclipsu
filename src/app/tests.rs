@@ -1,0 +1,1161 @@
+//! Drives the whole window with simulated input, without a display.
+
+use super::*;
+use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, pos2};
+
+const MAP: &str = "osu file format v14\n\n[Editor]\nBeatDivisor: 4\nGridSize: 4\n\n[Difficulty]\n\
+CircleSize:4\nApproachRate:9\nSliderMultiplier:1\n\n[TimingPoints]\n0,400,4,2,1,60,1,0\n\n[HitObjects]\n\
+100,100,1000,5,0,0:0:0:0:\n200,200,1200,1,0,0:0:0:0:\n";
+
+struct Window {
+    app: App,
+    ctx: egui::Context,
+    modifiers: Modifiers,
+    time: f64,
+    size: egui::Vec2,
+}
+
+impl Window {
+    fn new() -> Self {
+        let mut app = App::with_renderer(None);
+        let map = osu_core::beatmap::Beatmap::parse(MAP.as_bytes()).unwrap();
+        app.editor = Some(Editor::new(map, "/nonexistent/map.osu".into()));
+        let mut window = Self {
+            app,
+            ctx: egui::Context::default(),
+            modifiers: Modifiers::NONE,
+            time: 0.0,
+            size: egui::vec2(1200.0, 800.0),
+        };
+        window.frame(vec![]);
+        window.frame(vec![]);
+        window
+    }
+
+    fn frame(&mut self, mut events: Vec<Event>) {
+        events.insert(0, Event::ModifiersChanged(self.modifiers));
+        self.time += 1.0 / 60.0;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        let mut output = self.ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+    }
+
+    /// Where a text is drawn first.
+    fn text_position(&mut self, text: &str) -> Pos2 {
+        self.text_positions(text)[0]
+    }
+
+    /// Where a text is drawn last, which is on top of the others.
+    fn last_text_position(&mut self, text: &str) -> Pos2 {
+        *self.text_positions(text).last().unwrap()
+    }
+
+    fn text_positions(&mut self, text: &str) -> Vec<Pos2> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)),
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        let mut output = self.ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let (mut seen, mut found) = (vec![], vec![]);
+        for s in &output.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                if t.galley.text() == text {
+                    found.push(t.visual_bounding_rect().center());
+                }
+                seen.push(t.galley.text().to_string());
+            }
+        }
+        assert!(!found.is_empty(), "{text:?} not in {seen:?}");
+        found
+    }
+
+    fn key(&mut self, modifiers: Modifiers, key: Key) {
+        self.modifiers = modifiers;
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }]);
+        }
+        self.modifiers = Modifiers::NONE;
+    }
+
+    /// Screen position of a playfield point.
+    fn at(&self, x: i32, y: i32) -> Pos2 {
+        View::fit(self.app.playfield_area).to_screen(Vec2::new(x as f32, y as f32))
+    }
+
+    fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
+        let modifiers = self.modifiers;
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![Event::PointerButton { pos, button, pressed, modifiers }]);
+    }
+
+    fn click(&mut self, x: i32, y: i32, button: PointerButton) {
+        let pos = self.at(x, y);
+        self.button(pos, button, true);
+        self.button(pos, button, false);
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.button(from, PointerButton::Primary, true);
+        self.button(to, PointerButton::Primary, false);
+    }
+
+    fn wheel(&mut self, y: f32) {
+        self.frame(vec![Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: self.modifiers,
+        }]);
+    }
+
+    fn editor(&mut self) -> &mut Editor {
+        self.app.editor.as_mut().unwrap()
+    }
+
+    fn lines(&mut self) -> Vec<String> {
+        self.editor().map().objects.iter().map(|o| o.to_line()).collect()
+    }
+}
+
+/// Selects the slider at 100,300 -> 200,300 and shows it with its control points.
+fn window_with_slider() -> Window {
+    let mut w = Window::new();
+    w.editor().place_slider(Point::new(100, 300), &[Point::new(200, 300)], 1000, false);
+    w.click(150, 300, LEFT);
+    assert!(w.editor().active_slider().is_some());
+    // Later clicks must not count as a double click with this one.
+    w.time += 1.0;
+    w
+}
+
+impl Window {
+    fn slider(&mut self) -> String {
+        let lines = self.lines();
+        lines.into_iter().find(|l| l.starts_with("100,300,")).unwrap_or_default()
+    }
+
+    fn drag_field(&mut self, from: (i32, i32), to: (i32, i32)) {
+        let (from, to) = (self.at(from.0, from.1), self.at(to.0, to.1));
+        self.drag(from, to);
+        self.time += 1.0;
+    }
+
+    /// Presses the paste shortcut as the window system reports it.
+    fn paste(&mut self, text: &str) {
+        self.frame(vec![Event::Paste(text.into())]);
+        self.release_paste();
+    }
+
+    fn release_paste(&mut self) {
+        let modifiers = Modifiers::CTRL;
+        self.frame(vec![Event::Key {
+            key: Key::V,
+            physical_key: Some(Key::V),
+            pressed: false,
+            repeat: false,
+            modifiers,
+        }]);
+    }
+}
+
+#[test]
+fn edits_control_points_with_the_mouse() {
+    let mut w = window_with_slider();
+    w.drag_field((200, 300), (230, 300));
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|232:300,1,125");
+
+    // Ctrl and drag on the body adds a point and moves it.
+    w.modifiers = Modifiers::CTRL;
+    w.drag_field((160, 300), (160, 260));
+    w.modifiers = NONE;
+    assert!(w.slider().starts_with("100,300,1000,2,0,P|160:260|232:300,1,"), "{}", w.slider());
+
+    w.click(160, 260, LEFT);
+    w.click(160, 260, LEFT);
+    assert!(w.slider().contains("B|160:260|160:260|232:300"), "double click makes it red: {}", w.slider());
+    w.time += 1.0;
+    w.modifiers = Modifiers::CTRL;
+    w.click(160, 260, LEFT);
+    w.modifiers = NONE;
+    assert!(w.slider().contains("P|160:260|232:300"), "ctrl+click makes it white: {}", w.slider());
+
+    w.click(160, 260, RIGHT);
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|232:300,1,125");
+    w.click(232, 300, RIGHT);
+    assert_eq!(w.slider(), "", "removing the last point deletes the slider");
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|232:300,1,125");
+}
+
+#[test]
+fn dragging_the_head_or_body_moves_the_whole_slider() {
+    let mut w = window_with_slider();
+    w.drag_field((100, 300), (140, 300));
+    w.drag_field((180, 300), (140, 300));
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|200:300,1,100");
+    assert!(w.editor().undo() && w.editor().undo());
+}
+
+#[test]
+fn a_shortcut_cancels_an_unfinished_control_point_drag() {
+    let mut w = window_with_slider();
+    let before = w.lines();
+    let (from, to) = (w.at(200, 300), w.at(300, 200));
+    w.button(from, LEFT, true);
+    w.frame(vec![Event::PointerMoved(to)]);
+    assert!(w.app.preview.is_some());
+    assert_eq!(w.lines(), before, "nothing changes until the button is released");
+    w.key(NONE, Key::Escape);
+    w.button(to, LEFT, false);
+    assert_eq!(w.lines(), before);
+}
+
+#[test]
+fn locked_sliders_keep_their_control_points() {
+    let mut w = window_with_slider();
+    w.key(NONE, Key::L);
+    let before = w.lines();
+    w.drag_field((200, 300), (230, 300));
+    w.click(200, 300, RIGHT);
+    w.modifiers = Modifiers::CTRL;
+    w.click(150, 300, LEFT);
+    assert_eq!(w.lines(), before);
+}
+
+#[test]
+fn dragging_the_end_on_the_timeline_adds_repeats() {
+    let mut w = window_with_slider();
+    // Without the overlapping circles.
+    w.editor().select_in_time(0.0, 5000.0, false);
+    let slider = w.editor().map().objects.iter().find(|o| o.is_slider()).unwrap().id;
+    w.editor().toggle_selected(slider);
+    w.editor().delete_selection();
+
+    // The slider lasts 400 ms from the playhead.
+    let end = |w: &Window, ms: f32| w.app.timeline_area.center() + egui::vec2(ms * w.app.zoom, 0.0);
+    let (from, to) = (end(&w, 400.0), end(&w, 1190.0));
+    w.drag(from, to);
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|200:300,3,100");
+    w.modifiers = Modifiers::SHIFT;
+    let (from, to) = (end(&w, 1200.0), end(&w, 890.0));
+    w.drag(from, to);
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|200:300,3,75");
+}
+
+#[test]
+fn copies_cuts_and_pastes() {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Copy]);
+    let text = w.app.copied.text.clone();
+    assert_eq!(text, "00:01:000 (1,2) - ");
+    w.editor().seek(3000.0);
+    w.paste(&text);
+    assert_eq!(w.lines()[2..], ["100,100,3000,5,0,0:0:0:0:", "200,200,3200,1,0,0:0:0:0:"]);
+
+    w.frame(vec![Event::Cut]);
+    assert_eq!(w.lines().len(), 2);
+    // Unrelated text on the clipboard does not get in the way.
+    w.paste("https://example.com");
+    assert_eq!(w.lines().len(), 4);
+
+    // A timestamp from elsewhere is looked up instead.
+    w.paste("00:01:200 (2) - this one");
+    assert_eq!((w.lines().len(), w.editor().time), (4, 1200.0));
+    assert_eq!(w.editor().selected_objects().map(|o| o.time).collect::<Vec<_>>(), [1200]);
+}
+
+#[test]
+fn holding_the_paste_shortcut_pastes_once() {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Copy]);
+    for _ in 0..5 {
+        w.frame(vec![Event::Paste("x".into())]);
+    }
+    assert_eq!(w.lines().len(), 4);
+    w.release_paste();
+    w.paste("x");
+    assert_eq!(w.lines().len(), 6);
+}
+
+#[test]
+fn copied_objects_survive_changing_the_difficulty() {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Copy]);
+    let dir = std::env::temp_dir().join(format!("osu-editor-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("other.osu");
+    std::fs::write(&file, "osu file format v14\n\n[TimingPoints]\n0,400,4,2,1,60,1,0\n").unwrap();
+    w.app.load(&file);
+    std::fs::remove_dir_all(&dir).unwrap();
+    w.paste("00:01:000 (1,2) - ");
+    assert_eq!(w.lines(), ["100,100,0,5,0,0:0:0:0:", "200,200,200,1,0,0:0:0:0:"]);
+}
+
+use PointerButton::{Primary as LEFT, Secondary as RIGHT};
+const NONE: Modifiers = Modifiers::NONE;
+
+#[test]
+fn places_a_circle_with_new_combo_on_the_grid() {
+    let mut w = Window::new();
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Num2);
+    w.click(50, 50, RIGHT);
+    w.click(301, 99, LEFT);
+    w.click(400, 99, LEFT);
+    assert_eq!(w.lines()[2..], ["300,100,2000,5,0,0:0:0:0:", "400,100,2000,1,0,0:0:0:0:"]);
+}
+
+#[test]
+fn places_a_slider_and_undoes_it() {
+    let mut w = Window::new();
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Num3);
+    w.click(100, 300, LEFT);
+    w.click(200, 300, LEFT);
+    w.click(200, 300, LEFT);
+    w.click(200, 380, RIGHT);
+    assert_eq!(w.lines()[2], "100,300,2000,2,0,B|200:300|200:300|200:380,1,175");
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.lines().len(), 2);
+    w.key(Modifiers::CTRL, Key::Y);
+    assert_eq!(w.lines().len(), 3);
+}
+
+#[test]
+fn places_a_spinner_between_two_times() {
+    let mut w = Window::new();
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Num4);
+    w.click(256, 192, LEFT);
+    w.click(256, 192, RIGHT);
+    assert_eq!(w.lines().len(), 2, "no spinner without a duration");
+    w.wheel(-4.0);
+    w.click(256, 192, RIGHT);
+    assert_eq!(w.lines()[2], "256,192,2000,12,0,2400,0:0:0:0:");
+}
+
+#[test]
+fn selects_moves_and_deletes_with_the_mouse() {
+    let mut w = Window::new();
+    w.editor().seek(1000.0);
+    let (from, to) = (w.at(103, 98), w.at(153, 98));
+    w.drag(from, to);
+    assert_eq!(w.lines()[0], "152,100,1000,5,0,0:0:0:0:");
+    assert_eq!(w.editor().selection().len(), 1);
+
+    let (from, to) = (w.at(10, 10), w.at(500, 380));
+    w.drag(from, to);
+    assert_eq!(w.editor().selection().len(), 2, "box selection");
+
+    w.click(152, 100, RIGHT);
+    assert_eq!(w.lines(), ["200,200,1200,1,0,0:0:0:0:"]);
+}
+
+#[test]
+fn a_plain_click_never_moves_an_object() {
+    let mut w = Window::new();
+    let before = w.lines();
+    w.click(105, 97, LEFT);
+    assert_eq!(w.lines(), before);
+    assert!(!w.editor().is_dirty());
+}
+
+#[test]
+fn locked_notes_cannot_be_moved() {
+    let mut w = Window::new();
+    let before = w.lines();
+    w.key(NONE, Key::L);
+    let (from, to) = (w.at(100, 100), w.at(200, 100));
+    w.drag(from, to);
+    w.key(Modifiers::CTRL, Key::ArrowRight);
+    w.key(NONE, Key::K);
+    assert_eq!(w.lines(), before);
+}
+
+#[test]
+fn seeks_with_wheel_and_keys() {
+    let mut w = Window::new();
+    let mut check = |expected: f64, act: fn(&mut Window)| {
+        act(&mut w);
+        assert_eq!(w.editor().time, expected);
+    };
+    check(1100.0, |w| w.wheel(-1.0));
+    check(1000.0, |w| w.wheel(1.0));
+    check(1400.0, |w| w.key(Modifiers::SHIFT, Key::ArrowRight));
+    check(1000.0, |w| w.key(NONE, Key::Z));
+    check(1200.0, |w| w.key(NONE, Key::V));
+}
+
+#[test]
+fn nudges_selection_in_space_and_time() {
+    let mut w = Window::new();
+    w.click(100, 100, LEFT);
+    w.key(Modifiers::CTRL, Key::ArrowLeft);
+    w.key(NONE, Key::K);
+    w.key(NONE, Key::Q);
+    assert_eq!(w.lines()[0], "99,100,1100,1,0,0:0:0:0:");
+}
+
+#[test]
+fn views_get_most_of_the_window_at_any_size() {
+    for size in [egui::vec2(480.0, 360.0), egui::vec2(590.0, 766.0), egui::vec2(1200.0, 800.0)] {
+        let mut w = Window::new();
+        w.size = size;
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let window = Rect::from_min_size(pos2(0.0, 0.0), size);
+        let (timeline, playfield) = (w.app.timeline_area, w.app.playfield_area);
+        assert!(timeline.width() > size.x * 0.55, "{size:?}: {timeline:?}");
+        assert!(playfield.width() > size.x * 0.4 && playfield.height() > size.y * 0.5, "{size:?}");
+        assert!(window.contains_rect(timeline) && window.contains_rect(playfield), "{size:?}");
+    }
+}
+
+#[test]
+fn timeline_drag_snaps_to_the_beat() {
+    let mut w = Window::new();
+    let area = w.app.timeline_area;
+    // The first object sits under the playhead at 1000 ms.
+    let from = area.center();
+    let to = from + egui::vec2(290.0 * w.app.zoom, 0.0);
+    w.drag(from, to);
+    assert_eq!(w.lines(), ["200,200,1200,1,0,0:0:0:0:", "100,100,1300,5,0,0:0:0:0:"]);
+}
+
+#[test]
+fn unsaved_changes_are_not_dropped_silently() {
+    let mut w = Window::new();
+    w.click(100, 100, RIGHT);
+    let ctx = w.ctx.clone();
+    w.app.request(Next::Open("/nonexistent/other.osu".into()), &ctx);
+    assert!(matches!(w.app.dialog, Dialog::Unsaved(_)));
+    w.key(NONE, Key::Num2);
+    assert!(w.app.tool == Tool::Select, "shortcuts are off while a dialog is open");
+}
+
+#[test]
+fn dragging_beside_timeline_objects_selects_them() {
+    let mut w = Window::new();
+    let at = |w: &Window, ms: f32| w.app.timeline_area.center() + egui::vec2(ms * w.app.zoom, 0.0);
+    // The objects are 0 and 200 ms from the playhead.
+    let (from, to) = (at(&w, -300.0), at(&w, 210.0));
+    w.drag(from, to);
+    assert_eq!(w.editor().selection().len(), 2);
+    let (from, to) = (at(&w, 400.0), at(&w, 150.0));
+    w.drag(from, to);
+    assert_eq!(w.editor().selection().len(), 1);
+
+    // Right above and below an object, as nothing else is free in a dense map.
+    let before = w.lines();
+    for y in [-26.0, 28.0] {
+        w.editor().clear_selection();
+        let (from, to) = (at(&w, 0.0), at(&w, 210.0));
+        w.drag(from + egui::vec2(0.0, y), to);
+        assert_eq!(w.editor().selection().len(), 2, "from {y}");
+    }
+    assert_eq!(w.lines(), before);
+}
+
+#[test]
+fn changes_the_playback_speed_and_volume() {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL, Key::ArrowDown);
+    assert_eq!(w.app.speed, 75);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(w.app.speed, 80);
+    w.key(Modifiers::ALT, Key::ArrowDown);
+    assert_eq!((w.app.settings.master, w.app.speed), (95, 80));
+    w.click(100, 100, LEFT);
+    w.key(Modifiers::CTRL, Key::ArrowDown);
+    assert_eq!((w.app.speed, w.lines()[0].as_str()), (80, "100,101,1000,5,0,0:0:0:0:"), "nudges instead");
+}
+
+#[test]
+fn the_offset_can_be_typed_without_triggering_shortcuts() {
+    let mut w = Window::new();
+    w.app.settings_open = true;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    // The field is found by its text.
+    let field = w.text_position(" ms");
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.key(Modifiers::CTRL, Key::A);
+    for (key, text) in [(Key::Num2, "2"), (Key::Num3, "3")] {
+        w.frame(vec![Event::Text(text.into())]);
+        w.key(NONE, key);
+    }
+    assert_eq!(w.app.settings.song_offset, 0, "not applied while typing");
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    assert_eq!(w.app.settings.song_offset, 23);
+    assert!(w.app.tool == Tool::Select && w.editor().selection().is_empty());
+    w.key(NONE, Key::Num3);
+    assert!(w.app.tool == Tool::Slider, "shortcuts work again while the window is open");
+}
+
+#[test]
+fn a_map_without_its_song_can_still_be_edited() {
+    let mut w = Window::new();
+    w.key(NONE, Key::Space);
+    assert!(!w.app.is_playing() && w.app.message.contains("cannot be played"));
+    w.click(100, 100, RIGHT);
+    assert_eq!(w.lines().len(), 1);
+}
+
+#[test]
+fn hitsounds_one_edge_of_a_slider_on_the_timeline() {
+    let mut w = window_with_slider();
+    let slider = w.editor().map().objects.iter().position(|o| o.is_slider()).unwrap();
+    let (start, end) = {
+        let d = w.editor().objects().nth(slider).unwrap().1.end_time;
+        (1000.0, d)
+    };
+    let zoom = w.app.zoom;
+    let area = w.app.timeline_area;
+    // The time is where the slider starts, so its end is this far from the middle.
+    w.editor().seek(start);
+    let tail = pos2(area.center().x + (end - start) as f32 * zoom, area.top() + area.height() * 0.47);
+    let click = |w: &mut Window| {
+        w.button(tail, LEFT, true);
+        w.button(tail, LEFT, false);
+    };
+    click(&mut w);
+    assert_eq!(w.editor().selected_edges(), Some(Edges::One(1)));
+    w.key(Modifiers::NONE, Key::R);
+    w.key(Modifiers::SHIFT, Key::R);
+    w.key(Modifiers::CTRL, Key::E);
+    assert!(w.lines()[slider].ends_with(",0|8,0:0|3:2,0:0:0:0:"), "{:?}", w.lines());
+    // Again selects the whole slider.
+    click(&mut w);
+    assert_eq!(w.editor().selected_edges(), None);
+    assert_eq!(w.editor().selection().len(), 1);
+    w.key(Modifiers::NONE, Key::W);
+    assert!(w.lines()[slider].ends_with(",2|10,0:0|3:2,0:0:0:0:"), "{:?}", w.lines());
+}
+
+#[test]
+fn sample_set_lists_work_with_shortcuts_afterwards() {
+    let mut w = Window::new();
+    w.click(100, 100, LEFT);
+    let label = w.text_position("Sampleset");
+    let list = label + egui::vec2(0.0, 22.0);
+    w.button(list, LEFT, true);
+    w.button(list, LEFT, false);
+    let drum = w.text_position("Drum");
+    w.button(drum, LEFT, true);
+    w.button(drum, LEFT, false);
+    assert_eq!(w.lines()[0], "100,100,1000,5,0,3:0:0:0:");
+    w.key(Modifiers::NONE, Key::E);
+    assert_eq!(w.lines()[0], "100,100,1000,5,4,3:0:0:0:");
+}
+
+#[test]
+fn selects_a_slider_edge_on_the_playfield() {
+    let mut w = window_with_slider();
+    let mut click = |x| {
+        w.click(x, 300, LEFT);
+        // Slow enough not to be double clicks.
+        w.time += 1.0;
+        w.editor().selected_edges()
+    };
+    // At 200 is a control point, and at 190 only the slider.
+    assert_eq!(
+        [click(100), click(200), click(190), click(150)],
+        [Some(Edges::One(0)), Some(Edges::One(1)), None, None]
+    );
+    let (from, to) = (w.at(190, 300), w.at(190, 260));
+    w.drag(from, to);
+    assert_eq!(w.editor().selected_edges(), None, "a drag is not a click");
+    assert!(w.lines().iter().any(|l| l.starts_with("100,2")), "{:?}", w.lines());
+}
+
+#[test]
+fn the_fade_out_setting_changes_what_is_visible() {
+    let mut w = Window::new();
+    // 100 ms after the first object.
+    w.editor().seek(1100.0);
+    let shown = |w: &mut Window| w.editor().pick(Vec2::new(100.0, 100.0)).is_some();
+    assert!(shown(&mut w));
+    w.app.settings_open = true;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let field = w.text_position("Object fade out") + egui::vec2(85.0, 0.0);
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Text("50".into())]);
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    assert_eq!((w.app.settings.fade_out, w.app.settings.song_offset), (50, 0));
+    assert!(!shown(&mut w));
+}
+
+#[test]
+fn the_playfield_selects_all_edges_in_one_place_and_the_timeline_one() {
+    let mut w = Window::new();
+    w.editor().place_slider(Point::new(100, 300), &[Point::new(200, 300)], 1000, false);
+    let id = w.editor().map().objects.iter().find(|o| o.is_slider()).unwrap().id;
+    let end = w.editor().objects().find(|(o, _)| o.id == id).unwrap().1.end_time;
+    let long = w.editor().drag_end(id, 1000.0 + (end - 1000.0) * 3.0).unwrap();
+    w.editor().apply(long);
+    w.click(150, 300, LEFT);
+    w.time += 1.0;
+    w.click(200, 300, LEFT);
+    assert_eq!(w.editor().selected_edges(), Some(Edges::AtTail));
+    w.time += 1.0;
+    // The first of them on the timeline.
+    w.editor().seek(1000.0);
+    let area = w.app.timeline_area;
+    let x = area.center().x + (end - 1000.0) as f32 * w.app.zoom;
+    let repeat = pos2(x, area.top() + area.height() * 0.47);
+    w.button(repeat, LEFT, true);
+    w.button(repeat, LEFT, false);
+    assert_eq!(w.editor().selected_edges(), Some(Edges::One(1)));
+}
+
+fn timing_lines(w: &mut Window) -> Vec<String> {
+    w.editor().map().timing_points.iter().map(|p| p.to_line()).collect()
+}
+
+/// Clicks a field and types a new value.
+fn enter(w: &mut Window, field: Pos2, text: &str) {
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Text(text.into())]);
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    w.time += 1.0;
+}
+
+/// Clicks the topmost place where a text is shown.
+fn click_text(w: &mut Window, text: &str) {
+    let at = w.last_text_position(text);
+    w.button(at, LEFT, true);
+    w.button(at, LEFT, false);
+    w.frame(vec![]);
+    w.time += 1.0;
+}
+
+const START: &str = "0,400,4,2,1,60,1,0";
+
+/// A window with a staged green line at 1000 ms.
+fn window_with_staged_line() -> Window {
+    let mut w = Window::new();
+    w.editor().seek(1000.0);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
+    w.frame(vec![]);
+    assert!(w.app.timing.open && w.app.timing.is_staged());
+    w
+}
+
+#[test]
+fn timing_changes_wait_for_apply() {
+    let mut w = window_with_staged_line();
+    let field = w.text_position("Velocity") + egui::vec2(70.0, 0.0);
+    enter(&mut w, field, "1.25");
+    assert_eq!(timing_lines(&mut w), [START]);
+    assert!(!w.editor().is_dirty());
+    // Apply also takes a value that is still being typed.
+    let field = w.last_text_position("Volume") + egui::vec2(70.0, 0.0);
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Text("35".into())]);
+    click_text(&mut w, "Apply");
+    assert_eq!(timing_lines(&mut w), [START, "1000,-80,4,2,1,35,0,0"]);
+    assert_eq!(w.lines().len(), 2, "typing does not reach the shortcuts");
+    assert!(w.app.timing.open && !w.app.timing.is_staged());
+
+    // Both lines at once, then the green one is deleted with the keyboard.
+    w.key(Modifiers::CTRL, Key::A);
+    assert!(w.editor().selection().is_empty());
+    click_text(&mut w, "Kiai time");
+    // The bottom bar shows the same time.
+    click_text(&mut w, "00:01:000");
+    w.key(NONE, Key::Delete);
+    click_text(&mut w, "Apply");
+    assert_eq!(timing_lines(&mut w), ["0,400,4,2,1,60,1,1"]);
+    assert_eq!(w.lines().len(), 2, "no object was deleted");
+    // One step for each time it was applied.
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(timing_lines(&mut w).len(), 2);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(timing_lines(&mut w), [START]);
+    w.key(Modifiers::CTRL, Key::Y);
+    assert_eq!(timing_lines(&mut w).len(), 2);
+}
+
+#[test]
+fn closing_the_timing_window_asks_about_staged_changes() {
+    for (button, closed, lines) in
+        [("Cancel", false, 1), ("Discard changes", true, 1), ("Apply changes", true, 2)]
+    {
+        let mut w = window_with_staged_line();
+        click_text(&mut w, "Close");
+        assert!(w.app.timing.open && matches!(w.app.dialog, Dialog::Staged(Staged::Timing, None)));
+        click_text(&mut w, button);
+        assert!(matches!(w.app.dialog, Dialog::None));
+        assert_eq!((!w.app.timing.open, timing_lines(&mut w).len()), (closed, lines), "{button}");
+        assert_eq!(w.app.timing.is_staged(), !closed);
+    }
+    // Without changes it just closes, also with the key.
+    let mut w = Window::new();
+    w.key(NONE, Key::F6);
+    assert!(w.app.timing.open);
+    w.key(NONE, Key::F6);
+    assert!(!w.app.timing.open && matches!(w.app.dialog, Dialog::None));
+}
+
+#[test]
+fn staged_timing_is_not_lost_by_quitting_or_undoing() {
+    let mut w = window_with_staged_line();
+    let ctx = w.ctx.clone();
+    w.app.request(Next::Quit, &ctx);
+    assert!(matches!(w.app.dialog, Dialog::Staged(Staged::Timing, Some(Next::Quit))) && !w.app.quitting);
+    w.frame(vec![]);
+    click_text(&mut w, "Apply changes");
+    assert!(matches!(w.app.dialog, Dialog::Unsaved(Next::Quit)), "the map now has unsaved changes");
+    click_text(&mut w, "Cancel");
+
+    // An undo of applied timing would conflict with what is staged.
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
+    click_text(&mut w, "Kiai time");
+    w.app.timing.focused = false;
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(timing_lines(&mut w).len(), 2);
+    assert!(w.app.message.contains("staged"));
+    // In the window it undoes the staged change.
+    w.app.timing.focused = true;
+    w.key(Modifiers::CTRL, Key::Z);
+    assert!(!w.app.timing.is_staged());
+}
+
+#[test]
+fn song_setup_waits_for_apply() {
+    let mut w = Window::new();
+    w.key(NONE, Key::F4);
+    w.frame(vec![]);
+    let field = w.last_text_position("Difficulty name") + egui::vec2(150.0, 0.0);
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    for (key, text) in [(Key::A, "A"), (Key::Num2, "2")] {
+        w.frame(vec![Event::Text(text.into())]);
+        w.key(NONE, key);
+    }
+    assert!(w.app.tool == Tool::Select, "typing does not reach the shortcuts");
+    click_text(&mut w, "Difficulty");
+    let field = w.last_text_position("Circle size") + egui::vec2(120.0, 0.0);
+    enter(&mut w, field, "6.5");
+    let radius = w.editor().difficulty().radius();
+    assert!(w.app.setup.is_staged() && !w.editor().is_dirty());
+
+    w.key(NONE, Key::F4);
+    assert!(matches!(w.app.dialog, Dialog::Staged(Staged::Setup, None)));
+    w.frame(vec![]);
+    click_text(&mut w, "Cancel");
+    click_text(&mut w, "Apply");
+    assert!(w.editor().difficulty().radius() < radius);
+    assert_eq!(w.editor().map().get("Metadata", "Version"), Some("A2"));
+    assert!(w.app.setup.open && !w.app.setup.is_staged());
+    w.key(NONE, Key::F4);
+    assert!(!w.app.setup.open);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.editor().difficulty().radius(), radius);
+}
+
+#[test]
+fn quitting_asks_about_every_window_with_staged_changes() {
+    let mut w = window_with_staged_line();
+    w.key(NONE, Key::F4);
+    w.frame(vec![]);
+    click_text(&mut w, "Design");
+    click_text(&mut w, "Epilepsy warning");
+    // The label is not part of the box.
+    let check = w.last_text_position("Epilepsy warning") + egui::vec2(105.0, 0.0);
+    w.button(check, LEFT, true);
+    w.button(check, LEFT, false);
+    assert!(w.app.setup.is_staged());
+    let ctx = w.ctx.clone();
+    w.app.request(Next::Quit, &ctx);
+    for window in [Staged::Timing, Staged::Setup] {
+        assert!(matches!(w.app.dialog, Dialog::Staged(asked, Some(Next::Quit)) if asked == window));
+        assert!(!w.app.quitting);
+        w.frame(vec![]);
+        click_text(&mut w, "Discard changes");
+    }
+    assert!(w.app.quitting);
+}
+
+#[test]
+fn a_new_difficulty_waits_for_the_answer_about_unsaved_changes() {
+    let dir = std::env::temp_dir().join(format!("osu-app-create-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let count = || std::fs::read_dir(&dir).unwrap().count();
+    let file = dir.join("map.osu");
+    std::fs::write(&file, format!("{MAP}\n[Metadata]\nVersion:Hard\n")).unwrap();
+    let mut w = Window::new();
+    w.app.load(&file);
+    w.editor().place_circle(Point::new(5, 5), false);
+
+    let create = |w: &mut Window, name: &str| {
+        let ctx = w.ctx.clone();
+        w.app.run(Action::NewDifficulty, &ctx);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        click_text(w, "Copy of this one, with all objects");
+        let field = w.last_text_position("New difficulty") + egui::vec2(0.0, 25.0);
+        w.button(field, LEFT, true);
+        w.button(field, LEFT, false);
+        w.frame(vec![Event::Text(name.into())]);
+        w.key(NONE, Key::Enter);
+        w.frame(vec![]);
+    };
+    create(&mut w, "hard");
+    assert!(matches!(w.app.dialog, Dialog::NewDifficulty { .. }), "the name is used");
+    click_text(&mut w, "Cancel");
+    create(&mut w, "Insane");
+    assert!(matches!(w.app.dialog, Dialog::Unsaved(Next::Create { .. })));
+    click_text(&mut w, "Cancel");
+    assert_eq!(count(), 1, "nothing was created");
+    create(&mut w, "Insane");
+    click_text(&mut w, "Discard changes");
+    assert_eq!(count(), 2);
+    assert_eq!(w.editor().map().get("Metadata", "Version"), Some("Insane"));
+    assert_eq!(w.lines().len(), 2, "without the discarded circle");
+    assert_eq!(w.app.siblings.len(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn rotating_shows_the_result_before_it_is_applied() {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::R);
+    assert!(w.app.transform.is_none(), "nothing is selected");
+    w.key(Modifiers::CTRL, Key::A);
+    let before = w.lines();
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::R);
+    w.frame(vec![]);
+    let field = w.last_text_position("0");
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.frame(vec![Event::Text("180".into())]);
+    w.frame(vec![]);
+    assert_eq!(w.lines(), before);
+    let shown = w.app.previews().unwrap().iter().next().unwrap().object.clone();
+    click_text(&mut w, "Cancel");
+    assert!(w.app.transform.is_none() && w.lines() == before);
+
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::R);
+    w.frame(vec![]);
+    let field = w.last_text_position("0");
+    enter(&mut w, field, "180");
+    assert!(w.app.transform.is_none(), "Enter is the same as OK");
+    assert_ne!(w.lines(), before);
+    let i = w.editor().map().index_of(shown.id).unwrap();
+    assert_eq!(w.editor().map().objects[i].pos, shown.pos);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.lines(), before);
+    // The same as half a turn.
+    w.key(Modifiers::CTRL, Key::H);
+    w.key(Modifiers::CTRL, Key::J);
+    assert_eq!(w.editor().map().objects[i].pos, shown.pos);
+    w.key(NONE, Key::L);
+    let locked = w.lines();
+    w.key(Modifiers::CTRL, Key::Period);
+    assert_eq!(w.lines(), locked);
+}
+
+const ALT: Modifiers = Modifiers::ALT;
+
+/// The position of the object placed at 1400, half a beat (50 px) after 200,200 at 1200.
+fn placed(w: &mut Window) -> Option<Point> {
+    w.editor().map().objects.iter().find(|o| o.time == 1400).map(|o| o.pos)
+}
+
+#[test]
+fn distance_snap_places_objects_at_the_snapped_distance() {
+    let mut w = Window::new();
+    w.editor().seek(1400.0);
+    w.key(NONE, Key::Num2);
+    w.key(NONE, Key::Y);
+    w.click(401, 200, LEFT);
+    assert_eq!(placed(&mut w), Some(Point::new(250, 200)), "wins over the grid of 4 px");
+    w.key(Modifiers::CTRL, Key::Z);
+    // Alt turns it off for as long as it is held.
+    w.modifiers = ALT;
+    w.click(400, 200, LEFT);
+    w.modifiers = NONE;
+    assert_eq!(placed(&mut w), Some(Point::new(400, 200)));
+}
+
+#[test]
+fn alt_and_the_wheel_change_the_spacing_over_the_playfield() {
+    let mut w = Window::new();
+    let (over, zoom) = (w.at(300, 200), w.app.zoom);
+    w.frame(vec![Event::PointerMoved(over)]);
+    w.modifiers = ALT;
+    w.wheel(1.0);
+    assert_eq!(w.editor().spacing(), 1.1);
+    w.modifiers = ALT | Modifiers::SHIFT;
+    w.wheel(-1.0);
+    assert_eq!(w.editor().spacing(), 1.09);
+    w.modifiers = ALT;
+    w.text_position("Distance 1.09x");
+    assert_eq!(w.editor().spacing(), 1.09, "showing the slider does not round it");
+    assert_eq!((w.app.zoom, w.editor().divisor), (zoom, 4));
+}
+
+#[test]
+fn dragging_with_distance_snap_keeps_the_distance_to_the_object_before() {
+    let mut w = Window::new();
+    w.key(NONE, Key::Y);
+    w.editor().seek(1200.0);
+    w.drag_field((200, 200), (300, 100));
+    // Half a beat after 100,100.
+    assert!(w.lines()[1].starts_with("150,100,1200,"), "{:?}", w.lines());
+}
+
+#[test]
+fn the_edge_setting_applies_with_and_without_distance_snap() {
+    for (clamp, by_distance) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut w = Window::new();
+        w.editor().clamp_to_playfield = clamp;
+        w.editor().seek(1400.0);
+        w.editor().set_spacing(5.0);
+        w.key(NONE, Key::Num2);
+        if by_distance {
+            w.key(NONE, Key::Y);
+        }
+        w.click(200, -20, LEFT);
+        let y = match (clamp, by_distance) {
+            (true, _) => 0,
+            (false, true) => -50,
+            (false, false) => -20,
+        };
+        assert_eq!(placed(&mut w), Some(Point::new(200, y)), "{clamp} {by_distance}");
+        assert_eq!(w.app.snaps_outside, by_distance);
+        w.key(NONE, Key::Num1);
+        w.key(Modifiers::CTRL, Key::Z);
+        w.editor().seek(1200.0);
+        w.drag_field((200, 200), (200, -20));
+        let line = w.lines()[1].clone();
+        assert_eq!(line.contains(",-"), !clamp, "{line} {clamp} {by_distance}");
+    }
+}
+
+#[test]
+fn the_velocity_setting_reaches_the_editor() {
+    let mut w = Window::new();
+    w.app.settings_open = true;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let checkbox = w.text_position("Distance snap uses the previous object's velocity");
+    for on in [true, false] {
+        w.button(checkbox, LEFT, true);
+        w.button(checkbox, LEFT, false);
+        assert_eq!((w.app.settings.spacing_from_previous, w.editor().spacing_from_previous), (on, on));
+    }
+}
+
+#[test]
+fn shortcuts_add_and_remove_bookmarks() {
+    let mut w = Window::new();
+    w.editor().seek(1100.0);
+    w.key(Modifiers::CTRL, Key::B);
+    assert_eq!(w.editor().bookmarks(), [1100.0]);
+    w.editor().seek(1900.0);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::B);
+    assert!(w.editor().bookmarks().is_empty());
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::B);
+    assert_eq!(w.app.message, "There is no bookmark within 2 seconds.");
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.editor().bookmarks(), [1100.0]);
+}
+
+#[test]
+fn the_seek_bar_keeps_its_size() {
+    let mut w = Window::new();
+    w.editor().song_length = Some(100_000.0);
+    w.editor().seek(0.0);
+    w.frame(vec![]);
+    let area = w.app.seek_area;
+    assert!(area.width() > 100.0);
+    for (time, speed) in [(9_900.0, 100), (10_000.0, 100), (100_000.0, 100), (0.0, 95), (0.0, 5)] {
+        w.editor().seek(time);
+        w.app.speed = speed;
+        w.frame(vec![]);
+        assert_eq!(w.app.seek_area, area, "{time} ms, {speed}%");
+    }
+    // The button is as wide for both of its names.
+    let style = w.ctx.global_style();
+    let font = egui::TextStyle::Button.resolve(&style);
+    let text = w.ctx.fonts_mut(|f| f.layout_no_wrap("Pause".into(), font, Color32::WHITE).size().x);
+    assert!(text + 2.0 * style.spacing.button_padding.x <= 60.0, "{text}");
+}
+
+#[test]
+fn the_polygon_dialog_adds_circles_at_the_current_time() {
+    let mut w = Window::new();
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Q);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::D);
+    w.text_position("3 circles");
+    assert_eq!(w.lines().len(), 2, "nothing changes before it is applied");
+    w.key(NONE, Key::Enter);
+    let times: Vec<_> = w.editor().map().objects.iter().map(|o| (o.time, o.new_combo)).collect();
+    assert_eq!(times[2..], [(2000, true), (2100, false), (2200, false)]);
+    assert!(w.app.generate.is_none() && !w.app.new_combo);
+}
+
+#[test]
+fn the_stream_dialog_replaces_the_selected_slider() {
+    let mut w = window_with_slider();
+    let shortcut = Modifiers::CTRL | Modifiers::SHIFT;
+    w.key(shortcut, Key::F);
+    w.text_position("5 circles");
+    w.key(NONE, Key::Escape);
+    assert!(w.app.generate.is_none() && w.slider().contains("L|200:300"));
+    w.key(shortcut, Key::F);
+    w.key(NONE, Key::Enter);
+    let made: Vec<_> = w.editor().selected_objects().map(|o| (o.pos.x, o.time)).collect();
+    assert_eq!(made, [(100, 1000), (125, 1100), (150, 1200), (175, 1300), (200, 1400)]);
+    w.key(shortcut, Key::F);
+    assert_eq!(w.app.message, "Select one slider first.");
+    w.key(Modifiers::CTRL, Key::Z);
+    assert!(w.slider().contains("L|200:300"));
+}
+
+#[test]
+fn a_new_slider_may_end_outside_the_playfield() {
+    let mut w = Window::new();
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Num3);
+    w.click(100, -20, LEFT);
+    w.click(60, 20, LEFT);
+    w.click(-40, 20, RIGHT);
+    let line = w.lines()[2].clone();
+    assert!(line.starts_with("100,0,2000,") && line.contains("|60:20|-40:20"), "{line}");
+}
+
+/// A silent WAV file.
+fn song() -> Vec<u8> {
+    let chunk = |id: &[u8], data: &[u8]| {
+        let padding = vec![0; data.len() % 2];
+        [id, &(data.len() as u32).to_le_bytes(), data, &padding].concat()
+    };
+    let mut format = vec![];
+    for v in [1u16, 1] {
+        format.extend(v.to_le_bytes());
+    }
+    for v in [8000u32, 16000] {
+        format.extend(v.to_le_bytes());
+    }
+    for v in [2u16, 16] {
+        format.extend(v.to_le_bytes());
+    }
+    let parts = [chunk(b"fmt ", &format), chunk(b"data", &[0; 16000])].concat();
+    chunk(b"RIFF", &[b"WAVE".to_vec(), parts].concat())
+}
+
+#[test]
+fn a_song_becomes_a_new_map() {
+    let songs = std::env::temp_dir().join(format!("osu-app-new-map-{}", std::process::id()));
+    std::fs::create_dir_all(&songs).unwrap();
+    let audio = songs.join("some.wav");
+    std::fs::write(&audio, song()).unwrap();
+    let mut w = Window::new();
+    w.app.ask_for_names(&audio);
+    let Dialog::NewMap(dialog) = &mut w.app.dialog else { panic!("{}", w.app.message) };
+    (dialog.map.artist, dialog.map.title) = ("Some Artist".into(), "Some Song".into());
+    dialog.songs = Some(songs.clone());
+    w.frame(vec![]);
+    w.text_position("Enter the creator, which is your name in osu!.");
+    let Dialog::NewMap(dialog) = &mut w.app.dialog else { panic!() };
+    dialog.map.creator = "me".into();
+    w.frame(vec![]);
+    let create = w.last_text_position("Create");
+    w.button(create, LEFT, true);
+    w.button(create, LEFT, false);
+    let expected = songs.join("Some Artist - Some Song/Some Artist - Some Song (me) [Normal].osu");
+    assert_eq!(w.editor().path(), expected);
+    assert_eq!(w.app.settings.creator, "me");
+    // Everything has to work without timing and objects.
+    for (modifiers, key) in [(NONE, Key::Z), (NONE, Key::V), (NONE, Key::ArrowRight), (NONE, Key::J)] {
+        w.key(modifiers, key);
+    }
+    w.key(NONE, Key::Num2);
+    w.key(NONE, Key::Y);
+    w.click(100, 100, LEFT);
+    w.click(200, 100, LEFT);
+    for kind in [Key::D, Key::F] {
+        w.key(Modifiers::CTRL | Modifiers::SHIFT, kind);
+        w.key(NONE, Key::Escape);
+    }
+    w.editor().seek(100.0);
+    w.key(Modifiers::CTRL, Key::P);
+    assert!(w.app.timing.is_staged());
+    let ctx = w.ctx.clone();
+    w.app.apply_staged(Staged::Timing, &ctx);
+    assert_eq!(w.editor().map().timing_points.len(), 1);
+    std::fs::remove_dir_all(&songs).unwrap();
+}
+
+#[test]
+fn a_file_that_is_no_song_is_refused() {
+    let mut w = Window::new();
+    w.app.ask_for_names(Path::new("/nonexistent/song.mp3"));
+    assert!(matches!(w.app.dialog, Dialog::None) && w.app.message.starts_with("This song cannot"));
+}
+
+#[test]
+fn the_background_is_shown_unless_it_is_hidden() {
+    let folder = std::env::temp_dir().join(format!("osu-background-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    image::RgbImage::new(20, 10).save(folder.join("bg.png")).unwrap();
+    let map = MAP.replace("[TimingPoints]", "[Events]\n0,0,\"BG.png\",0,0\n\n[TimingPoints]");
+    std::fs::write(folder.join("map.osu"), map).unwrap();
+    let mut w = Window::new();
+    w.app.load(&folder.join("map.osu"));
+    let wait = |w: &mut Window| {
+        for _ in 0..500 {
+            w.frame(vec![]);
+            if w.app.background.is_shown() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    };
+    assert!(wait(&mut w), "{}", w.app.message);
+    w.app.settings.show_background = false;
+    w.frame(vec![]);
+    assert!(!w.app.background.is_shown(), "hiding it also frees it");
+    w.app.settings.show_background = true;
+    assert!(wait(&mut w));
+    std::fs::write(folder.join("bg.png"), b"no image").unwrap();
+    w.app.background = Background::default();
+    for _ in 0..500 {
+        w.frame(vec![]);
+        if w.app.message.starts_with("The background image cannot be shown") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(w.app.message.starts_with("The background image cannot be shown"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}

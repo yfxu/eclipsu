@@ -1,0 +1,292 @@
+//! Draws the playfield and its hit objects.
+
+use super::background::Background;
+use super::sliders::{Body, SliderRenderer};
+use super::{EDGE, SELECTED, colour};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use osu_core::beatmap::path::{SliderPath, Vec2};
+use osu_core::beatmap::{HitObject, Kind, Point};
+use osu_core::editor::{Derived, Edges, Editor, PLAYFIELD, Previews};
+use std::sync::Arc;
+
+/// Maps between osu! pixels and the screen.
+#[derive(Clone, Copy)]
+pub struct View {
+    pub origin: Pos2,
+    pub scale: f32,
+}
+
+impl View {
+    /// Fits the playfield into `area`, with room for objects that stick out.
+    pub fn fit(area: Rect) -> Self {
+        const VISIBLE: egui::Vec2 = vec2(640.0, 480.0);
+        let scale = (area.width() / VISIBLE.x).min(area.height() / VISIBLE.y).max(0.01);
+        let size = vec2(PLAYFIELD.x as f32, PLAYFIELD.y as f32) * scale;
+        Self { origin: area.center() - size / 2.0, scale }
+    }
+    pub fn to_screen(self, p: Vec2) -> Pos2 {
+        self.origin + vec2(p.x, p.y) * self.scale
+    }
+    pub fn to_osu(self, p: Pos2) -> Vec2 {
+        let v = (p - self.origin) / self.scale;
+        Vec2::new(v.x, v.y)
+    }
+}
+
+/// An object being placed.
+pub struct Ghost {
+    pub head: Point,
+    /// Control points after the head, including one under the cursor.
+    pub points: Vec<Point>,
+    pub path: Option<Arc<SliderPath>>,
+}
+
+pub struct Scene<'a> {
+    pub editor: &'a Editor,
+    pub sliders: Option<&'a SliderRenderer>,
+    pub area: Rect,
+    pub view: View,
+    pub show_grid: bool,
+    pub background: &'a Background,
+    /// How bright the background is, from 0 to 1.
+    pub brightness: f32,
+    /// How far the selection is being dragged, in osu! pixels.
+    pub drag: (i32, i32),
+    /// A slider whose shape is being changed.
+    pub previews: Option<&'a Previews>,
+}
+
+impl Scene<'_> {
+    pub fn paint(&self, painter: &Painter, ghosts: &[Ghost]) {
+        painter.rect_filled(self.area, 0.0, Color32::from_gray(18));
+        self.background.paint(painter, self.area, self.brightness);
+        self.paint_grid(painter);
+
+        // Earlier objects go on top, so draw from last to first.
+        let visible: Vec<_> = self
+            .editor
+            .objects_with(self.previews)
+            .filter_map(|(o, d)| Some((o, d, self.editor.opacity(o, d)?)))
+            .collect();
+        for (o, d, opacity) in visible.iter().rev() {
+            self.paint_object(painter, o, d, *opacity);
+        }
+        for (o, d, _) in &visible {
+            if self.is_selected(o) {
+                self.paint_selection(painter, o, d);
+            }
+        }
+        for ghost in ghosts {
+            self.paint_ghost(painter, ghost);
+        }
+        if let Some(sliders) = self.sliders {
+            sliders.end_frame(painter, self.area);
+        }
+    }
+
+    fn is_selected(&self, o: &HitObject) -> bool {
+        self.editor.selection().contains(&o.id)
+    }
+
+    fn paint_grid(&self, painter: &Painter) {
+        let corner = self.view.to_screen(Vec2::from(PLAYFIELD));
+        let field = Rect::from_min_max(self.view.origin, corner);
+        if self.show_grid {
+            let step = self.editor.grid_size;
+            let line = |major: bool| Stroke::new(1.0, Color32::from_white_alpha(if major { 34 } else { 12 }));
+            for x in (step..PLAYFIELD.x).step_by(step as usize) {
+                let at = self.view.origin.x + x as f32 * self.view.scale;
+                painter.vline(at, field.y_range(), line(x == PLAYFIELD.x / 2));
+            }
+            for y in (step..PLAYFIELD.y).step_by(step as usize) {
+                let at = self.view.origin.y + y as f32 * self.view.scale;
+                painter.hline(field.x_range(), at, line(y == PLAYFIELD.y / 2));
+            }
+        }
+        painter.rect_stroke(field, 0.0, Stroke::new(1.0, Color32::from_gray(90)), StrokeKind::Outside);
+    }
+
+    /// Screen offset from stacking and dragging.
+    fn view_of(&self, o: &HitObject, d: &Derived) -> View {
+        let mut shift = vec2(d.stack_offset, d.stack_offset);
+        if self.is_selected(o) && !o.is_spinner() {
+            shift += vec2(self.drag.0 as f32, self.drag.1 as f32);
+        }
+        View { origin: self.view.origin + shift * self.view.scale, scale: self.view.scale }
+    }
+
+    fn paint_object(&self, painter: &Painter, o: &HitObject, d: &Derived, opacity: f32) {
+        let view = self.view_of(o, d);
+        let tint = colour(self.editor.colour(d.combo));
+        let radius = self.editor.difficulty().visible_radius();
+        match &o.kind {
+            Kind::Spinner { .. } => self.paint_spinner(painter, o, d, opacity),
+            Kind::Slider(s) => {
+                let Some(path) = &d.path else { return };
+                self.paint_body(painter, Some(o.id), path, view, tint, opacity);
+                let end = view.to_screen(path.end());
+                let ring = Stroke::new(1.5, Color32::WHITE.gamma_multiply(opacity * 0.6));
+                painter.circle_stroke(end, radius * view.scale * 0.92, ring);
+                if s.slides > 1 {
+                    let near_end = path.position_at(path.length() - radius * 0.5);
+                    let back = view.to_screen(near_end) - end;
+                    paint_reverse_arrow(painter, end, back, radius * view.scale, opacity);
+                }
+                self.paint_circle(painter, o, d, view, tint, opacity);
+                self.paint_ball(painter, o, d, path, s.slides, view, tint);
+            }
+            _ => self.paint_circle(painter, o, d, view, tint, opacity),
+        }
+    }
+
+    fn paint_body(
+        &self,
+        painter: &Painter,
+        id: Option<osu_core::beatmap::ObjectId>,
+        path: &Arc<SliderPath>,
+        view: View,
+        tint: Color32,
+        alpha: f32,
+    ) {
+        let border = Color32::from_gray(235);
+        let radius = self.editor.difficulty().visible_radius();
+        let body = Body {
+            id,
+            path: path.clone(),
+            radius,
+            colour: tint,
+            border,
+            alpha,
+            origin: view.origin,
+            scale: view.scale,
+        };
+        if let Some(sliders) = self.sliders {
+            sliders.paint(painter, self.area, body);
+        }
+    }
+
+    fn paint_circle(
+        &self,
+        painter: &Painter,
+        o: &HitObject,
+        d: &Derived,
+        view: View,
+        tint: Color32,
+        opacity: f32,
+    ) {
+        let centre = view.to_screen(Vec2::from(o.pos));
+        let radius = self.editor.difficulty().visible_radius() * view.scale;
+        let white = Color32::WHITE.gamma_multiply(opacity);
+        // As wide as the border of slider bodies.
+        let edge = radius * 7.0 / 59.0;
+        painter.circle(
+            centre,
+            // egui draws the outline outside of this radius.
+            radius - edge,
+            tint.gamma_multiply(opacity * 0.85),
+            Stroke::new(edge, white),
+        );
+        let font = FontId::proportional(radius * 0.85);
+        painter.text(centre, Align2::CENTER_CENTER, d.combo.number.to_string(), font, white);
+
+        let remaining = f64::from(o.time) - self.editor.time;
+        if remaining > 0.0 {
+            let progress = (remaining / self.editor.difficulty().preempt()) as f32;
+            let stroke = Stroke::new((radius * 0.06).max(1.5), tint.gamma_multiply(opacity));
+            painter.circle_stroke(centre, radius * (1.0 + 3.0 * progress), stroke);
+        }
+    }
+
+    /// The slider ball, while the slider is active.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_ball(
+        &self,
+        painter: &Painter,
+        o: &HitObject,
+        d: &Derived,
+        path: &SliderPath,
+        slides: i32,
+        view: View,
+        tint: Color32,
+    ) {
+        let (start, now) = (f64::from(o.time), self.editor.time);
+        if now < start || now > d.end_time || d.end_time <= start {
+            return;
+        }
+        let progress = (now - start) / (d.end_time - start) * f64::from(slides.max(1));
+        let within = (progress % 2.0) as f32;
+        let along = if within > 1.0 { 2.0 - within } else { within };
+        let at = view.to_screen(path.position_at(path.length() * along));
+        let radius = self.editor.difficulty().visible_radius() * view.scale;
+        // Mostly transparent, so the combo number stays readable at the start.
+        painter.circle(at, radius * 0.8, tint.gamma_multiply(0.25), Stroke::new(2.0, Color32::WHITE));
+    }
+
+    fn paint_spinner(&self, painter: &Painter, o: &HitObject, d: &Derived, opacity: f32) {
+        let centre = self.view.to_screen(Vec2::from(o.pos));
+        let white = Color32::WHITE.gamma_multiply(opacity * 0.7);
+        let full = 180.0 * self.view.scale;
+        painter.circle_stroke(centre, full, Stroke::new(2.0, white));
+        painter.circle_filled(centre, 6.0 * self.view.scale, white);
+        let length = (d.end_time - f64::from(o.time)).max(1.0);
+        let left = (1.0 - (self.editor.time - f64::from(o.time)) / length).clamp(0.0, 1.0) as f32;
+        painter.circle_stroke(centre, full * left, Stroke::new(2.0, SELECTED.gamma_multiply(opacity)));
+    }
+
+    fn paint_selection(&self, painter: &Painter, o: &HitObject, d: &Derived) {
+        let view = self.view_of(o, d);
+        let radius = self.editor.difficulty().visible_radius() * view.scale;
+        let stroke = Stroke::new(3.0, SELECTED);
+        let head = view.to_screen(Vec2::from(o.pos));
+        painter.circle_stroke(head, radius, stroke);
+        if let Some(path) = &d.path {
+            let end = view.to_screen(path.end());
+            painter.circle_stroke(end, radius, stroke);
+            if let Some(edges) = self.editor.selected_edges() {
+                let at_head = matches!(edges, Edges::AtHead) || matches!(edges, Edges::One(e) if e % 2 == 0);
+                let at = if at_head { head } else { end };
+                painter.circle_stroke(at, radius, Stroke::new(4.0, EDGE));
+            }
+        }
+        if let Some(slider) = o.slider()
+            && self.editor.selection().len() == 1
+        {
+            paint_control_points(painter, view, o.pos, &slider.points);
+        }
+    }
+
+    fn paint_ghost(&self, painter: &Painter, ghost: &Ghost) {
+        let radius = self.editor.difficulty().visible_radius() * self.view.scale;
+        if let Some(path) = &ghost.path {
+            self.paint_body(painter, None, path, self.view, Color32::GRAY, 0.6);
+        }
+        let head = self.view.to_screen(Vec2::from(ghost.head));
+        let fill = Color32::from_white_alpha(25);
+        painter.circle(head, radius - 2.0, fill, Stroke::new(2.0, Color32::from_white_alpha(140)));
+        if !ghost.points.is_empty() {
+            paint_control_points(painter, self.view, ghost.head, &ghost.points);
+        }
+    }
+}
+
+/// Control points and the lines between them. Repeated points are red.
+fn paint_control_points(painter: &Painter, view: View, head: Point, points: &[Point]) {
+    let all: Vec<Point> = std::iter::once(head).chain(points.iter().copied()).collect();
+    let screen: Vec<Pos2> = all.iter().map(|&p| view.to_screen(Vec2::from(p))).collect();
+    painter.line(screen.clone(), Stroke::new(1.0, Color32::from_white_alpha(150)));
+    for (i, at) in screen.iter().enumerate() {
+        let red = (i > 0 && all[i - 1] == all[i]) || all.get(i + 1) == Some(&all[i]);
+        let fill = if red { Color32::from_rgb(230, 60, 60) } else { Color32::from_gray(230) };
+        let rect = Rect::from_center_size(pos2(at.x, at.y), vec2(8.0, 8.0));
+        painter.rect(rect, 0.0, fill, Stroke::new(1.0, Color32::BLACK), StrokeKind::Outside);
+    }
+}
+
+/// The chevron on a slider end that is played back, pointing in direction `back`.
+fn paint_reverse_arrow(painter: &Painter, at: Pos2, back: egui::Vec2, radius: f32, opacity: f32) {
+    let forward = if back.length() > 0.0 { back.normalized() } else { vec2(-1.0, 0.0) };
+    let tip = at + forward * radius * 0.35;
+    let wing = |side: f32| at - forward * radius * 0.2 + forward.rot90() * radius * 0.45 * side;
+    let stroke = Stroke::new(radius * 0.16, Color32::WHITE.gamma_multiply(opacity));
+    painter.line(vec![wing(1.0), tip, wing(-1.0)], stroke);
+}

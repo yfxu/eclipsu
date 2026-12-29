@@ -1,0 +1,31 @@
+[workspace]
+members = ["crates/audio", "crates/core"]
+
+[package]
+name = "osu-stable-editor"
+version = "0.1.0"
+edition = "2024"
+description = "Lightweight osu!standard beatmap editor compatible with osu!stable"
+
+[dependencies]
+osu-audio = { path = "crates/audio" }
+osu-core = { path = "crates/core" }
+# `system_fonts` finds fonts for Japanese and other names when they are first shown.
+# Default features are off to leave out AccessKit and wgpu, which cost memory and
+# build time. glow (OpenGL) has the smallest footprint of the available backends.
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "x11", "wayland", "system_fonts"] }
+egui = { version = "0.38", default-features = false }
+egui_glow = { version = "0.38", default-features = false }
+# For background images. egui already uses it for the clipboard.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+# No LTO: it makes every rebuild re-optimise all dependencies.
+panic = "abort"
+incremental = true
+debug = "line-tables-only"

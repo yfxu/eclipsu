@@ -1,0 +1,152 @@
+//! A small file browser for `.osu` files and songs. Built in, so it works without a
+//! desktop portal under tiling window managers.
+
+use super::new_map_dialog::is_song;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Beatmap,
+    /// For a new beatmap.
+    Song,
+}
+
+pub struct OpenDialog {
+    pub kind: Kind,
+    folder: PathBuf,
+    filter: String,
+    entries: Vec<Entry>,
+    error: Option<String>,
+}
+
+struct Entry {
+    name: String,
+    path: PathBuf,
+    is_folder: bool,
+}
+
+/// Where stable keeps its songs, if it can be found.
+pub fn find_songs_folder() -> Option<PathBuf> {
+    let home = home();
+    let known = [".local/share/osu-wine/osu!/Songs", ".osu/Songs"].map(|p| home.join(p));
+    let custom = std::env::var_os("OSU_SONGS_DIR").map(PathBuf::from);
+    custom.into_iter().chain(known).find(|p| p.is_dir())
+}
+
+fn home() -> PathBuf {
+    std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// Where stable keeps its songs, or the home folder.
+pub fn songs_folder() -> PathBuf {
+    find_songs_folder().unwrap_or_else(home)
+}
+
+impl OpenDialog {
+    /// Starts in the folder of the open map, or in the songs folder.
+    pub fn new(current: Option<&Path>) -> Self {
+        let folder = current.and_then(Path::parent).map_or_else(songs_folder, Path::to_path_buf);
+        Self::at(Kind::Beatmap, folder)
+    }
+
+    /// Chooses a song, starting in the folder for music.
+    pub fn song() -> Self {
+        let music = home().join("Music");
+        Self::at(Kind::Song, if music.is_dir() { music } else { home() })
+    }
+
+    fn at(kind: Kind, folder: PathBuf) -> Self {
+        let mut dialog = Self { kind, folder, filter: String::new(), entries: vec![], error: None };
+        dialog.refresh();
+        dialog
+    }
+
+    fn enter(&mut self, folder: PathBuf) {
+        self.folder = folder;
+        self.filter.clear();
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        self.entries.clear();
+        self.error = None;
+        let list = match std::fs::read_dir(&self.folder) {
+            Ok(list) => list,
+            Err(e) => {
+                self.error = Some(format!("Cannot read this folder: {e}"));
+                return;
+            }
+        };
+        for entry in list.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_folder = path.is_dir();
+            let fits = match self.kind {
+                Kind::Beatmap => path.extension().is_some_and(|e| e == "osu"),
+                Kind::Song => is_song(&path),
+            };
+            if !name.starts_with('.') && (is_folder || fits) {
+                self.entries.push(Entry { name, path, is_folder });
+            }
+        }
+        self.entries.sort_by_key(|e| (!e.is_folder, e.name.to_lowercase()));
+    }
+
+    /// Returns the chosen file, if one was clicked.
+    pub fn show(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
+        let mut chosen = None;
+        let mut enter = None;
+        ui.set_width(560.0_f32.min(ui.ctx().content_rect().width() - 40.0));
+        ui.heading(match self.kind {
+            Kind::Beatmap => "Open beatmap",
+            Kind::Song => "Choose the song for a new beatmap",
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Up").clicked() {
+                enter = self.folder.parent().map(Path::to_path_buf);
+            }
+            if ui.button("Songs").clicked() {
+                enter = Some(songs_folder());
+            }
+            ui.add(egui::Label::new(self.folder.to_string_lossy()).truncate());
+        });
+        let filter = ui.add(
+            egui::TextEdit::singleline(&mut self.filter).hint_text("Filter").desired_width(f32::INFINITY),
+        );
+        if ui.memory(|m| m.focused().is_none()) {
+            filter.request_focus();
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        let filter = self.filter.to_lowercase();
+        let shown: Vec<&Entry> =
+            self.entries.iter().filter(|e| e.name.to_lowercase().contains(&filter)).collect();
+        if shown.is_empty() && self.error.is_none() {
+            ui.weak(match self.kind {
+                Kind::Beatmap => "No folders or .osu files here.",
+                Kind::Song => "No folders or songs (.mp3, .ogg, .wav) here.",
+            });
+        }
+        let height = (ui.ctx().content_rect().height() * 0.6).max(120.0);
+        let row = ui.text_style_height(&egui::TextStyle::Button);
+        egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show_rows(
+            ui,
+            row,
+            shown.len(),
+            |ui, rows| {
+                for entry in &shown[rows] {
+                    let label = if entry.is_folder { format!("{}/", entry.name) } else { entry.name.clone() };
+                    if ui.add(egui::Button::selectable(false, label).truncate()).clicked() {
+                        let target = Some(entry.path.clone());
+                        if entry.is_folder { enter = target } else { chosen = target }
+                    }
+                }
+            },
+        );
+        if let Some(folder) = enter {
+            self.enter(folder);
+        }
+        chosen
+    }
+}

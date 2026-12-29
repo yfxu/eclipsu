@@ -1,0 +1,573 @@
+//! Editing state for one open difficulty.
+
+mod bookmarks;
+mod clipboard;
+mod distance;
+mod file;
+mod generate;
+mod hitsounds;
+mod new_map;
+mod placement;
+mod points;
+mod sliders;
+mod sounds;
+mod transform;
+mod undo;
+
+pub use clipboard::{Copied, Timestamp, timestamp};
+pub use distance::{SPACING_RANGE, is_outside};
+pub use file::{SaveError, Saved};
+pub use generate::{Generate, NewCircle};
+pub use hitsounds::{Addition, Edges, Hitsound, Part};
+pub use new_map::{NewMap, is_romanised};
+pub use placement::curve_for;
+pub use points::{BPM_RANGE, ObjectOptions, PointChange, TimingDraft, VELOCITY_RANGE, VOLUME_RANGE};
+pub use sliders::{Preview, Previews};
+pub use sounds::{HitSound, SampleName, SampleSet};
+pub use transform::{Origin, Transform};
+use undo::{Edit, History, SectionEdit};
+
+use crate::beatmap::colours::{self, Combo, Rgb};
+use crate::beatmap::path::{SliderPath, Vec2};
+use crate::beatmap::stacking::{self, Body};
+use crate::beatmap::{Beatmap, Difficulty, HitObject, ObjectId, Point, Setup, timing};
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+pub const PLAYFIELD: Point = Point::new(512, 384);
+/// 1/24 and 1/32 are not in stable's slider but were requested for this editor.
+pub const DIVISORS: [u32; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 24, 32];
+pub const GRID_SIZES: [i32; 4] = [4, 8, 16, 32];
+/// How far from the playfield's corner anything can be placed, in osu! pixels.
+const FAR: f32 = 10_000.0;
+/// Default for [`Editor::fade_out`].
+pub const FADE_OUT: f64 = 700.0;
+
+/// Values computed from the map, one per hit object.
+#[derive(Clone, Debug)]
+pub struct Derived {
+    id: ObjectId,
+    pub combo: Combo,
+    /// Stack offset in osu! pixels, applied to both axes.
+    pub stack_offset: f32,
+    pub end_time: f64,
+    pub path: Option<Arc<SliderPath>>,
+}
+
+pub struct Editor {
+    map: Beatmap,
+    path: PathBuf,
+    /// Modification time when last read or written, to notice outside changes.
+    disk_time: Option<SystemTime>,
+    /// What the file should be called by the metadata it had when last read or written.
+    file_name: String,
+    history: History,
+    selection: BTreeSet<ObjectId>,
+    /// The slider edges picked last. Only valid while their slider is selected alone.
+    edges: Option<(ObjectId, Edges)>,
+    /// For objects that are placed next.
+    next_hitsound: Hitsound,
+    derived: Vec<Derived>,
+    /// Changes with every edit.
+    revision: u64,
+    difficulty: Difficulty,
+    colours: Vec<Rgb>,
+    /// Current position in the song, in milliseconds.
+    pub time: f64,
+    /// Length of the song in milliseconds, once it was opened.
+    pub song_length: Option<f64>,
+    pub divisor: u32,
+    pub grid_size: i32,
+    /// Multiplier for distance snap.
+    spacing: f64,
+    /// Whether objects are kept inside the playfield when they are placed or moved.
+    pub clamp_to_playfield: bool,
+    /// Whether distance snap uses the slider velocity at the object before, and not the one
+    /// at the new object as in stable.
+    pub spacing_from_previous: bool,
+    /// How long objects stay visible after they end, in milliseconds.
+    pub fade_out: f64,
+}
+
+impl Editor {
+    pub fn new(map: Beatmap, path: PathBuf) -> Self {
+        let setting = |key| map.get_f64("Editor", key);
+        let divisor = setting("BeatDivisor").map(|d| d as u32).filter(|d| DIVISORS.contains(d)).unwrap_or(4);
+        let grid_size =
+            setting("GridSize").map(|g| g as i32).filter(|g| GRID_SIZES.contains(g)).unwrap_or(32);
+        let spacing = distance::saved_spacing(&map);
+        let time = map.objects.first().map_or(0.0, |o| f64::from(o.time));
+        let mut editor = Self {
+            difficulty: map.difficulty(),
+            colours: map.combo_colours(),
+            file_name: map.file_name(),
+            map,
+            path,
+            disk_time: None,
+            history: History::default(),
+            selection: BTreeSet::new(),
+            edges: None,
+            next_hitsound: Hitsound::default(),
+            derived: vec![],
+            revision: 0,
+            time,
+            song_length: None,
+            divisor,
+            grid_size,
+            spacing,
+            clamp_to_playfield: true,
+            spacing_from_previous: false,
+            fade_out: FADE_OUT,
+        };
+        editor.derive(&[]);
+        editor
+    }
+
+    pub fn map(&self) -> &Beatmap {
+        &self.map
+    }
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+    pub fn difficulty(&self) -> &Difficulty {
+        &self.difficulty
+    }
+    pub fn selection(&self) -> &BTreeSet<ObjectId> {
+        &self.selection
+    }
+    /// A number that changes with every edit, to tell when to compute things again.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn is_dirty(&self) -> bool {
+        self.history.is_dirty()
+    }
+
+    /// Every object with its derived values, in time order.
+    pub fn objects(&self) -> impl DoubleEndedIterator<Item = (&HitObject, &Derived)> + ExactSizeIterator {
+        self.map.objects.iter().zip(&self.derived)
+    }
+
+    /// Like `objects`, but shows changed objects instead of their current state.
+    pub fn objects_with<'a>(
+        &'a self,
+        previews: Option<&'a Previews>,
+    ) -> impl DoubleEndedIterator<Item = (&'a HitObject, &'a Derived)> {
+        self.objects().map(move |(o, d)| match previews.and_then(|p| p.get(o.id)) {
+            Some(p) => (&p.object, &p.derived),
+            None => (o, d),
+        })
+    }
+
+    pub fn colour(&self, combo: Combo) -> Rgb {
+        self.colours[combo.colour as usize % self.colours.len()]
+    }
+
+    /// End of the last object, or of the last timing point if there are none.
+    pub fn last_time(&self) -> f64 {
+        let objects = self.derived.iter().map(|d| d.end_time);
+        let points = self.map.timing_points.iter().map(|p| p.time);
+        objects.chain(points).fold(0.0, f64::max)
+    }
+
+    /// Length of the song, or up to the last object if that is unknown or later.
+    pub fn length(&self) -> f64 {
+        self.song_length.unwrap_or(0.0).max(self.last_time())
+    }
+
+    // --- Derived values ---
+
+    /// Recomputes derived values, reusing slider paths except those in `changed`.
+    fn derive(&mut self, changed: &[ObjectId]) {
+        let mut paths: HashMap<ObjectId, Arc<SliderPath>> = HashMap::new();
+        let changed: BTreeSet<ObjectId> = changed.iter().copied().collect();
+        for d in self.derived.drain(..) {
+            if let (false, Some(path)) = (changed.contains(&d.id), d.path) {
+                paths.insert(d.id, path);
+            }
+        }
+        let map = &self.map;
+        let combos = colours::combos(&map.objects);
+        let mut bodies = Vec::with_capacity(map.objects.len());
+        for (o, combo) in map.objects.iter().zip(combos) {
+            let path = o.slider().map(|s| {
+                paths.remove(&o.id).unwrap_or_else(|| Arc::new(SliderPath::new(o.pos, s, map.version)))
+            });
+            let head = Vec2::from(o.pos);
+            let path_end = path.as_ref().map_or(head, |p| p.end());
+            let returns = o.slider().is_some_and(|s| s.slides % 2 == 0);
+            let end_time = self.end_time(o);
+            let start = f64::from(o.time);
+            let tail = if returns { head } else { path_end };
+            bodies.push(Body { start, end: end_time, head, tail, path_end });
+            self.derived.push(Derived { id: o.id, combo, stack_offset: 0.0, end_time, path });
+        }
+        let window = self.difficulty.preempt() * f64::from(map.stack_leniency());
+        let heights = stacking::stack_heights(&map.objects, &bodies, window, map.version);
+        for (d, height) in self.derived.iter_mut().zip(heights) {
+            d.stack_offset = height as f32 * self.difficulty.scale() * -6.4;
+        }
+    }
+
+    fn end_time(&self, o: &HitObject) -> f64 {
+        use crate::beatmap::Kind;
+        let start = f64::from(o.time);
+        match &o.kind {
+            Kind::Circle => start,
+            Kind::Spinner { end } | Kind::Hold { end } => f64::from(*end),
+            Kind::Slider(_) => start + self.slider_duration(o).unwrap_or(0.0).floor(),
+        }
+    }
+
+    /// The exact duration of a slider with all its repeats, in milliseconds.
+    fn slider_duration(&self, o: &HitObject) -> Option<f64> {
+        let (s, start, points) = (o.slider()?, f64::from(o.time), &self.map.timing_points);
+        let per_beat = timing::pixels_per_beat(points, start, self.difficulty.slider_multiplier);
+        let beat = timing::grid_at(points, start).map_or(500.0, |g| g.beat_length);
+        let duration = s.length * f64::from(s.slides.max(1)) / per_beat * beat;
+        duration.is_finite().then_some(duration)
+    }
+
+    // --- Visibility and picking ---
+
+    /// Opacity of an object at the current time, or `None` when it is not shown.
+    pub fn opacity(&self, o: &HitObject, d: &Derived) -> Option<f32> {
+        const FADE_IN: f64 = 400.0;
+        let appears = f64::from(o.time) - self.difficulty.preempt();
+        // Object times are cut to whole milliseconds, so the beat tick of an object can
+        // be up to 1 ms later. The object has to be visible there without any fade.
+        let since_end = (self.time - d.end_time - 1.0).max(0.0);
+        if self.time < appears || since_end > self.fade_out {
+            return None;
+        }
+        let fade_in = (self.time - appears) / FADE_IN;
+        let fade_out = if since_end > 0.0 { 1.0 - since_end / self.fade_out } else { 1.0 };
+        // Hit objects stay faintly visible for as long as they can be clicked.
+        Some(fade_in.min(fade_out).clamp(0.15, 1.0) as f32)
+    }
+
+    /// The topmost visible object at a playfield position.
+    pub fn pick(&self, at: Vec2) -> Option<ObjectId> {
+        let radius = self.difficulty.radius();
+        // Earlier objects are drawn on top, so the first match is the topmost.
+        self.objects()
+            .filter(|(o, d)| self.opacity(o, d).is_some())
+            .find(|(o, d)| {
+                let p = at - Vec2::new(d.stack_offset, d.stack_offset);
+                match &d.path {
+                    Some(path) => path.distance_to(p) <= radius,
+                    None => p.distance(Vec2::from(o.pos)) <= radius,
+                }
+            })
+            .map(|(o, _)| o.id)
+    }
+
+    // --- Selection ---
+
+    pub fn select_only(&mut self, id: ObjectId) {
+        self.selection = BTreeSet::from([id]);
+        self.edges = None;
+    }
+    pub fn toggle_selected(&mut self, id: ObjectId) {
+        self.edges = None;
+        if !self.selection.remove(&id) {
+            self.selection.insert(id);
+        }
+    }
+    pub fn clear_selection(&mut self) {
+        self.selection.clear();
+    }
+    pub fn select_all(&mut self) {
+        self.selection = self.map.objects.iter().map(|o| o.id).collect();
+        self.edges = None;
+    }
+
+    /// Selects visible objects whose head lies inside a playfield rectangle.
+    pub fn select_in_area(&mut self, a: Vec2, b: Vec2, extend: bool) {
+        let (min, max) = (Vec2::new(a.x.min(b.x), a.y.min(b.y)), Vec2::new(a.x.max(b.x), a.y.max(b.y)));
+        let inside: Vec<ObjectId> = self
+            .objects()
+            .filter(|(o, d)| self.opacity(o, d).is_some())
+            .filter(|(o, d)| {
+                let p = Vec2::from(o.pos) + Vec2::new(d.stack_offset, d.stack_offset);
+                (min.x..=max.x).contains(&p.x) && (min.y..=max.y).contains(&p.y)
+            })
+            .map(|(o, _)| o.id)
+            .collect();
+        self.extend_selection(inside, extend);
+    }
+
+    /// Selects objects overlapping a time range, for the timeline.
+    pub fn select_in_time(&mut self, from: f64, to: f64, extend: bool) {
+        let inside: Vec<ObjectId> = self
+            .objects()
+            .filter(|(o, d)| f64::from(o.time) <= from.max(to) && d.end_time >= from.min(to))
+            .map(|(o, _)| o.id)
+            .collect();
+        self.extend_selection(inside, extend);
+    }
+
+    fn extend_selection(&mut self, ids: Vec<ObjectId>, extend: bool) {
+        self.edges = None;
+        if !extend {
+            self.selection.clear();
+        }
+        self.selection.extend(ids);
+    }
+
+    // --- Edits ---
+
+    /// Applies `change` to every selected object as one undo step.
+    /// Returns whether anything changed.
+    pub fn edit_selection(&mut self, change: impl FnMut(&mut HitObject)) -> bool {
+        let selection = self.selection.clone();
+        self.edit_where(|o| selection.contains(&o.id), change)
+    }
+
+    fn edit_where(
+        &mut self,
+        applies: impl Fn(&HitObject) -> bool,
+        mut change: impl FnMut(&mut HitObject),
+    ) -> bool {
+        let mut edit = Edit::default();
+        let mut updated = vec![];
+        for (i, o) in self.map.objects.iter().enumerate() {
+            if !applies(o) {
+                continue;
+            }
+            let mut new = o.clone();
+            change(&mut new);
+            if !new.same_data(o) {
+                edit.removed.push((i, o.clone()));
+                updated.push(new);
+            }
+        }
+        if updated.is_empty() {
+            return false;
+        }
+        self.commit(edit, updated);
+        true
+    }
+
+    pub fn delete_selection(&mut self) {
+        let removed: Vec<_> = self
+            .map
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| self.selection.contains(&o.id))
+            .map(|(i, o)| (i, o.clone()))
+            .collect();
+        if !removed.is_empty() {
+            self.commit(Edit { removed, ..Edit::default() }, vec![]);
+        }
+    }
+
+    pub fn delete(&mut self, id: ObjectId) {
+        let keep = std::mem::replace(&mut self.selection, BTreeSet::from([id]));
+        self.delete_selection();
+        self.selection = keep;
+        self.selection.remove(&id);
+    }
+
+    /// Adds new objects and selects nothing, as stable does after placement.
+    pub fn insert(&mut self, objects: Vec<HitObject>) {
+        self.commit(Edit::default(), objects);
+    }
+
+    /// Moves the selection, keeping heads and slider ends inside the playfield if that is on.
+    pub fn move_selection(&mut self, dx: i32, dy: i32) -> bool {
+        let (dx, dy) = self.clamp_move(dx, dy);
+        self.edit_selection(|o| {
+            if !o.is_spinner() {
+                o.translate(dx, dy);
+            }
+        })
+    }
+
+    /// The lowest and highest coordinates for objects that are placed or moved.
+    fn bounds(&self) -> (Point, Point) {
+        const FAR: i32 = self::FAR as i32;
+        if self.clamp_to_playfield {
+            (Point::new(0, 0), PLAYFIELD)
+        } else {
+            (Point::new(-FAR, -FAR), Point::new(FAR, FAR))
+        }
+    }
+
+    /// Moves a point to the playfield's edge if it is outside and has to stay inside.
+    pub fn clamp_position(&self, p: Point) -> Point {
+        let (low, high) = self.bounds();
+        Point::new(p.x.clamp(low.x, high.x), p.y.clamp(low.y, high.y))
+    }
+
+    /// The heads and slider ends of the selection, without spinners.
+    fn selected_ends(&self) -> impl Iterator<Item = Point> {
+        let selected = self.objects().filter(|(o, _)| self.selection.contains(&o.id) && !o.is_spinner());
+        selected.flat_map(|(o, d)| {
+            let tail = d.path.as_ref().map(|p| p.end());
+            [Some(o.pos), tail.map(|t| Point::new(t.x.round() as i32, t.y.round() as i32))]
+                .into_iter()
+                .flatten()
+        })
+    }
+
+    /// Limits a move so that no selected head or slider end leaves the playfield, if that is
+    /// on.
+    pub fn clamp_move(&self, dx: i32, dy: i32) -> (i32, i32) {
+        let (low, high) = self.bounds();
+        let axis = |delta: i32, get: fn(Point) -> i32| {
+            let min = self.selected_ends().map(get).min().unwrap_or(0);
+            let max = self.selected_ends().map(get).max().unwrap_or(0);
+            // Objects that start outside may stay there but not move further out.
+            delta.clamp((get(low) - min).min(0), (get(high) - max).max(0))
+        };
+        (axis(dx, |p| p.x), axis(dy, |p| p.y))
+    }
+
+    pub fn shift_selection_time(&mut self, delta: i32) -> bool {
+        delta != 0 && self.edit_selection(|o| o.shift_time(delta))
+    }
+
+    /// Moves the selection by whole ticks, measured from its first object.
+    pub fn nudge_selection_time(&mut self, ticks: i32) -> bool {
+        let Some(first) = self.selected_objects().next().map(|o| o.time) else { return false };
+        let target = timing::step(&self.map.timing_points, f64::from(first), self.divisor, ticks);
+        self.shift_selection_time(timing::to_object_time(target) - first)
+    }
+
+    /// Turns new combo off if every selected object has it, and on otherwise.
+    pub fn toggle_new_combo(&mut self) -> bool {
+        let enable = self.selected_objects().any(|o| !o.new_combo);
+        self.edit_selection(|o| {
+            o.new_combo = enable;
+            if !enable {
+                o.colour_skip = 0;
+            }
+        })
+    }
+
+    pub fn selected_objects(&self) -> impl Iterator<Item = &HitObject> {
+        self.map.objects.iter().filter(|o| self.selection.contains(&o.id))
+    }
+
+    /// Finishes an edit: removes `edit.removed` and inserts `new` in time order.
+    fn commit(&mut self, mut edit: Edit, mut new: Vec<HitObject>) {
+        for (i, _) in edit.removed.iter().rev() {
+            self.map.objects.remove(*i);
+        }
+        if let Some(timing) = &edit.timing {
+            timing.apply(&mut self.map.timing_points);
+        }
+        edit.settings.iter().for_each(|s| s.apply(&mut self.map));
+        new.sort_by_key(|o| o.time);
+        for o in new {
+            let i = self.map.objects.partition_point(|other| other.time <= o.time);
+            self.map.objects.insert(i, o.clone());
+            // Ascending inserts never shift an earlier one, so indices stay valid.
+            edit.inserted.push((i, o));
+        }
+        self.after_change(&edit);
+        self.history.push(edit);
+    }
+
+    fn after_change(&mut self, edit: &Edit) {
+        let changed: Vec<ObjectId> = edit.removed.iter().chain(&edit.inserted).map(|(_, o)| o.id).collect();
+        self.revision += 1;
+        if !edit.settings.is_empty() {
+            self.difficulty = self.map.difficulty();
+            self.colours = self.map.combo_colours();
+        }
+        self.derive(&changed);
+        let objects = &self.map.objects;
+        let alive: BTreeSet<ObjectId> = objects.iter().map(|o| o.id).collect();
+        self.selection.retain(|id| alive.contains(id));
+    }
+
+    /// Applies the settings that differ between `old` and `new` as one undo step. Returns
+    /// whether anything changed. Sliders keep their length in pixels unless
+    /// `resnap_lengths` is set.
+    pub fn apply_setup(&mut self, old: &Setup, new: &Setup, resnap_lengths: bool) -> bool {
+        let mut changed = self.map.only_settings();
+        changed.change_setup(old, new);
+        let names = ["General", "Metadata", "Difficulty", "Colours"];
+        let settings = SectionEdit::between(&self.map, &changed, &names);
+        if settings.is_empty() {
+            return false;
+        }
+        let mut edit = Edit { settings, ..Edit::default() };
+        let mut updated = vec![];
+        if resnap_lengths {
+            let multiplier = changed.difficulty().slider_multiplier;
+            for (i, o) in self.map.objects.iter().enumerate() {
+                let mut new = o.clone();
+                self.resnap_length(&mut new, o, &self.map.timing_points, multiplier);
+                if !new.same_data(o) {
+                    edit.removed.push((i, o.clone()));
+                    updated.push(new);
+                }
+            }
+        }
+        self.commit(edit, updated);
+        true
+    }
+
+    /// Whether the next undo or redo would change timing points.
+    pub fn undo_changes_timing(&self, redo: bool) -> bool {
+        self.history.next(redo).is_some_and(|edit| edit.timing.is_some())
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(edit) = self.history.undo(&mut self.map) else { return false };
+        self.after_change(&edit);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(edit) = self.history.redo(&mut self.map) else { return false };
+        self.after_change(&edit);
+        true
+    }
+
+    // --- Navigation and snapping ---
+
+    pub fn seek(&mut self, time: f64) {
+        let end = if self.song_length.is_some() { self.length() } else { self.last_time() + 5000.0 };
+        self.time = time.clamp(0.0, end.max(0.0));
+    }
+
+    pub fn seek_ticks(&mut self, count: i32) {
+        self.seek(timing::step(&self.map.timing_points, self.time, self.divisor, count));
+    }
+
+    /// Jumps to the next (`1`) or previous (`-1`) timing point.
+    pub fn seek_timing_point(&mut self, direction: i32) {
+        let mut times = self.map.timing_points.iter().map(|p| p.time);
+        let found = if direction > 0 {
+            times.find(|&t| t > self.time + 1.0)
+        } else {
+            times.rfind(|&t| t < self.time - 1.0)
+        };
+        if let Some(t) = found {
+            self.seek(t);
+        }
+    }
+
+    /// Moves to the next finer (`1`) or coarser (`-1`) beat divisor.
+    pub fn step_divisor(&mut self, direction: i32) {
+        let i = DIVISORS.iter().position(|&d| d == self.divisor).unwrap_or(3) as i32;
+        self.divisor = DIVISORS[(i + direction).clamp(0, DIVISORS.len() as i32 - 1) as usize];
+    }
+
+    /// Converts a cursor position to a playfield point, optionally on the grid.
+    pub fn snap_position(&self, at: Vec2, to_grid: bool) -> Point {
+        let grid = if to_grid { self.grid_size as f32 } else { 1.0 };
+        let axis = |v: f32| ((v / grid).round() * grid) as i32;
+        self.clamp_position(Point::new(axis(at.x), axis(at.y)))
+    }
+}
+
+#[cfg(test)]
+mod tests;
