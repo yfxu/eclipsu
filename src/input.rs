@@ -82,6 +82,8 @@ pub enum Action {
     ChangeSpeed(i32),
     /// Changes the master volume, in percent.
     ChangeVolume(i32),
+    /// Goes to the next (`1`) or previous (`-1`) tab.
+    SwitchTab(i32),
 }
 
 /// Ticks moved per step while Shift is held.
@@ -155,6 +157,7 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
             _ => return None,
         },
         (true, false, false) => match key {
+            Key::Tab => SwitchTab(1),
             Key::O => Open,
             Key::S => Save,
             Key::Z => Undo,
@@ -182,6 +185,7 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
             _ => return None,
         },
         (true, true, false) => match key {
+            Key::Tab => SwitchTab(-1),
             Key::P => AddTimingPoint(false),
             Key::B => RemoveBookmark,
             Key::D => Generate(generate_window::Kind::Polygon),

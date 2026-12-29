@@ -51,11 +51,6 @@ impl SetupWindow {
         (self.open, self.draft) = (false, None);
     }
 
-    /// Drops staged changes, or starts over with another map.
-    pub fn reset(&mut self) {
-        self.draft = None;
-    }
-
     /// Returns whether the map changed.
     pub fn apply(&mut self, editor: &mut Editor) -> bool {
         let Some(draft) = self.draft.take() else { return false };

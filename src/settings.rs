@@ -121,6 +121,13 @@ impl Settings {
         self.save().map_err(|e| format!("The settings were not saved: {e}"))
     }
 
+    /// Gives an open map the settings that change how it is shown and edited.
+    pub fn apply(&self, editor: &mut osu_core::editor::Editor) {
+        editor.fade_out = f64::from(self.fade_out);
+        editor.clamp_to_playfield = self.clamp_to_playfield;
+        editor.spacing_from_previous = self.spacing_from_previous;
+    }
+
     pub fn volume(&self) -> osu_audio::Volume {
         let part = |percent: i32| (self.master * percent) as f32 / 10_000.0;
         osu_audio::Volume { music: part(self.music), effects: part(self.effects) }

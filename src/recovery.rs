@@ -58,15 +58,14 @@ pub struct Recovery {
 }
 
 impl Recovery {
-    pub fn new() -> Self {
-        let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-        let state = state.or_else(|| Some(std::env::home_dir()?.join(".local/state")));
-        Self { folder: state.map(|s| s.join("osu-stable-editor/recovery")), ..Self::default() }
+    pub fn new(folder: Option<PathBuf>) -> Self {
+        Self { folder, ..Self::default() }
     }
 
-    #[cfg(test)]
-    pub fn at(folder: PathBuf) -> Self {
-        Self { folder: Some(folder), ..Self::default() }
+    /// Copies changes that have no copy yet, because `follow` is not called while a map is
+    /// hidden.
+    pub fn hide(&mut self, editor: &Editor) -> Result<(), String> {
+        if editor.is_dirty() && self.copied != Some(editor.revision()) { self.copy(editor) } else { Ok(()) }
     }
 
     /// Call every frame. Copies changes after a short time, and removes the copy once they
@@ -130,17 +129,45 @@ impl Recovery {
         self.copy(editor)
     }
 
-    /// The latest changes left behind for a difficulty, or for any if `path` is `None`.
-    pub fn find(&self, path: Option<&Path>) -> Option<Found> {
-        let path = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
-        let files = std::fs::read_dir(self.folder.as_ref()?).ok()?.flatten().map(|f| f.path());
-        files
-            .filter(|f| f.extension().is_some_and(|e| e == "osu") && self.own.as_ref() != Some(f))
-            .filter(|f| !is_in_use(f))
-            .filter_map(Found::read)
-            .filter(|f| path.as_ref().map_or_else(|| f.path.is_file(), |p| *p == f.path))
+    /// The latest changes left behind for a difficulty.
+    pub fn find(&self, path: &Path) -> Option<Found> {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let own = self.own.as_ref();
+        left_behind(self.folder.as_deref()?)
+            .filter(|f| Some(&f.file) != own && f.path == path)
             .max_by_key(|f| f.written)
     }
+}
+
+/// Where the copies are kept.
+pub fn folder() -> Option<PathBuf> {
+    Some(state_folder()?.join("recovery"))
+}
+
+/// Where this editor keeps what should survive a restart but is no setting.
+pub fn state_folder() -> Option<PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    let state = state.or_else(|| Some(std::env::home_dir()?.join(".local/state")));
+    state.map(|s| s.join("osu-stable-editor"))
+}
+
+/// The difficulties with changes that were left behind, the latest first.
+pub fn changed_maps(folder: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<Found> = left_behind(folder).filter(|f| f.path.is_file()).collect();
+    found.sort_by_key(|f| std::cmp::Reverse(f.written));
+    let mut paths: Vec<PathBuf> = vec![];
+    for f in found {
+        if !paths.contains(&f.path) {
+            paths.push(f.path);
+        }
+    }
+    paths
+}
+
+/// All copies that do not belong to another running editor.
+fn left_behind(folder: &Path) -> impl Iterator<Item = Found> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
+    files.filter(|f| f.extension().is_some_and(|e| e == "osu") && !is_in_use(f)).filter_map(Found::read)
 }
 
 /// Whether the editor that wrote a file is still running. Its process number is in the name.
@@ -153,6 +180,6 @@ fn is_in_use(file: &Path) -> bool {
 }
 
 /// FNV-1a. Unlike the standard library's, it is the same in every version.
-fn hash(text: &str) -> u64 {
+pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }

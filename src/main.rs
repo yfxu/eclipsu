@@ -8,6 +8,7 @@ mod export;
 mod input;
 mod recovery;
 mod rendering;
+mod session;
 mod settings;
 mod sounds;
 mod ui;

@@ -19,11 +19,15 @@ struct Window {
 impl Window {
     fn new() -> Self {
         let mut app = App::with_renderer(None);
+        let ctx = egui::Context::default();
         let map = osu_core::beatmap::Beatmap::parse(MAP.as_bytes()).unwrap();
-        app.editor = Some(Editor::new(map, "/nonexistent/map.osu".into()));
+        let path = Path::new("/nonexistent/map.osu");
+        app.show_map(Editor::new(map, path.into()), path, true, &ctx);
+        // It has no song.
+        app.message.clear();
         let mut window = Self {
             app,
-            ctx: egui::Context::default(),
+            ctx,
             modifiers: Modifiers::NONE,
             time: 0.0,
             size: egui::vec2(1200.0, 800.0),
@@ -121,8 +125,13 @@ impl Window {
         }]);
     }
 
+    fn load(&mut self, path: &Path) {
+        let ctx = self.ctx.clone();
+        self.app.open_file(path, true, &ctx);
+    }
+
     fn editor(&mut self) -> &mut Editor {
-        self.app.editor.as_mut().unwrap()
+        self.app.tab.editor.as_mut().unwrap()
     }
 
     fn lines(&mut self) -> Vec<String> {
@@ -216,7 +225,7 @@ fn a_shortcut_cancels_an_unfinished_control_point_drag() {
     let (from, to) = (w.at(200, 300), w.at(300, 200));
     w.button(from, LEFT, true);
     w.frame(vec![Event::PointerMoved(to)]);
-    assert!(w.app.preview.is_some());
+    assert!(w.app.tab.preview.is_some());
     assert_eq!(w.lines(), before, "nothing changes until the button is released");
     w.key(NONE, Key::Escape);
     w.button(to, LEFT, false);
@@ -306,7 +315,7 @@ fn copied_objects_survive_changing_the_difficulty() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("other.osu");
     std::fs::write(&file, "osu file format v14\n\n[TimingPoints]\n0,400,4,2,1,60,1,0\n").unwrap();
-    w.app.load(&file);
+    w.load(&file);
     std::fs::remove_dir_all(&dir).unwrap();
     w.paste("00:01:000 (1,2) - ");
     assert_eq!(w.lines(), ["100,100,0,5,0,0:0:0:0:", "200,200,200,1,0,0:0:0:0:"]);
@@ -451,10 +460,11 @@ fn unsaved_changes_are_not_dropped_silently() {
     let mut w = Window::new();
     w.click(100, 100, RIGHT);
     let ctx = w.ctx.clone();
-    w.app.request(Next::Open("/nonexistent/other.osu".into()), &ctx);
+    let id = w.app.tabs.active().unwrap().id;
+    w.app.request(Next::CloseTab(id), &ctx);
     assert!(matches!(w.app.dialog, Dialog::Unsaved(_)));
     w.key(NONE, Key::Num2);
-    assert!(w.app.tool == Tool::Select, "shortcuts are off while a dialog is open");
+    assert!(w.app.tab.tool == Tool::Select, "shortcuts are off while a dialog is open");
 }
 
 #[test]
@@ -513,9 +523,9 @@ fn the_offset_can_be_typed_without_triggering_shortcuts() {
     w.key(NONE, Key::Enter);
     w.frame(vec![]);
     assert_eq!(w.app.settings.song_offset, 23);
-    assert!(w.app.tool == Tool::Select && w.editor().selection().is_empty());
+    assert!(w.app.tab.tool == Tool::Select && w.editor().selection().is_empty());
     w.key(NONE, Key::Num3);
-    assert!(w.app.tool == Tool::Slider, "shortcuts work again while the window is open");
+    assert!(w.app.tab.tool == Tool::Slider, "shortcuts work again while the window is open");
 }
 
 #[test]
@@ -670,7 +680,7 @@ fn window_with_staged_line() -> Window {
     w.editor().seek(1000.0);
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
     w.frame(vec![]);
-    assert!(w.app.timing.open && w.app.timing.is_staged());
+    assert!(w.app.tab.timing.open && w.app.tab.timing.is_staged());
     w
 }
 
@@ -690,7 +700,7 @@ fn timing_changes_wait_for_apply() {
     click_text(&mut w, "Apply");
     assert_eq!(timing_lines(&mut w), [START, "1000,-80,4,2,1,35,0,0"]);
     assert_eq!(w.lines().len(), 2, "typing does not reach the shortcuts");
-    assert!(w.app.timing.open && !w.app.timing.is_staged());
+    assert!(w.app.tab.timing.open && !w.app.tab.timing.is_staged());
 
     // Both lines at once, then the green one is deleted with the keyboard.
     w.key(Modifiers::CTRL, Key::A);
@@ -718,18 +728,18 @@ fn closing_the_timing_window_asks_about_staged_changes() {
     {
         let mut w = window_with_staged_line();
         click_text(&mut w, "Close");
-        assert!(w.app.timing.open && matches!(w.app.dialog, Dialog::Staged(Staged::Timing, None)));
+        assert!(w.app.tab.timing.open && matches!(w.app.dialog, Dialog::Staged(Staged::Timing, None)));
         click_text(&mut w, button);
         assert!(matches!(w.app.dialog, Dialog::None));
-        assert_eq!((!w.app.timing.open, timing_lines(&mut w).len()), (closed, lines), "{button}");
-        assert_eq!(w.app.timing.is_staged(), !closed);
+        assert_eq!((!w.app.tab.timing.open, timing_lines(&mut w).len()), (closed, lines), "{button}");
+        assert_eq!(w.app.tab.timing.is_staged(), !closed);
     }
     // Without changes it just closes, also with the key.
     let mut w = Window::new();
     w.key(NONE, Key::F6);
-    assert!(w.app.timing.open);
+    assert!(w.app.tab.timing.open);
     w.key(NONE, Key::F6);
-    assert!(!w.app.timing.open && matches!(w.app.dialog, Dialog::None));
+    assert!(!w.app.tab.timing.open && matches!(w.app.dialog, Dialog::None));
 }
 
 #[test]
@@ -746,14 +756,14 @@ fn staged_timing_is_not_lost_by_quitting_or_undoing() {
     // An undo of applied timing would conflict with what is staged.
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
     click_text(&mut w, "Kiai time");
-    w.app.timing.focused = false;
+    w.app.tab.timing.focused = false;
     w.key(Modifiers::CTRL, Key::Z);
     assert_eq!(timing_lines(&mut w).len(), 2);
     assert!(w.app.message.contains("staged"));
     // In the window it undoes the staged change.
-    w.app.timing.focused = true;
+    w.app.tab.timing.focused = true;
     w.key(Modifiers::CTRL, Key::Z);
-    assert!(!w.app.timing.is_staged());
+    assert!(!w.app.tab.timing.is_staged());
 }
 
 #[test]
@@ -768,12 +778,12 @@ fn song_setup_waits_for_apply() {
         w.frame(vec![Event::Text(text.into())]);
         w.key(NONE, key);
     }
-    assert!(w.app.tool == Tool::Select, "typing does not reach the shortcuts");
+    assert!(w.app.tab.tool == Tool::Select, "typing does not reach the shortcuts");
     click_text(&mut w, "Difficulty");
     let field = w.last_text_position("Circle size") + egui::vec2(120.0, 0.0);
     enter(&mut w, field, "6.5");
     let radius = w.editor().difficulty().radius();
-    assert!(w.app.setup.is_staged() && !w.editor().is_dirty());
+    assert!(w.app.tab.setup.is_staged() && !w.editor().is_dirty());
 
     w.key(NONE, Key::F4);
     assert!(matches!(w.app.dialog, Dialog::Staged(Staged::Setup, None)));
@@ -782,9 +792,9 @@ fn song_setup_waits_for_apply() {
     click_text(&mut w, "Apply");
     assert!(w.editor().difficulty().radius() < radius);
     assert_eq!(w.editor().map().get("Metadata", "Version"), Some("A2"));
-    assert!(w.app.setup.open && !w.app.setup.is_staged());
+    assert!(w.app.tab.setup.open && !w.app.tab.setup.is_staged());
     w.key(NONE, Key::F4);
-    assert!(!w.app.setup.open);
+    assert!(!w.app.tab.setup.open);
     w.key(Modifiers::CTRL, Key::Z);
     assert_eq!(w.editor().difficulty().radius(), radius);
 }
@@ -800,7 +810,7 @@ fn quitting_asks_about_every_window_with_staged_changes() {
     let check = w.last_text_position("Epilepsy warning") + egui::vec2(105.0, 0.0);
     w.button(check, LEFT, true);
     w.button(check, LEFT, false);
-    assert!(w.app.setup.is_staged());
+    assert!(w.app.tab.setup.is_staged());
     let ctx = w.ctx.clone();
     w.app.request(Next::Quit, &ctx);
     for window in [Staged::Timing, Staged::Setup] {
@@ -813,14 +823,13 @@ fn quitting_asks_about_every_window_with_staged_changes() {
 }
 
 #[test]
-fn a_new_difficulty_waits_for_the_answer_about_unsaved_changes() {
-    let dir = std::env::temp_dir().join(format!("osu-app-create-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+fn a_new_difficulty_opens_in_its_own_tab() {
+    let dir = temporary("app-create");
     let count = || std::fs::read_dir(&dir).unwrap().count();
     let file = dir.join("map.osu");
     std::fs::write(&file, format!("{MAP}\n[Metadata]\nVersion:Hard\n")).unwrap();
     let mut w = Window::new();
-    w.app.load(&file);
+    w.load(&file);
     w.editor().place_circle(Point::new(5, 5), false);
 
     let create = |w: &mut Window, name: &str| {
@@ -839,16 +848,14 @@ fn a_new_difficulty_waits_for_the_answer_about_unsaved_changes() {
     create(&mut w, "hard");
     assert!(matches!(w.app.dialog, Dialog::NewDifficulty { .. }), "the name is used");
     click_text(&mut w, "Cancel");
-    create(&mut w, "Insane");
-    assert!(matches!(w.app.dialog, Dialog::Unsaved(Next::Create { .. })));
-    click_text(&mut w, "Cancel");
     assert_eq!(count(), 1, "nothing was created");
     create(&mut w, "Insane");
-    click_text(&mut w, "Discard changes");
     assert_eq!(count(), 2);
     assert_eq!(w.editor().map().get("Metadata", "Version"), Some("Insane"));
-    assert_eq!(w.lines().len(), 2, "without the discarded circle");
-    assert_eq!(w.app.siblings.len(), 2);
+    assert!(w.lines()[0].starts_with("5,5,"), "a copy of what was shown");
+    assert!(!w.editor().is_dirty());
+    w.load(&file);
+    assert!(w.editor().is_dirty(), "the other tab keeps its changes");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -856,7 +863,7 @@ fn a_new_difficulty_waits_for_the_answer_about_unsaved_changes() {
 fn rotating_shows_the_result_before_it_is_applied() {
     let mut w = Window::new();
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::R);
-    assert!(w.app.transform.is_none(), "nothing is selected");
+    assert!(w.app.tab.transform.is_none(), "nothing is selected");
     w.key(Modifiers::CTRL, Key::A);
     let before = w.lines();
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::R);
@@ -869,13 +876,13 @@ fn rotating_shows_the_result_before_it_is_applied() {
     assert_eq!(w.lines(), before);
     let shown = w.app.previews().unwrap().iter().next().unwrap().object.clone();
     click_text(&mut w, "Cancel");
-    assert!(w.app.transform.is_none() && w.lines() == before);
+    assert!(w.app.tab.transform.is_none() && w.lines() == before);
 
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::R);
     w.frame(vec![]);
     let field = w.last_text_position("0");
     enter(&mut w, field, "180");
-    assert!(w.app.transform.is_none(), "Enter is the same as OK");
+    assert!(w.app.tab.transform.is_none(), "Enter is the same as OK");
     assert_ne!(w.lines(), before);
     let i = w.editor().map().index_of(shown.id).unwrap();
     assert_eq!(w.editor().map().objects[i].pos, shown.pos);
@@ -959,7 +966,7 @@ fn the_edge_setting_applies_with_and_without_distance_snap() {
             (false, false) => -20,
         };
         assert_eq!(placed(&mut w), Some(Point::new(200, y)), "{clamp} {by_distance}");
-        assert_eq!(w.app.snaps_outside, by_distance);
+        assert_eq!(w.app.tab.snaps_outside, by_distance);
         w.key(NONE, Key::Num1);
         w.key(Modifiers::CTRL, Key::Z);
         w.editor().seek(1200.0);
@@ -1030,7 +1037,7 @@ fn the_polygon_dialog_adds_circles_at_the_current_time() {
     w.key(NONE, Key::Enter);
     let times: Vec<_> = w.editor().map().objects.iter().map(|o| (o.time, o.new_combo)).collect();
     assert_eq!(times[2..], [(2000, true), (2100, false), (2200, false)]);
-    assert!(w.app.generate.is_none() && !w.app.new_combo);
+    assert!(w.app.tab.generate.is_none() && !w.app.tab.new_combo);
 }
 
 #[test]
@@ -1040,7 +1047,7 @@ fn the_stream_dialog_replaces_the_selected_slider() {
     w.key(shortcut, Key::F);
     w.text_position("5 circles");
     w.key(NONE, Key::Escape);
-    assert!(w.app.generate.is_none() && w.slider().contains("L|200:300"));
+    assert!(w.app.tab.generate.is_none() && w.slider().contains("L|200:300"));
     w.key(shortcut, Key::F);
     w.key(NONE, Key::Enter);
     let made: Vec<_> = w.editor().selected_objects().map(|o| (o.pos.x, o.time)).collect();
@@ -1119,7 +1126,7 @@ fn a_song_becomes_a_new_map() {
     }
     w.editor().seek(100.0);
     w.key(Modifiers::CTRL, Key::P);
-    assert!(w.app.timing.is_staged());
+    assert!(w.app.tab.timing.is_staged());
     let ctx = w.ctx.clone();
     w.app.apply_staged(Staged::Timing, &ctx);
     assert_eq!(w.editor().map().timing_points.len(), 1);
@@ -1141,7 +1148,7 @@ fn the_background_is_shown_unless_it_is_hidden() {
     let map = MAP.replace("[TimingPoints]", "[Events]\n0,0,\"BG.png\",0,0\n\n[TimingPoints]");
     std::fs::write(folder.join("map.osu"), map).unwrap();
     let mut w = Window::new();
-    w.app.load(&folder.join("map.osu"));
+    w.load(&folder.join("map.osu"));
     let wait = |w: &mut Window| {
         for _ in 0..500 {
             w.frame(vec![]);
@@ -1185,8 +1192,8 @@ fn unsaved_changes_are_offered_after_a_crash() {
     let count = || std::fs::read_dir(&copies).map_or(0, |d| d.count());
     let start = || {
         let mut w = Window::new();
-        w.app.recovery = Recovery::at(copies.clone());
-        w.app.load(&file);
+        w.app.recovery_folder = Some(copies.clone());
+        w.load(&file);
         w.frame(vec![]);
         w
     };
@@ -1197,7 +1204,7 @@ fn unsaved_changes_are_offered_after_a_crash() {
     let changed = w.lines();
     w.frame(vec![]);
     assert_eq!(count(), 0, "it waits a moment");
-    let copy = |w: &mut Window| w.app.recovery.copy(w.app.editor.as_ref().unwrap()).unwrap();
+    let copy = |w: &mut Window| w.app.tab.recovery.copy(w.app.tab.editor.as_ref().unwrap()).unwrap();
     copy(&mut w);
     assert_eq!(count(), 1);
     // Undoing everything leaves nothing to restore.
@@ -1291,12 +1298,12 @@ fn sets_a_background_and_exports_the_map() {
     std::fs::write(folder.join("map.osu"), MAP).unwrap();
     image::RgbImage::new(20, 10).save(root.join("new.png")).unwrap();
     let mut w = Window::new();
-    w.app.load(&folder.join("map.osu"));
+    w.load(&folder.join("map.osu"));
     w.frame(vec![]);
-    assert_eq!(w.app.background_file, None);
+    assert_eq!(w.app.tab.background_file, None);
     w.app.set_background(&root.join("new.png"));
     w.frame(vec![]);
-    assert_eq!(w.app.background_file, Some(folder.join("new.png")));
+    assert_eq!(w.app.tab.background_file, Some(folder.join("new.png")));
     let ctx = w.ctx.clone();
     w.app.run(Action::Export, &ctx);
     assert!(w.app.message.starts_with("Save first"));
@@ -1313,7 +1320,7 @@ fn sets_a_background_and_exports_the_map() {
     assert_eq!(std::fs::read_dir(root.join("Exports")).unwrap().count(), 1);
     w.editor().undo();
     w.frame(vec![]);
-    assert_eq!(w.app.background_file, None);
+    assert_eq!(w.app.tab.background_file, None);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1344,7 +1351,7 @@ fn escape_closes_windows_from_front_to_back() {
     // As a click on it does.
     w.ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Popup::Timing.id()));
     w.frame(vec![]);
-    let open = |w: &Window| (w.app.timing.open, w.app.setup.open, w.app.settings_open);
+    let open = |w: &Window| (w.app.tab.timing.open, w.app.tab.setup.open, w.app.settings_open);
     assert_eq!(open(&w), (true, true, true));
     w.key(NONE, Key::Escape);
     assert_eq!(open(&w), (false, true, true));
@@ -1367,26 +1374,26 @@ fn escape_keeps_what_was_typed_and_asks() {
     w.button(field, LEFT, false);
     w.frame(vec![Event::Text("New".into())]);
     w.key(NONE, Key::Escape);
-    assert!(matches!(w.app.dialog, Dialog::Staged(Staged::Setup, None)) && w.app.setup.open);
+    assert!(matches!(w.app.dialog, Dialog::Staged(Staged::Setup, None)) && w.app.tab.setup.open);
     // Once more answers the question with "Cancel".
     w.key(NONE, Key::Escape);
-    assert!(matches!(w.app.dialog, Dialog::None) && w.app.setup.is_staged());
+    assert!(matches!(w.app.dialog, Dialog::None) && w.app.tab.setup.is_staged());
     // A slider being drawn is cancelled before the window closes.
     let mut w = Window::new();
     w.key(NONE, Key::F6);
     w.key(NONE, Key::Num3);
-    w.app.draft = Draft::Slider { head: Point::new(1, 1), points: vec![], time: 0 };
+    w.app.tab.draft = Draft::Slider { head: Point::new(1, 1), points: vec![], time: 0 };
     w.key(NONE, Key::Escape);
-    assert!(matches!(w.app.draft, Draft::None) && w.app.timing.open);
+    assert!(matches!(w.app.tab.draft, Draft::None) && w.app.tab.timing.open);
     w.key(NONE, Key::Escape);
-    assert!(!w.app.timing.open);
+    assert!(!w.app.tab.timing.open);
 }
 
 #[test]
 fn escape_closes_dialogs_and_menus_first() {
     let dialogs = [
         Dialog::Open(OpenDialog::new(Some(Path::new("/nonexistent/map.osu")))),
-        Dialog::NewDifficulty { name: String::new(), copy_objects: false },
+        Dialog::NewDifficulty { name: String::new(), copy_objects: false, taken: vec![] },
         Dialog::Unsaved(Next::Quit),
     ];
     for dialog in dialogs {
@@ -1505,4 +1512,189 @@ fn shift_click_selects_a_range_on_the_playfield() {
     assert_eq!(places[..3], [(100, 100), (200, 200), (300, 300)]);
     assert!((436..=438).contains(&places[3].0) && (310..=312).contains(&places[3].1), "{places:?}");
     assert_eq!(w.editor().selection().len(), 1);
+}
+
+/// Maps in a new folder, named after their file. Each has one circle more than the one before.
+fn maps(folder: &Path, names: &[&str]) -> Vec<PathBuf> {
+    let write = |(i, name): (usize, &&str)| {
+        let path = folder.join(format!("{name}.osu"));
+        let more: String = (0..i).map(|n| format!("50,50,{},1,0,0:0:0:0:\n", 2000 + n * 100)).collect();
+        let names = format!("[Metadata]\nTitle:Song\nVersion:{name}\n\n[Difficulty]");
+        std::fs::write(&path, MAP.replace("[Difficulty]", &names) + &more).unwrap();
+        path
+    };
+    names.iter().enumerate().map(write).collect()
+}
+
+fn tab_names(w: &Window) -> Vec<String> {
+    w.app.tabs.names()
+}
+
+#[test]
+fn tabs_keep_their_own_changes_and_positions() {
+    let dir = temporary("tabs");
+    let files = maps(&dir, &["One", "Two"]);
+    let mut w = Window::new();
+    files.iter().for_each(|f| w.load(f));
+    assert_eq!(tab_names(&w), ["(no name)", "One", "*Two"]);
+    w.key(NONE, Key::Num2);
+    w.editor().seek(3000.0);
+    w.click(300, 300, LEFT);
+    assert_eq!(w.lines().len(), 4);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    assert_eq!(tab_names(&w), ["(no name)", "*One", "Two"]);
+    assert_eq!((w.lines().len(), w.editor().time), (2, 1000.0));
+    assert!(w.app.tab.tool == Tool::Select && !w.editor().is_dirty());
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.lines().len(), 2, "undo belongs to the tab");
+    w.key(Modifiers::CTRL, Key::Tab);
+    assert_eq!((w.lines().len(), w.editor().time), (4, 3000.0));
+    assert!(w.app.tab.tool == Tool::Circle);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.lines().len(), 3);
+    // It goes around at the end. A file that is open is not opened again.
+    w.key(Modifiers::CTRL, Key::Tab);
+    assert_eq!(tab_names(&w), ["*(no name)", "One", "Two"]);
+    w.load(&files[0]);
+    assert_eq!(tab_names(&w), ["(no name)", "*One", "Two"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_preview_tab_is_reused_until_it_is_edited() {
+    let dir = temporary("preview");
+    let files = maps(&dir, &["One", "Two", "Three", "Four"]);
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.open_file(&files[0], false, &ctx);
+    w.app.open_file(&files[1], false, &ctx);
+    assert_eq!(tab_names(&w), ["(no name)", "*Two"]);
+    w.editor().select_all();
+    w.editor().move_selection(1, 1);
+    w.frame(vec![]);
+    w.app.open_file(&files[2], false, &ctx);
+    assert_eq!(tab_names(&w), ["(no name)", "Two", "*Three"]);
+    // A double click on the tab keeps it.
+    w.frame(vec![]);
+    let at = w.text_position("Three");
+    for _ in 0..2 {
+        w.button(at, LEFT, true);
+        w.button(at, LEFT, false);
+    }
+    w.app.open_file(&files[3], false, &ctx);
+    assert_eq!(tab_names(&w), ["(no name)", "Two", "Three", "*Four"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn closing_asks_about_each_tab_with_changes() {
+    let dir = temporary("closing");
+    let files = maps(&dir, &["One", "Two", "Three"]);
+    let read = |i: usize| std::fs::read_to_string(&files[i]).unwrap();
+    let before = [read(0), read(1), read(2)];
+    let mut w = Window::new();
+    for f in &files {
+        w.load(f);
+        w.editor().select_all();
+        w.editor().move_selection(1, 1);
+    }
+    let ctx = w.ctx.clone();
+    let id = w.app.tabs.active().unwrap().id;
+    w.app.request(Next::CloseTab(id), &ctx);
+    w.frame(vec![]);
+    click_text(&mut w, "Discard changes");
+    assert_eq!(tab_names(&w), ["(no name)", "One", "*Two"]);
+    assert_eq!(read(2), before[2]);
+
+    w.app.request(Next::Quit, &ctx);
+    w.frame(vec![]);
+    click_text(&mut w, "Discard changes");
+    assert_eq!(tab_names(&w), ["(no name)", "*One", "Two"], "goes on with the next one");
+    // After a cancel, it asks about both again.
+    click_text(&mut w, "Cancel");
+    assert!(!w.app.quitting && w.app.has_changes());
+    w.app.request(Next::Quit, &ctx);
+    w.frame(vec![]);
+    click_text(&mut w, "Save");
+    w.frame(vec![]);
+    assert!(!w.app.quitting && matches!(w.app.dialog, Dialog::Unsaved(Next::Quit)));
+    click_text(&mut w, "Discard changes");
+    assert!(w.app.quitting);
+    assert_eq!((read(0) == before[0], read(1) == before[1]), (false, true));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn staged_changes_belong_to_their_tab() {
+    let dir = temporary("staged-tabs");
+    let files = maps(&dir, &["One", "Two"]);
+    let mut w = Window::new();
+    files.iter().for_each(|f| w.load(f));
+    w.key(NONE, Key::F4);
+    w.frame(vec![]);
+    let field = w.last_text_position("Difficulty name") + egui::vec2(150.0, 0.0);
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.frame(vec![Event::Text("New ".into())]);
+    // What is being typed stays in this tab.
+    w.key(Modifiers::CTRL, Key::Tab);
+    w.frame(vec![]);
+    assert_eq!(tab_names(&w), ["*(no name)", "One", "Two"]);
+    assert!(!w.app.tab.setup.open && w.app.has_changes());
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    assert!(w.app.tab.setup.open && w.app.tab.setup.is_staged());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tabs_come_back_at_the_next_start() {
+    let dir = temporary("session-app");
+    let files = maps(&dir, &["One", "Two", "Three"]);
+    let start = |path: Option<&Path>| {
+        let mut app = App::with_renderer(None);
+        app.session_file = Some(dir.join("state/session"));
+        app.recovery_folder = Some(dir.join("copies"));
+        let ctx = egui::Context::default();
+        app.restore_tabs(path, &ctx);
+        let size = egui::vec2(1200.0, 800.0);
+        let cursor = egui::CursorIcon::Default;
+        Window { app, ctx, modifiers: NONE, time: 0.0, size, cursor }
+    };
+    let mut w = start(None);
+    assert!(w.app.tabs.is_empty());
+    files.iter().for_each(|f| w.load(f));
+    w.editor().seek(1200.0);
+    w.load(&files[1]);
+    w.editor().seek(1400.0);
+    w.app.save_session();
+
+    std::fs::remove_file(&files[0]).unwrap();
+    let mut w = start(None);
+    assert_eq!(tab_names(&w), ["*Two", "Three"]);
+    assert_eq!(w.editor().time, 1400.0);
+    assert_eq!(w.app.tabs.unread(), 1, "only the active one is read");
+    w.key(Modifiers::CTRL, Key::Tab);
+    assert_eq!((w.app.tabs.unread(), w.editor().time), (0, 1200.0));
+
+    // Both have changes when the editor stops.
+    for _ in 0..2 {
+        w.editor().select_all();
+        w.editor().move_selection(3, 0);
+        w.key(Modifiers::CTRL, Key::Tab);
+    }
+    w.key(Modifiers::CTRL, Key::Tab);
+    assert_eq!(std::fs::read_dir(dir.join("copies")).unwrap().count(), 2, "copied when they are hidden");
+    let mut w = start(Some(&files[2]));
+    for _ in 0..2 {
+        assert!(!w.editor().is_dirty());
+        w.frame(vec![]);
+        click_text(&mut w, "Restore");
+    }
+    assert!(matches!(w.app.dialog, Dialog::None));
+    assert_eq!(w.app.tabs.names().len(), 2);
+    for _ in 0..2 {
+        assert!(w.editor().is_dirty());
+        w.key(Modifiers::CTRL, Key::Tab);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
