@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 188 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 191 tests pass, clippy is clean, and the release build is current.
 
 | Phase | Done | Missing |
 | :-- | :-- | :-- |

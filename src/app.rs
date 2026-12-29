@@ -11,6 +11,7 @@ use crate::rendering::{SELECTED, colour};
 use crate::settings::Settings;
 use crate::sounds::SoundLibrary;
 use crate::ui::{
+    Popup,
     generate_window::{self, GenerateWindow},
     new_map_dialog::{self, NewMapDialog, is_song},
     open_dialog::{self, OpenDialog, find_songs_folder, is_image, songs_folder},
@@ -191,6 +192,9 @@ pub struct App {
     setup: SetupWindow,
     transform: Option<TransformWindow>,
     generate: Option<GenerateWindow>,
+    /// Whether the front window should be closed at the end of this frame. Its fields can
+    /// then still take in what was being typed.
+    closes_popup: bool,
     message: String,
     quitting: bool,
     /// Where the views were last drawn.
@@ -261,6 +265,7 @@ impl App {
             setup: SetupWindow::default(),
             transform: None,
             generate: None,
+            closes_popup: false,
             message: String::new(),
             quitting: false,
             playfield_area: Rect::ZERO,
@@ -542,6 +547,16 @@ impl App {
             self.save(false, None, ctx);
             return;
         }
+        if action == Action::Cancel {
+            // An open menu or list is closed by egui.
+            if egui::Popup::is_any_open(ctx) {
+                return;
+            }
+            if matches!(self.draft, Draft::None) && self.has_popup() {
+                self.closes_popup = true;
+                return;
+            }
+        }
         let Some(editor) = &mut self.editor else { return };
         match action {
             Action::Open | Action::NewMap | Action::Save => {}
@@ -675,8 +690,6 @@ impl App {
                 self.transform = None;
                 self.generate = self.editor.as_ref().map(|e| GenerateWindow::new(kind, e));
             }
-            Action::Cancel if self.transform.is_some() => self.transform = None,
-            Action::Cancel if self.generate.is_some() => self.generate = None,
             Action::Cancel => {
                 if matches!(self.draft, Draft::None) {
                     editor.clear_selection();
@@ -1624,7 +1637,10 @@ impl App {
     fn show_settings(&mut self, ctx: &egui::Context) {
         // Over the playfield, so that it does not hide the timeline.
         let corner = self.playfield_area.min + egui::vec2(8.0, 8.0);
-        let window = egui::Window::new("Editor settings").open(&mut self.settings_open).default_pos(corner);
+        let window = egui::Window::new("Editor settings")
+            .id(Popup::Settings.id())
+            .open(&mut self.settings_open)
+            .default_pos(corner);
         let shown = window.collapsible(false).resizable(false).default_width(300.0).show(ctx, |ui| {
             ui.set_max_width(300.0);
             self.settings.show(ui)
@@ -1704,6 +1720,37 @@ impl App {
     }
 
     /// Closes a window, asking first if it would lose changes.
+    fn popups(&self) -> impl Iterator<Item = Popup> {
+        let all = [
+            (Popup::Settings, self.settings_open),
+            (Popup::Timing, self.timing.open),
+            (Popup::Setup, self.setup.open),
+            (Popup::Transform, self.transform.is_some()),
+            (Popup::Generate, self.generate.is_some()),
+        ];
+        all.into_iter().filter(|(_, open)| *open).map(|(popup, _)| popup)
+    }
+
+    fn has_popup(&self) -> bool {
+        self.popups().next().is_some()
+    }
+
+    /// Closes the window in front of the others, asking first if it would lose changes.
+    fn close_front_popup(&mut self, ctx: &egui::Context) {
+        let order: Vec<egui::Id> = ctx.memory(|m| m.layer_ids().map(|l| l.id).collect());
+        let place = |popup: &Popup| order.iter().position(|id| *id == popup.id());
+        match self.popups().max_by_key(place) {
+            Some(Popup::Settings) => self.settings_open = false,
+            Some(Popup::Timing) => self.close_window(Staged::Timing),
+            Some(Popup::Setup) => self.close_window(Staged::Setup),
+            Some(Popup::Transform) => self.transform = None,
+            Some(Popup::Generate) => self.generate = None,
+            None => {}
+        }
+        // The windows were already drawn in this frame.
+        ctx.request_repaint();
+    }
+
     fn close_window(&mut self, window: Staged) {
         let staged = match window {
             Staged::Timing => self.timing.is_staged(),
@@ -1933,6 +1980,9 @@ impl App {
         self.show_setup(&ctx);
         self.show_transform(&ctx);
         self.show_generate(&ctx);
+        if std::mem::take(&mut self.closes_popup) {
+            self.close_front_popup(&ctx);
+        }
         self.show_dialog(&ctx);
         self.follow_editor();
         if let Some(editor) = self.editor.as_ref().filter(|_| !self.quitting)

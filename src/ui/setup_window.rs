@@ -69,7 +69,8 @@ impl SetupWindow {
             Draft { setup: base.clone(), base }
         });
         let mut open = true;
-        let window = egui::Window::new("Song setup").open(&mut open).default_pos(corner);
+        let window =
+            egui::Window::new("Song setup").id(super::Popup::Setup.id()).open(&mut open).default_pos(corner);
         let shown = window.collapsible(false).resizable(false).show(ctx, |ui| {
             ui.set_width(WIDTH);
             ui.horizontal(|ui| {

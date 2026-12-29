@@ -52,7 +52,8 @@ impl GenerateWindow {
             Kind::Polygon => "Create polygon circles",
             Kind::Stream => "Convert slider to stream",
         };
-        let window = egui::Window::new(title).open(&mut open).default_pos(corner);
+        let window =
+            egui::Window::new(title).id(super::Popup::Generate.id()).open(&mut open).default_pos(corner);
         let shown = window.collapsible(false).resizable(false).show(ctx, |ui| self.contents(ui, editor));
         if open { shown?.inner? } else { Some(Request::Close) }
     }

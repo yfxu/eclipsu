@@ -35,6 +35,7 @@ They are defined in `src/input.rs`.
 | `Ctrl+arrows` | Nudge selection by 1 pixel. Without a selection, left/right jumps between bookmarks |
 | `Left` / `Right`, with `Shift` | Seek one tick, four ticks |
 | `Up` / `Down` | Next / previous timing point |
+| `Esc` | Close the front window, or cancel. See [below](#to-check-against-stable) |
 | `F4` | Song setup |
 | `F6` | Timing and control points |
 | `Ctrl+P` / `Ctrl+Shift+P` | Add a red / green line at the current time |
@@ -122,7 +123,8 @@ and the timeline selects single ones. Wheel down seeks forward, `Up` goes to the
 
 ## To check against stable
 
-- **`Esc`.** Stable leaves the editor. Here it cancels a placement or clears the selection.
+- **`Esc`.** Stable leaves the editor. Here it closes a menu or dialog, cancels a placement, closes the front window, or
+  clears the selection, in this order. Each press does one of them.
 - **`Ctrl+D`.** The wiki says "1 measure after last selected object", but stable was seen to add one more tick.
   Whether it counts from the start or the end of that object is unknown. Here it is the end.
 - **`Ctrl+Up` / `Ctrl+Down`** change the speed in stable and also nudge the selection. Here the selection wins.

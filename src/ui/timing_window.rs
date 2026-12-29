@@ -106,7 +106,10 @@ impl TimingWindow {
         let mut draft = self.draft.take().unwrap_or_else(|| TimingDraft::new(editor));
         draft.follow(editor);
         let mut open = true;
-        let window = egui::Window::new("Timing and control points").open(&mut open).default_pos(corner);
+        let window = egui::Window::new("Timing and control points")
+            .id(super::Popup::Timing.id())
+            .open(&mut open)
+            .default_pos(corner);
         let shown = window.collapsible(false).resizable(false).show(ctx, |ui| {
             let mut request = None;
             // A fixed height, or the vertical separator would grow with the window.

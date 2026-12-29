@@ -9,5 +9,21 @@ pub mod setup_window;
 pub mod timing_window;
 pub mod transform_window;
 
+/// Windows that are open next to the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Popup {
+    Settings,
+    Timing,
+    Setup,
+    Transform,
+    Generate,
+}
+
+impl Popup {
+    pub fn id(self) -> egui::Id {
+        egui::Id::unique(("popup", self))
+    }
+}
+
 /// Colour of changes that are not applied yet.
 pub const STAGED: egui::Color32 = egui::Color32::from_rgb(255, 220, 80);

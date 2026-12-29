@@ -76,7 +76,8 @@ impl TransformWindow {
             Kind::Rotate => "Rotate by",
             Kind::Scale => "Scale by",
         };
-        let window = egui::Window::new(title).open(&mut open).default_pos(corner);
+        let window =
+            egui::Window::new(title).id(super::Popup::Transform.id()).open(&mut open).default_pos(corner);
         let shown = window.collapsible(false).resizable(false).show(ctx, |ui| self.contents(ui, editor));
         if open { shown?.inner? } else { Some(Request::Close) }
     }

@@ -1315,3 +1315,82 @@ fn playback_that_saves_power_keeps_an_even_pace() {
     // After a long pause it starts again.
     assert_eq!(until_next_frame(&mut next, start + ms(900)), first);
 }
+
+#[test]
+fn escape_closes_windows_from_front_to_back() {
+    let mut w = Window::new();
+    w.editor().select_all();
+    w.key(NONE, Key::F6);
+    w.key(NONE, Key::F4);
+    w.app.settings_open = true;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    // As a click on it does.
+    w.ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Popup::Timing.id()));
+    w.frame(vec![]);
+    let open = |w: &Window| (w.app.timing.open, w.app.setup.open, w.app.settings_open);
+    assert_eq!(open(&w), (true, true, true));
+    w.key(NONE, Key::Escape);
+    assert_eq!(open(&w), (false, true, true));
+    w.key(NONE, Key::Escape);
+    assert_eq!(open(&w), (false, true, false));
+    w.key(NONE, Key::Escape);
+    assert_eq!(open(&w), (false, false, false));
+    assert_eq!(w.editor().selection().len(), 2, "the selection stays until all are closed");
+    w.key(NONE, Key::Escape);
+    assert!(w.editor().selection().is_empty());
+}
+
+#[test]
+fn escape_keeps_what_was_typed_and_asks() {
+    let mut w = Window::new();
+    w.key(NONE, Key::F4);
+    w.frame(vec![]);
+    let field = w.last_text_position("Difficulty name") + egui::vec2(150.0, 0.0);
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.frame(vec![Event::Text("New".into())]);
+    w.key(NONE, Key::Escape);
+    assert!(matches!(w.app.dialog, Dialog::Staged(Staged::Setup, None)) && w.app.setup.open);
+    // Once more answers the question with "Cancel".
+    w.key(NONE, Key::Escape);
+    assert!(matches!(w.app.dialog, Dialog::None) && w.app.setup.is_staged());
+    // A slider being drawn is cancelled before the window closes.
+    let mut w = Window::new();
+    w.key(NONE, Key::F6);
+    w.key(NONE, Key::Num3);
+    w.app.draft = Draft::Slider { head: Point::new(1, 1), points: vec![], time: 0 };
+    w.key(NONE, Key::Escape);
+    assert!(matches!(w.app.draft, Draft::None) && w.app.timing.open);
+    w.key(NONE, Key::Escape);
+    assert!(!w.app.timing.open);
+}
+
+#[test]
+fn escape_closes_dialogs_and_menus_first() {
+    let dialogs = [
+        Dialog::Open(OpenDialog::new(Some(Path::new("/nonexistent/map.osu")))),
+        Dialog::NewDifficulty { name: String::new(), copy_objects: false },
+        Dialog::Unsaved(Next::Quit),
+    ];
+    for dialog in dialogs {
+        let mut w = Window::new();
+        w.app.settings_open = true;
+        w.app.dialog = dialog;
+        for _ in 0..3 {
+            w.frame(vec![]);
+        }
+        w.key(NONE, Key::Escape);
+        assert!(matches!(w.app.dialog, Dialog::None));
+        assert!(w.app.settings_open, "one press closes one thing");
+    }
+    let mut w = Window::new();
+    w.app.settings_open = true;
+    w.frame(vec![]);
+    click_text(&mut w, "Edit");
+    w.text_position("Insert break");
+    w.key(NONE, Key::Escape);
+    assert!(w.app.settings_open);
+    w.key(NONE, Key::Escape);
+    assert!(!w.app.settings_open);
+}
