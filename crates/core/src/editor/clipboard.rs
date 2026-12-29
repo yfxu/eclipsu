@@ -73,7 +73,8 @@ impl Editor {
         Copied { text, objects }
     }
 
-    /// Adds copies of `objects` with the first one at `time`, and selects them.
+    /// Adds copies of `objects` with the first one at `time`, and selects them. As in stable,
+    /// they replace objects that start at the same times.
     /// Distances in time stay the same to the millisecond.
     pub fn paste(&mut self, objects: &[HitObject], time: i32) -> bool {
         let Some(first) = objects.iter().map(|o| o.time).min() else { return false };
@@ -87,7 +88,7 @@ impl Editor {
             })
             .collect();
         let ids: Vec<ObjectId> = new.iter().map(|o| o.id).collect();
-        self.insert(new);
+        self.insert_replacing(new);
         self.selection = ids.into_iter().collect();
         true
     }

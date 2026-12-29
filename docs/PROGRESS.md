@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 191 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 193 tests pass, clippy is clean, and the release build is current.
 
 | Phase | Done | Missing |
 | :-- | :-- | :-- |
@@ -32,9 +32,7 @@ started. It begins with step 1, tabs, in a separate git branch. What follows is 
 
 - Stable opens a new difficulty made here, but only after `F5`. It would be nice if it found it by itself.
 - A map with many kinds of edits has not been opened in stable yet.
-- A map made for a new song, a break edited here, and an exported `.osz` have not been opened in stable yet.
 - The savings of the 30 fps option were not measured on the real screen.
-- What stable does when objects are pasted onto others is not known.
 - Memory is about 127 MB with a small map open. The goal is under 100 MB idle and under 200 MB in typical use.
 
 ## Decisions by the user

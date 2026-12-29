@@ -4,6 +4,7 @@ use super::undo::Edit;
 use super::{Editor, Hitsound, hitsounds};
 use crate::beatmap::path::SliderPath;
 use crate::beatmap::{CurveType, HitObject, Kind, Point, Slider, timing};
+use std::collections::BTreeSet;
 
 /// The curve type stable picks for a new slider with these control points.
 pub fn curve_for(head: Point, points: &[Point]) -> CurveType {
@@ -78,17 +79,42 @@ impl Editor {
             hitsounds::change(&mut object, None, |h| *h = self.next_hitsound);
         }
         self.clear_selection();
+        self.insert_replacing(vec![object]);
+    }
+
+    /// Adds objects in place of those that start at the same times.
+    pub(super) fn insert_replacing(&mut self, objects: Vec<HitObject>) {
+        let times: BTreeSet<i32> = objects.iter().map(|o| o.time).collect();
         // Times are whole milliseconds, so an object on the same tick can be 1 ms off.
-        let same_time = |o: &HitObject| (i64::from(o.time) - i64::from(time)).abs() <= 1;
+        let same_time =
+            |o: &HitObject| times.range(o.time.saturating_sub(1)..=o.time.saturating_add(1)).next().is_some();
         let old = self.map.objects.iter().enumerate().filter(|(_, o)| same_time(o));
         let removed = old.map(|(i, o)| (i, o.clone())).collect();
-        self.commit(Edit { removed, ..Edit::default() }, vec![object]);
+        self.commit(Edit { removed, ..Edit::default() }, objects);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_objects_replace_those_that_start_at_their_times() {
+        // A copied pair 200 ms apart lands on a circle and 1 ms beside one. The slider from 1800
+        // to 2200 and the circle between the two do not start at either time.
+        let text = "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1\n\n\
+[TimingPoints]\n0,400,4,2,1,60,1,0\n\n[HitObjects]\n1,1,1000,5,0\n2,2,1200,1,0\n\
+3,3,1800,2,0,L|103:3,1,100\n4,4,2000,1,0\n5,5,2100,1,0\n6,6,2201,1,0\n";
+        let mut e = Editor::new(Beatmap::parse(text.as_bytes()).unwrap(), "unused".into());
+        e.select_in_time(1000.0, 1200.0, false);
+        let copied = e.copy().objects;
+        assert!(e.paste(&copied, 2000));
+        let found: Vec<_> = e.map.objects.iter().map(|o| (o.time, o.pos.x)).collect();
+        assert_eq!(found, [(1000, 1), (1200, 2), (1800, 3), (2000, 1), (2100, 5), (2200, 2)]);
+        assert_eq!(e.selection().len(), 2);
+        assert!(e.undo());
+        assert_eq!(e.map.serialize(), text, "one undo step brings the old objects back");
+    }
     use crate::beatmap::Beatmap;
 
     #[test]

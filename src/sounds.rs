@@ -23,6 +23,8 @@ fn list(folder: &Path) -> Listing {
 
 pub struct SoundLibrary {
     map_folder: PathBuf,
+    skins: Option<PathBuf>,
+    /// The folder of the chosen skin, if it exists.
     skin: Option<PathBuf>,
     built_in: HashMap<String, Arc<Sample>>,
     /// Samples by file, to decode each only once. A changed file is loaded again.
@@ -32,10 +34,17 @@ pub struct SoundLibrary {
 impl SoundLibrary {
     /// `songs` is where stable's songs are, for maps that are kept somewhere else.
     pub fn new(map_folder: &Path, songs: &Path) -> Self {
-        let game = map_folder.ancestors().chain(songs.ancestors()).find(|d| d.join(GAME_FILE).is_file());
+        let game = game_folder(map_folder, songs);
         let built_in = game.map(|g| built_in_sounds(&g.join(GAME_FILE))).unwrap_or_default();
-        let skin = game.and_then(skin_folder);
-        Self { map_folder: map_folder.to_path_buf(), skin, built_in, files: HashMap::new() }
+        let skins = game.map(|g| g.join("Skins"));
+        Self { map_folder: map_folder.to_path_buf(), skins, skin: None, built_in, files: HashMap::new() }
+    }
+
+    /// Chooses the skin by its folder name. Without one, only the built-in sounds are used.
+    pub fn set_skin(&mut self, name: &str) {
+        let is_name = !name.is_empty() && !name.contains(['/', '\\']) && !matches!(name, "." | "..");
+        let folder = self.skins.as_ref().filter(|_| is_name).map(|s| s.join(name));
+        self.skin = folder.filter(|f| f.is_dir());
     }
 
     pub fn map_folder(&self) -> &Path {
@@ -97,20 +106,18 @@ impl SoundLibrary {
     }
 }
 
-/// The skin chosen in stable's settings, unless its sounds are turned off.
-fn skin_folder(game: &Path) -> Option<PathBuf> {
-    // One settings file per Windows user, as `osu!.name.cfg`.
-    let configs = list(game).into_iter().filter(|(name, _)| {
-        name.strip_prefix("osu!.").and_then(|n| n.strip_suffix(".cfg")).is_some_and(|n| !n.is_empty())
-    });
-    let (_, newest) = configs.max_by_key(|(_, p)| std::fs::metadata(p).and_then(|m| m.modified()).ok())?;
-    let text = String::from_utf8_lossy(&std::fs::read(newest).ok()?).into_owned();
-    let get = |key: &str| {
-        text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim())
-    };
-    let name = get("Skin").filter(|n| !n.is_empty() && !n.contains(['/', '\\']) && *n != "..")?;
-    let folder = game.join("Skins").join(name);
-    (get("SkinSamples") != Some("0") && folder.is_dir()).then_some(folder)
+fn game_folder<'a>(map_folder: &'a Path, songs: &'a Path) -> Option<&'a Path> {
+    map_folder.ancestors().chain(songs.ancestors()).find(|d| d.join(GAME_FILE).is_file())
+}
+
+/// Names of the skins in stable's folder.
+pub fn skins(songs: &Path) -> Vec<String> {
+    let folder = game_folder(songs, songs).map(|g| g.join("Skins"));
+    let entries = folder.and_then(|f| std::fs::read_dir(f).ok()).into_iter().flatten().flatten();
+    let folders = entries.filter(|e| e.path().is_dir());
+    let mut names: Vec<String> = folders.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
 }
 
 /// Finds the hitsounds in the game file. Returns nothing if it has another format.
@@ -231,10 +238,15 @@ mod tests {
                 "Songs/map/soft-hitclap2.wav",
             ],
         );
-        std::fs::write(game.0.join("osu!.me.cfg"), "Skin = Mine\r\nSkinSamples = 1\r\n").unwrap();
         let map = game.0.join("Songs/map");
         let mut library = SoundLibrary::new(&map, Path::new("/nonexistent"));
         assert!(!library.has_built_in(), "an unknown game file is not an error");
+        for name in ["", "..", "Missing", "../Skins/Mine"] {
+            library.set_skin(name);
+            assert_eq!(library.skin, None, "{name}");
+        }
+        assert_eq!(skins(&map), ["Mine"]);
+        library.set_skin("Mine");
         let mut path = |index| {
             let name = SampleName::Named { set: SampleSet::Soft, name: "hitclap", index };
             let sound = HitSound { time: 0.0, until: None, sample: name, volume: 1.0 };

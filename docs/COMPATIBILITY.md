@@ -13,7 +13,7 @@ Measured by `crates/core/tests/corpus.rs` on local stable-saved maps.
 | Slider velocity is narrowed to `f32` before use, so 3/4 beat can be `121.499996292114` | 39,623 of 40,346 slider lengths are on the beat grid to 0.001 px |
 
 | MP3 files start after the encoder padding that LAME or Lavc wrote in the file, and at the first sample if there is none | Objects match the sound equally well in both groups: median lag 23 ms (27 files) and 26 ms (12 files) |
-| Hitsounds are found in the map's folder, then in the skin chosen in stable, then in `osu!gameplay.dll` | All 242,340 hitsounds of 173 local maps have a file |
+| Hitsounds are found in the map's folder, then in the skin, then in `osu!gameplay.dll` | All 242,340 hitsounds of 173 local maps have a file |
 | Saving renames the file to `Artist - Title (Creator) [Difficulty].osu` after one of these was changed, without characters that Windows forbids | Confirmed by a stable user. 172 of 173 local files have this name |
 | Changing the base slider velocity leaves the length of sliders alone | Confirmed by a stable user |
 | Slower playback keeps the pitch of the song | Confirmed by a stable user |
@@ -23,10 +23,11 @@ Measured by `crates/core/tests/corpus.rs` on local stable-saved maps.
 | A stream with a chosen number of circles is spread evenly over the slider's duration, with the last one at its end. It follows repeats back and forth | Confirmed by a stable user |
 | Moving a slider keeps its head and its end inside the playfield, but a new slider may be drawn to the outside | Confirmed by a stable user |
 | Stable opens a difficulty created here, after `F5` in song select | Tested by a stable user |
+| Stable opens a map for a new song made here, and an exported `.osz` with an edited break | Tested by a stable user |
 | Circles and slider bodies are drawn at 59/64 of the radius in which they can be hit | The hit circle built into stable is 118 of 128 pixels wide, and the source of osu!(lazer) uses the same edge for slider bodies |
 | A break starts 200 ms after the object before it ends, and ends when the next object appears | 141 and 142 of the 159 breaks in local maps, within 1 ms. The others were probably moved by hand |
 | Stable's exports are called `Artist - Title.osz` in the `Exports` folder next to `Songs` | The 2 local exports |
-| A newly placed object replaces one that starts at the same time | Reported by a stable user |
+| A newly placed or pasted object replaces one that starts at the same time | Reported by a stable user |
 | Distance snap measures from the end of a slider, not from its head | Distances after sliders are multiples of a tenth of the spacing in 5,827 of 22,102 pairs from the end and 3,818 from the head. Chance gives 3,804 |
 | Green lines change the distance of distance snap, although the osu! wiki says that only the base slider velocity counts | 3,967 of 17,926 pairs fit with green lines (chance: 2,721), and 3,295 without (chance: 3,190) |
 | If the slider velocity changes between two objects, distance snap uses the one at the new or dragged object | Confirmed by a stable user |
@@ -101,6 +102,8 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - A chosen background is copied next to the map and never replaces a file. It changes only the open difficulty.
 - An export contains every file in the map's folder, except hidden ones and packages. Unsaved changes have to be
   saved first. It replaces an older export of the same name.
+- The skin for hitsounds is chosen in the editor settings and is `User` at first. It does not follow stable's setting.
+- `Shift` + click on the timeline selects a range of objects.
 - Playback can show 30 frames per second to save power. This is off by default.
 - A map for a new song gets the folder `Artist - Title`, with a copy of the song called `audio.mp3` (or `.ogg`,
   `.wav`). It is created only after the names were entered. It has no timing, and the settings that are assumed to be

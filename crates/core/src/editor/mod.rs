@@ -312,6 +312,13 @@ impl Editor {
         self.extend_selection(inside, extend);
     }
 
+    /// Selects the objects from one to another, in either order.
+    pub fn select_range(&mut self, from: ObjectId, to: ObjectId, extend: bool) {
+        let (Some(a), Some(b)) = (self.map.index_of(from), self.map.index_of(to)) else { return };
+        let inside = self.map.objects[a.min(b)..=a.max(b)].iter().map(|o| o.id).collect();
+        self.extend_selection(inside, extend);
+    }
+
     fn extend_selection(&mut self, ids: Vec<ObjectId>, extend: bool) {
         self.edges = None;
         if !extend {

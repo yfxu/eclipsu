@@ -60,6 +60,15 @@ inside the playfield** is turned off in the editor settings.
 Where the slider velocity changes between two objects, the one at the new or dragged object counts, as in stable.
 The editor settings can switch this to the previous object's velocity.
 
+### Selecting on the timeline
+
+| Mouse | Action |
+| :-- | :-- |
+| Click, `Ctrl` + click | Select one object, add or remove one |
+| `Shift` + click | Select every object from the last clicked one to this one. With `Ctrl`, keep the rest selected |
+| Drag beside the objects | Select the objects in that time |
+| Drag an object, with `Shift` | Move the selection in time, without beat snap |
+
 ### Editing a slider
 
 Select a single slider to see its control points.
@@ -110,6 +119,8 @@ Changes are staged until **Apply**, as in the timing window.
 hold `Shift` to ignore the beat snap.
 
 ### Pasting
+
+Pasted objects replace those that start at the same times.
 
 `Ctrl+C` puts a timestamp such as `01:26:101 (1,2,3) - ` on the system clipboard and keeps the complete
 objects inside the editor. `Ctrl+V` pastes those objects. If a different timestamp was copied since then,

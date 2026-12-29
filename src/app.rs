@@ -152,6 +152,11 @@ pub struct App {
     /// What to select if the button is released in the same place, for a press on the
     /// slider that was already selected: some edges or the whole slider.
     pressed_edges: Option<(Pos2, Option<Edges>)>,
+    /// An object on the timeline that was pressed with `Shift`. A click selects up to it, and
+    /// a drag moves it without beat snap.
+    pressed_range: Option<(Pos2, ObjectId)>,
+    /// Where such a range starts: the object that was last clicked on the timeline.
+    range_start: Option<ObjectId>,
     copied: Copied,
     /// The song of the open beatmap, unless it could not be opened.
     player: Option<Player>,
@@ -237,6 +242,8 @@ impl App {
             preview: None,
             anchor_presses: 0,
             pressed_edges: None,
+            pressed_range: None,
+            range_start: None,
             copied: Copied::default(),
             player: None,
             song: None,
@@ -318,6 +325,8 @@ impl App {
         editor.clamp_to_playfield = self.settings.clamp_to_playfield;
         editor.spacing_from_previous = self.settings.spacing_from_previous;
         self.pressed_edges = None;
+        self.pressed_range = None;
+        self.range_start = None;
         self.background_name = None;
         self.editor = Some(editor);
         self.siblings = siblings(path);
@@ -883,6 +892,7 @@ impl App {
             }
         };
         let library = self.sounds.insert(library);
+        library.set_skin(&self.settings.hitsound_skin);
         player.set_sounds(library.resolve(editor.hit_sounds()));
         self.sounds_revision = Some(editor.revision());
     }
@@ -1201,6 +1211,18 @@ impl App {
             // Everything was already drawn in this frame.
             ctx.request_repaint();
         }
+        if let Some((from, id)) = self.pressed_range.take()
+            && let Some(editor) = &mut self.editor
+            && pointer.latest_pos().is_some_and(|to| to.distance(from) <= CLICK_DISTANCE)
+        {
+            // The selection can have changed elsewhere since the last click.
+            let selected = |id: &ObjectId| editor.selection().contains(id);
+            let first = || editor.selected_objects().next().map(|o| o.id);
+            let start = self.range_start.filter(selected).or_else(first).unwrap_or(id);
+            self.range_start = Some(start);
+            editor.select_range(start, id, ctx.input(|i| i.modifiers.ctrl));
+            ctx.request_repaint();
+        }
     }
 
     // --- Timeline ---
@@ -1226,14 +1248,19 @@ impl App {
                         .map(Edges::One);
                     // Clicking the selected edge again goes back to the whole slider.
                     self.pressed_edges = Some((at, edge.filter(|_| edge != editor.selected_edges())));
+                } else if modifiers.shift {
+                    self.pressed_range = Some((at, id));
                 }
-                if modifiers.ctrl {
-                    editor.toggle_selected(id);
-                } else if !editor.selection().contains(&id) {
-                    editor.select_only(id);
+                if !modifiers.shift {
+                    self.range_start = Some(id);
+                    if modifiers.ctrl {
+                        editor.toggle_selected(id);
+                    } else if !editor.selection().contains(&id) {
+                        editor.select_only(id);
+                    }
                 }
                 if let Some(i) = editor.map().index_of(id)
-                    && editor.selection().contains(&id)
+                    && (editor.selection().contains(&id) || (modifiers.shift && !modifiers.ctrl))
                     && !self.locked
                 {
                     self.preview = None;
@@ -1254,6 +1281,14 @@ impl App {
             } else {
                 self.drag = Drag::TimelineBox { from: time };
             }
+        }
+        if let (Drag::TimelineMove { grabbed, .. } | Drag::TimelineEnd { grabbed, .. }, Some(time)) =
+            (self.drag, cursor)
+            && ((time - grabbed) as f32 * zoom).abs() > CLICK_DISTANCE
+            && let Some((_, id)) = self.pressed_range.take()
+            && !editor.selection().contains(&id)
+        {
+            editor.select_only(id);
         }
         if let (Drag::TimelineMove { grabbed, anchor, delta }, Some(time)) = (&mut self.drag, cursor) {
             let moved = time - *grabbed;
@@ -1318,6 +1353,11 @@ impl App {
         let painter = ui.painter_at(area);
         let dragged = if let Drag::Break { index, new, .. } = self.drag { Some((index, new)) } else { None };
         timeline.paint(&painter, dragged);
+        // Objects are in front of breaks, so they get the click.
+        let on_edge = |at| timeline.pick(at).is_none() && timeline.break_edge_at(at).is_some();
+        if dragged.is_some() || (matches!(self.drag, Drag::None) && hover.is_some_and(on_edge)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         if let (Drag::TimelineBox { from }, Some(to)) = (self.drag, cursor) {
             let (a, b) = (timeline.x(from), timeline.x(to));
             selection_box(&painter, Rect::from_x_y_ranges(a.min(b)..=a.max(b), area.y_range()));
@@ -1654,6 +1694,8 @@ impl App {
         editor.fade_out = f64::from(self.settings.fade_out);
         editor.clamp_to_playfield = self.settings.clamp_to_playfield;
         editor.spacing_from_previous = self.settings.spacing_from_previous;
+        // Another skin may have been chosen for the hitsounds.
+        self.sounds_revision = None;
         // The playfield was already drawn in this frame.
         ctx.request_repaint();
         let offset = f64::from(self.settings.song_offset);
@@ -1955,6 +1997,7 @@ impl App {
         }
         if ctx.input(|i| i.pointer.primary_pressed()) {
             self.pressed_edges = None;
+            self.pressed_range = None;
         }
         self.follow_song(&ctx);
         self.follow_export();

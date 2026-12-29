@@ -30,6 +30,8 @@ pub struct Settings {
     pub master: i32,
     pub music: i32,
     pub effects: i32,
+    /// Folder name of the skin whose hitsounds are used. Empty for only osu!'s own.
+    pub hitsound_skin: String,
     /// The creator of the last new beatmap.
     pub creator: String,
     /// `None` if there is no place to save to.
@@ -49,6 +51,7 @@ impl Default for Settings {
             master: 100,
             music: 60,
             effects: 80,
+            hitsound_skin: "User".into(),
             creator: String::new(),
             file: None,
         }
@@ -66,8 +69,10 @@ impl Settings {
         let text = std::fs::read_to_string(file).unwrap_or_default();
         let mut settings = Self { file: Some(file.to_path_buf()), ..Self::default() };
         for (name, value) in text.lines().filter_map(|l| l.split_once('=')) {
-            if name.trim() == "creator" {
-                settings.creator = value.trim().into();
+            match name.trim() {
+                "creator" => settings.creator = value.trim().into(),
+                "hitsound_skin" => settings.hitsound_skin = value.trim().into(),
+                _ => {}
             }
             let Ok(value) = value.trim().parse::<i32>() else { continue };
             let within = |range: RangeInclusive<i32>| value.clamp(*range.start(), *range.end());
@@ -95,7 +100,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
@@ -106,6 +111,7 @@ impl Settings {
             self.master,
             self.music,
             self.effects,
+            self.hitsound_skin,
             self.creator
         );
         std::fs::write(file, text)
@@ -153,6 +159,8 @@ impl Settings {
     /// Shows the settings and saves them after a change. Returns whether one changed,
     /// or why it was not saved.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Result<bool, String> {
+        let skin = self.show_hitsound_skin(ui);
+        ui.separator();
         let offset = milliseconds(
             ui,
             "Song offset",
@@ -199,10 +207,39 @@ impl Settings {
         let note = "Shows 30 frames per second instead of 60 while the song plays. It looks less smooth, but \
                     needs less of the processor and graphics chip. Sound and input stay as they are.";
         ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-        if offset.finished || fade.finished || clamp || spacing || shown || bright || slow {
+        if offset.finished || fade.finished || clamp || spacing || shown || bright || slow || skin {
             self.save_or_explain()?;
         }
-        Ok(offset.changed || fade.changed || clamp || spacing || shown || brightness.changed() || slow)
+        Ok(offset.changed
+            || fade.changed
+            || clamp
+            || spacing
+            || shown
+            || brightness.changed()
+            || slow
+            || skin)
+    }
+
+    fn show_hitsound_skin(&mut self, ui: &mut egui::Ui) -> bool {
+        const BUILT_IN: &str = "osu! default";
+        let before = self.hitsound_skin.clone();
+        ui.horizontal(|ui| {
+            ui.label("Hitsounds from skin");
+            let shown = if before.is_empty() { BUILT_IN } else { &before };
+            egui::ComboBox::from_id_salt("hitsound skin")
+                .selected_text(shown)
+                .width(150.0)
+                .truncate()
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.hitsound_skin, String::new(), BUILT_IN);
+                    for name in crate::sounds::skins(&crate::ui::open_dialog::songs_folder()) {
+                        ui.selectable_value(&mut self.hitsound_skin, name.clone(), name);
+                    }
+                });
+        });
+        let note = "The map's own hitsounds come first. What the skin lacks comes from osu! itself.";
+        ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
+        self.hitsound_skin != before
     }
 }
 
@@ -248,6 +285,8 @@ mod tests {
         settings.song_offset = -12;
         settings.effects = 35;
         settings.creator = "a = b".into();
+        assert_eq!(settings.hitsound_skin, "User");
+        settings.hitsound_skin.clear();
         settings.fade_out = 0;
         assert!(settings.clamp_to_playfield);
         settings.clamp_to_playfield = false;
@@ -263,6 +302,7 @@ mod tests {
         assert_eq!((loaded.show_background, loaded.background_brightness), (false, 70));
         assert_eq!(loaded.creator, "a = b");
         assert!(loaded.slow_playback);
+        assert_eq!(loaded.hitsound_skin, "", "osu!'s own sounds stay chosen");
         assert!(!loaded.clamp_to_playfield && loaded.spacing_from_previous);
         assert!((loaded.volume().effects - 0.35).abs() < 1e-6);
         std::fs::write(&file, "future = 1\nsong_offset_ms = 99999\n").unwrap();

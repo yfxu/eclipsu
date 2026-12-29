@@ -13,6 +13,7 @@ struct Window {
     modifiers: Modifiers,
     time: f64,
     size: egui::Vec2,
+    cursor: egui::CursorIcon,
 }
 
 impl Window {
@@ -26,6 +27,7 @@ impl Window {
             modifiers: Modifiers::NONE,
             time: 0.0,
             size: egui::vec2(1200.0, 800.0),
+            cursor: egui::CursorIcon::Default,
         };
         window.frame(vec![]);
         window.frame(vec![]);
@@ -44,6 +46,7 @@ impl Window {
         let app = &mut self.app;
         let mut output = self.ctx.run_ui(input, |ui| app.window(ui));
         output.textures_delta.clear();
+        self.cursor = output.platform_output.cursor_icon;
     }
 
     /// Where a text is drawn first.
@@ -280,13 +283,18 @@ fn holding_the_paste_shortcut_pastes_once() {
     let mut w = Window::new();
     w.key(Modifiers::CTRL, Key::A);
     w.frame(vec![Event::Copy]);
+    // Pasting in the same place would replace the objects there.
+    w.editor().time = 3000.0;
     for _ in 0..5 {
         w.frame(vec![Event::Paste("x".into())]);
     }
     assert_eq!(w.lines().len(), 4);
-    w.release_paste();
-    w.paste("x");
-    assert_eq!(w.lines().len(), 6);
+    w.editor().time = 5000.0;
+    for _ in 0..2 {
+        w.release_paste();
+        w.paste("x");
+        assert_eq!(w.lines().len(), 6);
+    }
 }
 
 #[test]
@@ -1252,7 +1260,15 @@ fn breaks_are_dragged_on_the_timeline() {
         pos2(area.center().x + (time - 1500.0) * w.app.zoom, area.top() + 4.0)
     };
     let (from, to) = (at(&w, 1400.0), at(&w, 2010.0));
-    w.drag(from, to);
+    // The cursor shows what can be dragged, and stays while it is.
+    w.frame(vec![Event::PointerMoved(to)]);
+    assert_eq!(w.cursor, egui::CursorIcon::Default);
+    w.frame(vec![Event::PointerMoved(from)]);
+    assert_eq!(w.cursor, egui::CursorIcon::PointingHand);
+    w.button(from, LEFT, true);
+    w.frame(vec![Event::PointerMoved(to + egui::vec2(0.0, 200.0))]);
+    assert_eq!(w.cursor, egui::CursorIcon::PointingHand);
+    w.button(to, LEFT, false);
     assert_eq!(w.editor().map().breaks(), [(2000.0, 8400.0)]);
     let (from, to) = (at(&w, 2000.0), at(&w, 1900.0));
     w.drag(from, to);
@@ -1393,4 +1409,53 @@ fn escape_closes_dialogs_and_menus_first() {
     assert!(w.app.settings_open);
     w.key(NONE, Key::Escape);
     assert!(!w.app.settings_open);
+}
+
+#[test]
+fn shift_click_selects_a_range_on_the_timeline() {
+    let mut w = Window::new();
+    for time in [1400.0, 1600.0, 1800.0] {
+        w.editor().time = time;
+        w.editor().place_circle(Point::new(50, 50), false);
+    }
+    w.editor().time = 1400.0;
+    w.frame(vec![]);
+    let at =
+        |w: &Window, time: f32| w.app.timeline_area.center() + egui::vec2((time - 1400.0) * w.app.zoom, 0.0);
+    let click = |w: &mut Window, time: f32, modifiers: Modifiers| {
+        let pos = at(w, time);
+        w.modifiers = modifiers;
+        w.button(pos, LEFT, true);
+        w.button(pos, LEFT, false);
+        w.modifiers = NONE;
+        w.time += 1.0;
+        w.editor().selected_objects().map(|o| o.time).collect::<Vec<_>>()
+    };
+    let before = w.lines();
+    assert_eq!(click(&mut w, 1200.0, Modifiers::SHIFT), [1200], "nothing was selected before");
+    assert_eq!(click(&mut w, 1600.0, Modifiers::SHIFT), [1200, 1400, 1600]);
+    // The start stays, so the range can shrink and turn around.
+    assert_eq!(click(&mut w, 1400.0, Modifiers::SHIFT), [1200, 1400]);
+    assert_eq!(click(&mut w, 1000.0, Modifiers::SHIFT), [1000, 1200]);
+    // With Ctrl the rest stays selected.
+    assert_eq!(click(&mut w, 1600.0, Modifiers::CTRL), [1000, 1200, 1600]);
+    assert_eq!(click(&mut w, 1800.0, Modifiers::CTRL | Modifiers::SHIFT), [1000, 1200, 1600, 1800]);
+    // It starts at an object that was selected on the playfield.
+    let id = w.editor().map().objects[1].id;
+    w.editor().select_only(id);
+    assert_eq!(click(&mut w, 1600.0, Modifiers::SHIFT), [1200, 1400, 1600]);
+    w.app.locked = true;
+    assert_eq!(click(&mut w, 1400.0, Modifiers::SHIFT), [1200, 1400], "locked notes can be selected");
+    w.app.locked = false;
+    assert_eq!(w.lines(), before);
+
+    // A drag with Shift still moves only the object under it, without beat snap.
+    let (from, to) = (at(&w, 1800.0), at(&w, 1930.0));
+    w.modifiers = Modifiers::SHIFT;
+    w.drag(from, to);
+    w.modifiers = NONE;
+    let times: Vec<i32> = w.editor().map().objects.iter().map(|o| o.time).collect();
+    assert_eq!(times[..4], [1000, 1200, 1400, 1600]);
+    assert!((1925..=1935).contains(&times[4]), "{times:?}");
+    assert_eq!(w.editor().selection().len(), 1);
 }
