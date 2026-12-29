@@ -30,6 +30,7 @@ use osu_core::editor::{
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// What the mouse is currently dragging.
 #[derive(Clone, Copy)]
@@ -163,6 +164,8 @@ pub struct App {
     /// The editor's time as last set by the player. If it differs, something else
     /// moved the time and the player has to follow.
     heard: f64,
+    /// When playback is due to show its next frame, if it saves power.
+    next_frame: Option<Instant>,
     /// Whether the next placed object starts a combo.
     new_combo: bool,
     grid_snap: bool,
@@ -237,6 +240,7 @@ impl App {
             sounds_revision: None,
             speed: 100,
             heard: 0.0,
+            next_frame: None,
             new_combo: false,
             grid_snap: true,
             distance_snap: false,
@@ -899,6 +903,7 @@ impl App {
     fn follow_song(&mut self, ctx: &egui::Context) {
         let (Some(editor), Some(player)) = (&mut self.editor, &mut self.player) else { return };
         if !player.is_playing() {
+            self.next_frame = None;
             return;
         }
         if let Some(e) = player.take_error() {
@@ -910,6 +915,8 @@ impl App {
         self.heard = editor.time;
         if player.has_ended() {
             player.pause();
+        } else if self.settings.slow_playback {
+            ctx.request_repaint_after(until_next_frame(&mut self.next_frame, Instant::now()));
         } else {
             ctx.request_repaint();
         }
@@ -1934,6 +1941,20 @@ impl App {
             self.message = e;
         }
     }
+}
+
+/// How long to wait for the next frame of a playback that saves power. Input can cause frames
+/// in between, which must not delay the next one.
+fn until_next_frame(next: &mut Option<Instant>, now: Instant) -> Duration {
+    const INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 30);
+    let due = match *next {
+        Some(due) if due > now => due,
+        // Counted from when it was due, or small delays would add up.
+        Some(due) if due + INTERVAL > now => due + INTERVAL,
+        _ => now + INTERVAL,
+    };
+    *next = Some(due);
+    due - now
 }
 
 fn wide_button(ui: &mut egui::Ui, on: bool, name: impl Into<egui::WidgetText>, key: &str) -> bool {

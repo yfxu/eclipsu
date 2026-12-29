@@ -1300,3 +1300,18 @@ fn sets_a_background_and_exports_the_map() {
     assert_eq!(w.app.background_file, None);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn playback_that_saves_power_keeps_an_even_pace() {
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    let mut next = None;
+    let first = until_next_frame(&mut next, start);
+    assert_eq!(first.as_millis(), 33);
+    // A frame because of input does not move the next one.
+    assert_eq!(until_next_frame(&mut next, start + ms(10)), first - ms(10));
+    // One that comes 5 ms late is made up for.
+    assert_eq!(until_next_frame(&mut next, start + first + ms(5)), first - ms(5));
+    // After a long pause it starts again.
+    assert_eq!(until_next_frame(&mut next, start + ms(900)), first);
+}

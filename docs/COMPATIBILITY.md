@@ -101,6 +101,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - A chosen background is copied next to the map and never replaces a file. It changes only the open difficulty.
 - An export contains every file in the map's folder, except hidden ones and packages. Unsaved changes have to be
   saved first. It replaces an older export of the same name.
+- Playback can show 30 frames per second to save power. This is off by default.
 - A map for a new song gets the folder `Artist - Title`, with a copy of the song called `audio.mp3` (or `.ogg`,
   `.wav`). It is created only after the names were entered. It has no timing, and the settings that are assumed to be
   stable's defaults.

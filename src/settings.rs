@@ -24,6 +24,8 @@ pub struct Settings {
     pub show_background: bool,
     /// How bright the background image is, in percent.
     pub background_brightness: i32,
+    /// Whether playback shows only 30 frames per second.
+    pub slow_playback: bool,
     /// Volumes in percent.
     pub master: i32,
     pub music: i32,
@@ -43,6 +45,7 @@ impl Default for Settings {
             spacing_from_previous: false,
             show_background: true,
             background_brightness: 40,
+            slow_playback: false,
             master: 100,
             music: 60,
             effects: 80,
@@ -76,6 +79,7 @@ impl Settings {
                 "spacing_from_previous" => settings.spacing_from_previous = value != 0,
                 "show_background" => settings.show_background = value != 0,
                 "background_brightness" => settings.background_brightness = within(BRIGHTNESS_RANGE),
+                "slow_playback" => settings.slow_playback = value != 0,
                 "master_volume" => settings.master = percent,
                 "music_volume" => settings.music = percent,
                 "effects_volume" => settings.effects = percent,
@@ -91,13 +95,14 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
             i32::from(self.spacing_from_previous),
             i32::from(self.show_background),
             self.background_brightness,
+            i32::from(self.slow_playback),
             self.master,
             self.music,
             self.effects,
@@ -189,10 +194,15 @@ impl Settings {
         let slider = egui::Slider::new(&mut self.background_brightness, BRIGHTNESS_RANGE).suffix("%");
         let brightness = ui.add_enabled(self.show_background, slider.text("Brightness"));
         let bright = brightness.drag_stopped() || (brightness.changed() && !brightness.dragged());
-        if offset.finished || fade.finished || clamp || spacing || shown || bright {
+        ui.separator();
+        let slow = ui.checkbox(&mut self.slow_playback, "Save power during playback").changed();
+        let note = "Shows 30 frames per second instead of 60 while the song plays. It looks less smooth, but \
+                    needs less of the processor and graphics chip. Sound and input stay as they are.";
+        ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
+        if offset.finished || fade.finished || clamp || spacing || shown || bright || slow {
             self.save_or_explain()?;
         }
-        Ok(offset.changed || fade.changed || clamp || spacing || shown || brightness.changed())
+        Ok(offset.changed || fade.changed || clamp || spacing || shown || brightness.changed() || slow)
     }
 }
 
@@ -244,12 +254,15 @@ mod tests {
         assert!(!settings.spacing_from_previous);
         settings.spacing_from_previous = true;
         (settings.show_background, settings.background_brightness) = (false, 70);
+        assert!(!settings.slow_playback);
+        settings.slow_playback = true;
         settings.save().unwrap();
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
         assert_eq!((settings.fade_out, loaded.fade_out), (0, 0));
         assert_eq!((loaded.show_background, loaded.background_brightness), (false, 70));
         assert_eq!(loaded.creator, "a = b");
+        assert!(loaded.slow_playback);
         assert!(!loaded.clamp_to_playfield && loaded.spacing_from_previous);
         assert!((loaded.volume().effects - 0.35).abs() < 1e-6);
         std::fs::write(&file, "future = 1\nsong_offset_ms = 99999\n").unwrap();
