@@ -1,0 +1,227 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index b5a7730..2b245c7 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -17,6 +17,7 @@ eframe = { version = "0.38", default-features = false, features = ["clipboard",
+ egui = { version = "0.38", default-features = false }
+ egui_glow = { version = "0.38", default-features = false }
+ # For background images. egui already uses it for the clipboard.
++glutin = { version = "0.32.3", default-features = false, features = ["egl"] }
+ image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ # For .osz packages.
+ zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+diff --git a/src/app.rs b/src/app.rs
+index d8dc0c1..3340a5a 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -209,6 +209,23 @@ const CLICK_DISTANCE: f32 = 4.0;
+ const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.03..=2.0;
+ 
+ impl App {
++    pub fn for_measuring(gl: &eframe::glow::Context) -> Self { Self::with_renderer(Some(SliderRenderer::new(gl).unwrap())) }
++    pub fn load_for_measuring(&mut self, p: &Path) { self.load(p); self.settings.show_background = std::env::var("NOBG").is_err(); let e = self.editor.as_mut().unwrap(); e.seek(60000.0); eprintln!("{} objects, {} lines", e.map().objects.len(), e.map().timing_points.len()); }
++    pub fn window_for_measuring(&mut self, ui: &mut egui::Ui) { self.window(ui) }
++    pub fn time_for_measuring(&mut self, by: f64) -> f64 { let e = self.editor.as_mut().unwrap(); let t = e.time + by; e.seek(t); e.time }
++    pub fn areas_for_measuring(&self) -> Vec<(usize, Rect)> {
++        let (p, t, s) = (self.playfield_area, self.timeline_area, self.seek_area);
++        let all = |a: egui::Pos2, b: egui::Pos2| Rect::from_min_max(a, b);
++        vec![
++            (6, p),
++            (4, all(egui::pos2(0.0, p.top()), p.left_bottom())),
++            (5, all(p.right_top(), egui::pos2(9999.0, p.bottom()))),
++            (3, all(egui::pos2(0.0, p.bottom()), egui::pos2(9999.0, s.bottom() + 99.0))),
++            (2, all(egui::pos2(0.0, t.top() - 3.0), egui::pos2(9999.0, p.top()))),
++            (1, all(egui::pos2(0.0, 0.0), egui::pos2(9999.0, t.top() - 3.0))),
++        ]
++    }
++
+     pub fn new(cc: &eframe::CreationContext, path: Option<&Path>) -> Result<Self, String> {
+         cc.egui_ctx.set_theme(egui::Theme::Dark);
+         // Ctrl with + and - would otherwise scale the interface.
+@@ -1936,6 +1953,8 @@ impl eframe::App for App {
+ 
+ impl App {
+     fn window(&mut self, ui: &mut egui::Ui) {
++        use crate::measure::mark;
++        mark("start");
+         let ctx = ui.ctx().clone();
+         if ctx.input(|i| i.viewport().close_requested())
+             && !self.quitting
+@@ -1968,12 +1987,19 @@ impl App {
+             self.handle_wheel(&ctx);
+         }
+         self.follow_background();
++        mark("x");
+         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
++        mark("x");
+         egui::Panel::top("timeline").show(ui, |ui| self.top(ui));
++        mark("x");
+         egui::Panel::bottom("seek").show(ui, |ui| self.bottom(ui));
++        mark("x");
+         egui::Panel::left("tools").resizable(false).exact_size(96.0).show(ui, |ui| self.tools(ui));
++        mark("x");
+         egui::Panel::right("toggles").resizable(false).exact_size(120.0).show(ui, |ui| self.toggles(ui));
++        mark("x");
+         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.playfield(ui));
++        mark("x");
+         self.finish_click(&ctx);
+         self.show_settings(&ctx);
+         self.show_timing(&ctx);
+@@ -1990,6 +2016,7 @@ impl App {
+         {
+             self.message = e;
+         }
++        mark("end");
+     }
+ }
+ 
+diff --git a/src/main.rs b/src/main.rs
+index 2cb4c3a..d041e4e 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6,6 +6,7 @@
+ mod app;
+ mod export;
+ mod input;
++mod measure;
+ mod recovery;
+ mod rendering;
+ mod settings;
+@@ -15,6 +16,10 @@ mod ui;
+ use std::path::PathBuf;
+ 
+ fn main() -> eframe::Result {
++    if let Ok(p) = std::env::var("MEASURE") {
++        measure::run(&p);
++        return Ok(());
++    }
+     let path = std::env::args_os().nth(1).map(PathBuf::from);
+     let options = eframe::NativeOptions {
+         renderer: eframe::Renderer::Glow,
+diff --git a/src/measure.rs b/src/measure.rs
+new file mode 100644
+index 0000000..b0b7672
+--- /dev/null
++++ b/src/measure.rs
+@@ -0,0 +1,121 @@
++#![allow(unsafe_code)]
++//! Times each part of a frame offscreen on the graphics chip. See `scripts/measure.sh`.
++use crate::app::App;
++use eframe::glow::{self, HasContext};
++use glutin::api::egl::{device::Device, display::Display};
++use glutin::config::ConfigTemplateBuilder;
++use glutin::context::{ContextAttributesBuilder, ContextApi, Version};
++use std::cell::RefCell;
++use std::sync::Arc;
++use std::time::Instant;
++
++thread_local!(pub static MARKS: RefCell<Vec<(&'static str, Instant)>> = const { RefCell::new(vec![]) });
++pub fn mark(name: &'static str) { MARKS.with(|m| m.borrow_mut().push((name, Instant::now()))); }
++
++fn med(v: &mut [f64]) -> f64 { v.sort_by(f64::total_cmp); if v.is_empty() { 0.0 } else { v[v.len() / 2] } }
++fn p95(v: &mut [f64]) -> f64 { v.sort_by(f64::total_cmp); if v.is_empty() { 0.0 } else { v[v.len() * 95 / 100] } }
++
++pub fn run(path: &str) {
++    let gl = Arc::new(unsafe {
++        let device = Device::query_devices().unwrap().next().unwrap();
++        let display = Display::with_device(&device, None).unwrap();
++        let config = display.find_configs(ConfigTemplateBuilder::new().with_surface_type(glutin::config::ConfigSurfaceTypes::empty()).build()).unwrap().next().unwrap();
++        let attr = ContextAttributesBuilder::new().with_context_api(ContextApi::OpenGl(Some(Version::new(3, 3)))).build(None);
++        let context = display.create_context(&config, &attr).unwrap().make_current_surfaceless().unwrap();
++        std::mem::forget(context);
++        use glutin::display::GlDisplay;
++        glow::Context::from_loader_function(|s| display.get_proc_address(&std::ffi::CString::new(s).unwrap()))
++    });
++    const W: i32 = 2256; const H: i32 = 1504;
++    let ppp = 1.875f32;
++    unsafe {
++        println!("renderer: {}", gl.get_parameter_string(glow::RENDERER));
++        let fb = gl.create_framebuffer().unwrap();
++        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fb));
++        for (kind, at) in [(glow::RGBA8, glow::COLOR_ATTACHMENT0), (glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT)] {
++            let rb = gl.create_renderbuffer().unwrap();
++            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(rb));
++            gl.renderbuffer_storage(glow::RENDERBUFFER, kind, W, H);
++            gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, at, glow::RENDERBUFFER, Some(rb));
++        }
++        assert_eq!(gl.check_framebuffer_status(glow::FRAMEBUFFER), glow::FRAMEBUFFER_COMPLETE);
++    }
++    let mut painter = egui_glow::Painter::new(gl.clone(), "", None, false).unwrap();
++    let ctx = egui::Context::default();
++    ctx.set_theme(egui::Theme::Dark);
++    let size = egui::vec2(W as f32 / ppp, H as f32 / ppp);
++    let mut app = App::for_measuring(&gl);
++    app.load_for_measuring(std::path::Path::new(path));
++    let mut clock = 0.0;
++    let frame = |app: &mut App, clock: &mut f64| {
++        *clock += 1.0 / 60.0;
++        let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(*clock), ..Default::default() };
++        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(ppp);
++        MARKS.with(|m| m.borrow_mut().clear());
++        let t0 = Instant::now();
++        let out = ctx.run_ui(input, |ui| app.window_for_measuring(ui));
++        (t0, Instant::now(), out)
++    };
++    // Warm up: fonts, background, meshes.
++    for _ in 0..60 {
++        let (_, _, mut out) = frame(&mut app, &mut clock);
++        let p = ctx.tessellate(out.shapes, out.pixels_per_point);
++        unsafe { gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT) };
++        painter.paint_and_update_textures([W as u32, H as u32], ppp, &p, &mut out.textures_delta);
++        std::thread::sleep(std::time::Duration::from_millis(10));
++    }
++    let names = ["prepare", "menu", "timeline", "seek", "tools", "toggles", "playfield", "windows"];
++    let mut code: Vec<Vec<f64>> = vec![vec![]; names.len()];
++    let mut tess: Vec<Vec<f64>> = vec![vec![]; names.len()];
++    let mut verts: Vec<Vec<f64>> = vec![vec![]; names.len()];
++    let (mut run, mut tessellate, mut paint, mut gpu, mut total) = (vec![], vec![], vec![], vec![], vec![]);
++    let count = 600;
++    let start = app.time_for_measuring(0.0);
++    for n in 0..count {
++        app.time_for_measuring(1000.0 / 60.0);
++        let (t0, t1, mut out) = frame(&mut app, &mut clock);
++        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
++        MARKS.with(|m| {
++            let m = m.borrow();
++            for i in 0..names.len() { code[i].push(ms(m[i].1, m[i + 1].1)); }
++        });
++        let shapes = out.shapes.clone();
++        let ta = Instant::now();
++        let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
++        let tb = Instant::now();
++        unsafe { gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT) };
++        painter.paint_and_update_textures([W as u32, H as u32], ppp, &prims, &mut out.textures_delta);
++        unsafe { gl.flush() };
++        let tc = Instant::now();
++        unsafe { gl.finish() };
++        let td = Instant::now();
++        run.push(ms(t0, t1)); tessellate.push(ms(ta, tb)); paint.push(ms(tb, tc)); gpu.push(ms(tc, td));
++        total.push(ms(t0, t1) + ms(ta, tc));
++        if n % 5 == 0 {
++            let areas = app.areas_for_measuring();
++            let mut parts: Vec<Vec<egui::epaint::ClippedShape>> = vec![vec![]; names.len()];
++            for s in shapes {
++                let c = s.shape.visual_bounding_rect().intersect(s.clip_rect).center();
++                let i = areas.iter().position(|(_, r)| r.contains(c)).map_or(7, |i| areas[i].0);
++                parts[i].push(s);
++            }
++            for (i, p) in parts.into_iter().enumerate() {
++                let t = Instant::now();
++                let out = ctx.tessellate(p, ppp);
++                tess[i].push(ms(t, Instant::now()));
++                verts[i].push(out.iter().map(|p| match &p.primitive { egui::epaint::Primitive::Mesh(m) => m.vertices.len(), _ => 0 }).sum::<usize>() as f64);
++            }
++        }
++        // Like a real frame rate, so that the processor does not run at a higher speed.
++        let spent = ms(t0, Instant::now());
++        if spent < 16.6 { std::thread::sleep(std::time::Duration::from_secs_f64((16.6 - spent) / 1000.0)); }
++    }
++    println!("song time {:.0} -> {:.0}", start, app.time_for_measuring(0.0));
++    println!("{:<12}{:>9}{:>9}{:>10}{:>9}", "part", "code ms", "p95", "shapes ms", "vertices");
++    for i in 0..names.len() {
++        println!("{:<12}{:>9.3}{:>9.3}{:>10.3}{:>9.0}", names[i], med(&mut code[i]), p95(&mut code[i]), med(&mut tess[i]), med(&mut verts[i]));
++    }
++    for (n, v) in [("run (all code)", &mut run), ("tessellate", &mut tessellate), ("send to GPU", &mut paint), ("wait for GPU", &mut gpu), ("CPU per frame", &mut total)] {
++        println!("{n:<16}{:>8.3} ms  p95 {:>8.3}", med(v), p95(v));
++    }
++}

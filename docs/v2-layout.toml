@@ -31,6 +31,7 @@ dock = "left"
 size = 232
 resizable = [160, 480]       # drag the edge between explorer and editor
 hideable = true
+open = true                  # at first
 items = ["title, hide button", "filter", "tree"]
 tree = ["map folder", "difficulty, by name", "audio", "image", "other file"]
 click = "preview tab"
@@ -69,6 +70,7 @@ dock = "bottom"
 size = 148
 resizable = [80, 400]        # proposed; the user asked for the explorer only
 hideable = true
+open = false                 # at first; it takes height, which limits the playfield
 tabs = ["AiMod", "History"]
 aimod = ["filter by kind", "messages: severity, timestamp link, text", "count of hidden kinds"]
 
@@ -90,6 +92,8 @@ show = "short name and shortcut or value; full name in a tooltip"
 id = "playfield"
 dock = "fill"
 items = ["background", "grid", "objects"]
+
+# Kept from V1: Esc does one thing at a time, in the order of docs/KEYBINDINGS.md.
 
 [colours]
 background = "#1b1b1b"
