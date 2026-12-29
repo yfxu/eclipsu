@@ -21,7 +21,7 @@ Everything below works. All 186 tests pass, clippy is clean, and the release bui
 ## Next steps
 
 The user is planning a V2 with tabs and a file explorer. The plan is in [V2.md](V2.md), and nothing of it has been
-started. Ask before starting it or anything below.
+started.
 
 1. Commands to resnap all notes, move all notes in time, and recalculate slider lengths.
 2. Follow points, snaking sliders and hit animations.
