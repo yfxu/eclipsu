@@ -6,7 +6,7 @@
 # Contents are listed in display order, left to right or top to bottom. "|" is a separator.
 
 [window]
-reference = [1504, 1003]     # Surface Laptop 2 at 150%
+reference = [1203, 802]      # the user's screen: 2256x1504 at 180 dpi, as in Xft.dpi
 minimum = [960, 600]         # proposed
 remember = ["explorer.size", "explorer.open", "panel.size", "panel.open", "panel.tab"]
 
