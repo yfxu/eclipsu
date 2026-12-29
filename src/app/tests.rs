@@ -1459,3 +1459,50 @@ fn shift_click_selects_a_range_on_the_timeline() {
     assert!((1925..=1935).contains(&times[4]), "{times:?}");
     assert_eq!(w.editor().selection().len(), 1);
 }
+
+#[test]
+fn shift_click_selects_a_range_on_the_playfield() {
+    let mut w = Window::new();
+    for (time, x) in [(1400.0, 300), (1600.0, 400)] {
+        w.editor().time = time;
+        w.editor().place_circle(Point::new(x, 300), false);
+    }
+    // All four are visible here.
+    w.editor().time = 1200.0;
+    w.frame(vec![]);
+    let click = |w: &mut Window, x: i32, y: i32, modifiers: Modifiers| {
+        w.modifiers = modifiers;
+        w.click(x, y, LEFT);
+        w.modifiers = NONE;
+        w.time += 1.0;
+        w.editor().selected_objects().map(|o| o.time).collect::<Vec<_>>()
+    };
+    let before = w.lines();
+    assert_eq!(click(&mut w, 200, 200, NONE), [1200]);
+    assert_eq!(click(&mut w, 400, 300, Modifiers::SHIFT), [1200, 1400, 1600]);
+    assert_eq!(click(&mut w, 100, 100, Modifiers::SHIFT), [1000, 1200], "the start stays");
+    assert_eq!(click(&mut w, 400, 300, Modifiers::CTRL | Modifiers::SHIFT), [1000, 1200, 1400, 1600]);
+    assert_eq!(click(&mut w, 300, 300, Modifiers::CTRL), [1000, 1200, 1600]);
+    // A range can start here and end on the timeline.
+    let head = w.app.timeline_area.center();
+    w.app.locked = true;
+    w.editor().clear_selection();
+    assert_eq!(click(&mut w, 100, 100, NONE), [1000]);
+    w.modifiers = Modifiers::SHIFT;
+    w.button(head, LEFT, true);
+    w.button(head, LEFT, false);
+    w.modifiers = NONE;
+    assert_eq!(w.editor().selection().len(), 2);
+    w.app.locked = false;
+    assert_eq!(w.lines(), before);
+
+    // A drag with Shift still moves only the object under it, with the other grid snap.
+    let (from, to) = (w.at(400, 300), w.at(437, 311));
+    w.modifiers = Modifiers::SHIFT;
+    w.drag(from, to);
+    w.modifiers = NONE;
+    let places: Vec<_> = w.editor().map().objects.iter().map(|o| (o.pos.x, o.pos.y)).collect();
+    assert_eq!(places[..3], [(100, 100), (200, 200), (300, 300)]);
+    assert!((436..=438).contains(&places[3].0) && (310..=312).contains(&places[3].1), "{places:?}");
+    assert_eq!(w.editor().selection().len(), 1);
+}

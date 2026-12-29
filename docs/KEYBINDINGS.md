@@ -60,14 +60,16 @@ inside the playfield** is turned off in the editor settings.
 Where the slider velocity changes between two objects, the one at the new or dragged object counts, as in stable.
 The editor settings can switch this to the previous object's velocity.
 
-### Selecting on the timeline
+### Selecting
+
+On the playfield and the timeline alike. A range can start in one and end in the other.
 
 | Mouse | Action |
 | :-- | :-- |
 | Click, `Ctrl` + click | Select one object, add or remove one |
 | `Shift` + click | Select every object from the last clicked one to this one. With `Ctrl`, keep the rest selected |
-| Drag beside the objects | Select the objects in that time |
-| Drag an object, with `Shift` | Move the selection in time, without beat snap |
+| Drag beside the objects | Select the objects in that area or time |
+| Drag an object | Move the selection. `Shift` switches grid snap on the playfield and turns off beat snap on the timeline |
 
 ### Editing a slider
 

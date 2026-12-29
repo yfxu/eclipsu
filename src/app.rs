@@ -152,10 +152,9 @@ pub struct App {
     /// What to select if the button is released in the same place, for a press on the
     /// slider that was already selected: some edges or the whole slider.
     pressed_edges: Option<(Pos2, Option<Edges>)>,
-    /// An object on the timeline that was pressed with `Shift`. A click selects up to it, and
-    /// a drag moves it without beat snap.
+    /// An object that was pressed with `Shift`. A click selects up to it, and a drag moves it.
     pressed_range: Option<(Pos2, ObjectId)>,
-    /// Where such a range starts: the object that was last clicked on the timeline.
+    /// Where such a range starts: the object that was last clicked.
     range_start: Option<ObjectId>,
     copied: Copied,
     /// The song of the open beatmap, unless it could not be opened.
@@ -1069,7 +1068,11 @@ impl App {
                 };
             } else if let Some(at) = pressed {
                 let hit = editor.pick(at);
-                if let Some(id) = hit {
+                if let Some(id) = hit.filter(|_| modifiers.shift) {
+                    // A single selected slider is already handled above.
+                    self.pressed_range = self.pressed_edges.is_none().then_some((view.to_screen(at), id));
+                } else if let Some(id) = hit {
+                    self.range_start = Some(id);
                     if modifiers.ctrl {
                         editor.toggle_selected(id);
                     } else if !editor.selection().contains(&id) {
@@ -1077,7 +1080,7 @@ impl App {
                     }
                 }
                 let anchor = hit
-                    .filter(|id| editor.selection().contains(id))
+                    .filter(|id| editor.selection().contains(id) || (modifiers.shift && !modifiers.ctrl))
                     .and_then(|id| editor.map().index_of(id))
                     .map(|i| editor.map().objects[i].pos);
                 self.drag = match anchor {
@@ -1086,6 +1089,13 @@ impl App {
                     None if hit.is_some() => Drag::None,
                     None => Drag::Box { from: at },
                 };
+            }
+            if let (Drag::Move { grabbed, .. }, Some(at)) = (self.drag, cursor)
+                && (at - grabbed).length() * view.scale > CLICK_DISTANCE
+                && let Some((_, id)) = self.pressed_range.take()
+                && !editor.selection().contains(&id)
+            {
+                editor.select_only(id);
             }
             if let (Drag::Move { grabbed, anchor, delta }, Some(at)) = (&mut self.drag, cursor) {
                 let moved = at - *grabbed;
