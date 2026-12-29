@@ -24,6 +24,8 @@ Measured by `crates/core/tests/corpus.rs` on local stable-saved maps.
 | Moving a slider keeps its head and its end inside the playfield, but a new slider may be drawn to the outside | Confirmed by a stable user |
 | Stable opens a difficulty created here, after `F5` in song select | Tested by a stable user |
 | Circles and slider bodies are drawn at 59/64 of the radius in which they can be hit | The hit circle built into stable is 118 of 128 pixels wide, and the source of osu!(lazer) uses the same edge for slider bodies |
+| A break starts 200 ms after the object before it ends, and ends when the next object appears | 141 and 142 of the 159 breaks in local maps, within 1 ms. The others were probably moved by hand |
+| Stable's exports are called `Artist - Title.osz` in the `Exports` folder next to `Songs` | The 2 local exports |
 | Distance snap measures from the end of a slider, not from its head | Distances after sliders are multiples of a tenth of the spacing in 5,827 of 22,102 pairs from the end and 3,818 from the head. Chance gives 3,804 |
 | Green lines change the distance of distance snap, although the osu! wiki says that only the base slider velocity counts | 3,967 of 17,926 pairs fit with green lines (chance: 2,721), and 3,295 without (chance: 3,190) |
 | If the slider velocity changes between two objects, distance snap uses the one at the new or dragged object | Confirmed by a stable user |
@@ -37,6 +39,10 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 ## Based on knowledge of stable, not yet compared with it
 
 - Adding and removing bookmarks can be undone.
+- The shortest break is 650 ms, which is from memory. The shortest local one is 685 ms.
+- An object placed or moved into a break pushes it away, as part of the same undo step. The longer part of the break
+  stays, or none if that is shorter than 650 ms. **To ask a stable user.**
+- The ends of a break snap to the beat when dragged. **To ask a stable user.**
 - A polygon starts at the top and goes clockwise, one circle per beat snap tick, and may leave the playfield.
 - A stream by distance snap has one circle per beat snap tick and ends where the slider's path does, so it takes
   another time than the slider unless the spacing is 1x. Distances are measured along the curve.
@@ -86,6 +92,11 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 
 - The background image fills the whole area around the playfield. Its position in the file is ignored, and videos and
   storyboards are not shown. The editor settings can hide or dim it.
+- Unsaved changes are copied to `~/.local/state/osu-stable-editor/recovery` after 5 seconds, and offered when the
+  difficulty is opened after a crash. Staged changes in a window are not included.
+- A chosen background is copied next to the map and never replaces a file. It changes only the open difficulty.
+- An export contains every file in the map's folder, except hidden ones and packages. Unsaved changes have to be
+  saved first. It replaces an older export of the same name.
 - A map for a new song gets the folder `Artist - Title`, with a copy of the song called `audio.mp3` (or `.ogg`,
   `.wav`). It is created only after the names were entered. It has no timing, and the settings that are assumed to be
   stable's defaults.

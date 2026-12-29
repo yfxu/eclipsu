@@ -103,6 +103,11 @@ changes would be lost.
 
 Changes are staged until **Apply**, as in the timing window.
 
+### Breaks
+
+**Edit → Insert break** fills the gap at the current time. Drag the ends of a break on the timeline to change it, and
+hold `Shift` to ignore the beat snap.
+
 ### Pasting
 
 `Ctrl+C` puts a timestamp such as `01:26:101 (1,2,3) - ` on the system clipboard and keeps the complete

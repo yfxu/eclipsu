@@ -1,6 +1,8 @@
 //! Application state and the main window.
 
+use crate::export;
 use crate::input::{self, Action, Keys, Tool, Wheel, quarter_turn};
+use crate::recovery::{Found, Recovery};
 use crate::rendering::background::Background;
 use crate::rendering::playfield::{Ghost, Scene, View};
 use crate::rendering::sliders::SliderRenderer;
@@ -11,7 +13,7 @@ use crate::sounds::SoundLibrary;
 use crate::ui::{
     generate_window::{self, GenerateWindow},
     new_map_dialog::{self, NewMapDialog, is_song},
-    open_dialog::{self, OpenDialog, find_songs_folder, songs_folder},
+    open_dialog::{self, OpenDialog, find_songs_folder, is_image, songs_folder},
     seek_bar,
     setup_window::{self, SetupWindow},
     timing_window::{Request, TimingWindow},
@@ -22,11 +24,12 @@ use osu_audio::Player;
 use osu_core::beatmap::path::{SliderPath, Vec2};
 use osu_core::beatmap::{HitObject, ObjectId, Point, timing};
 use osu_core::editor::{
-    Addition, Copied, DIVISORS, Edges, Editor, GRID_SIZES, Generate, NewMap, Part, Previews, SPACING_RANGE,
-    SampleSet, SaveError, Saved, Timestamp, Transform, curve_for, is_outside, timestamp,
+    Addition, Break, Copied, DIVISORS, Edges, Editor, GRID_SIZES, Generate, NewMap, Part, Previews,
+    SPACING_RANGE, SampleSet, SaveError, Saved, Timestamp, Transform, curve_for, is_outside, timestamp,
 };
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
 
 /// What the mouse is currently dragging.
 #[derive(Clone, Copy)]
@@ -48,6 +51,14 @@ enum Drag {
     },
     TimelineBox {
         from: f64,
+    },
+    /// Moving the start or end of a break.
+    Break {
+        index: usize,
+        is_end: bool,
+        grabbed: f64,
+        old: Break,
+        new: Break,
     },
     /// Moving a control point of the active slider. The result is in `App::preview`.
     Anchor {
@@ -106,6 +117,8 @@ enum Dialog {
         copy_objects: bool,
     },
     Unsaved(Next),
+    /// Unsaved changes to the open map were left behind.
+    Recover(Box<Found>),
     /// A window has changes that were not applied. Holds what to do after it is closed.
     Staged(Staged, Option<Next>),
     /// The file changed on disk. Holds what to do after saving anyway.
@@ -163,8 +176,12 @@ pub struct App {
     keys: Keys,
     dialog: Dialog,
     background: Background,
-    /// The open map's background image, even if it is hidden.
+    /// The open map's background image, even if it is hidden, and its name in the map.
     background_file: Option<PathBuf>,
+    background_name: Option<String>,
+    recovery: Recovery,
+    /// Gives the result of an export that is running, and its thread.
+    export: Option<(mpsc::Receiver<String>, JoinHandle<()>)>,
     settings: Settings,
     settings_open: bool,
     timing: TimingWindow,
@@ -192,7 +209,9 @@ impl App {
         let gl = cc.gl.as_ref().ok_or("OpenGL is not available")?;
         let mut app = Self::with_renderer(Some(SliderRenderer::new(gl)?));
         app.settings = Settings::load();
-        match path {
+        app.recovery = Recovery::new();
+        let left_behind = app.recovery.find(None).map(|f| f.path);
+        match path.or(left_behind.as_deref()) {
             Some(path) => app.load(path),
             None => app.dialog = Dialog::Open(OpenDialog::new(None)),
         }
@@ -229,6 +248,9 @@ impl App {
             dialog: Dialog::None,
             background: Background::default(),
             background_file: None,
+            background_name: None,
+            recovery: Recovery::default(),
+            export: None,
             settings: Settings::default(),
             settings_open: false,
             timing: TimingWindow::default(),
@@ -246,13 +268,34 @@ impl App {
     // --- Files ---
 
     fn load(&mut self, path: &Path) {
-        let mut editor = match Editor::open(path) {
-            Ok(editor) => editor,
-            Err(e) => {
-                self.message = e;
-                return;
+        match Editor::open(path) {
+            Ok(editor) => {
+                // The changes of the map before were saved or discarded.
+                self.recovery.clear();
+                self.show(editor, path);
+                if let Some(found) = self.recovery.find(Some(path)) {
+                    self.dialog = Dialog::Recover(Box::new(found));
+                }
             }
-        };
+            Err(e) => self.message = e,
+        }
+    }
+
+    /// Continues with changes that were left behind.
+    fn recover(&mut self, found: &Found) {
+        let Some(path) = self.editor.as_ref().map(|e| e.path().to_path_buf()) else { return };
+        match found.open(&path) {
+            Ok(editor) => {
+                let kept = self.recovery.adopt(found, &editor);
+                self.show(editor, &path);
+                self.message = kept.err().unwrap_or("Restored. Save to keep the changes.".into());
+            }
+            Err(e) => self.message = e,
+        }
+    }
+
+    /// Shows a map that was opened.
+    fn show(&mut self, mut editor: Editor, path: &Path) {
         // Keep the position when switching between difficulties of one map.
         if let Some(old) = self.editor.as_ref().filter(|old| old.path().parent() == path.parent()) {
             editor.seek(old.time);
@@ -266,7 +309,7 @@ impl App {
         editor.clamp_to_playfield = self.settings.clamp_to_playfield;
         editor.spacing_from_previous = self.settings.spacing_from_previous;
         self.pressed_edges = None;
-        self.background_file = editor.background_path();
+        self.background_name = None;
         self.editor = Some(editor);
         self.siblings = siblings(path);
         self.timing.reset();
@@ -325,6 +368,7 @@ impl App {
             }
             Next::Quit => {
                 self.quitting = true;
+                self.recovery.clear();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -402,6 +446,71 @@ impl App {
         }
     }
 
+    /// Packs the map in the background, because large ones take a while.
+    fn start_export(&mut self, ctx: &egui::Context) {
+        let Some(editor) = &self.editor else { return };
+        if self.export.is_some() {
+            self.message = "The last export is still running.".into();
+            return;
+        }
+        if self.staged().is_some() || editor.is_dirty() {
+            self.message = "Save first. The package has the files as they are on disk.".into();
+            return;
+        }
+        let target = match export::target(editor.map(), editor.path(), find_songs_folder().as_deref()) {
+            Ok(target) => target,
+            Err(e) => {
+                self.message = e;
+                return;
+            }
+        };
+        let folder = editor.path().parent().unwrap_or(Path::new(".")).to_path_buf();
+        let (send, result) = mpsc::channel();
+        let ctx = ctx.clone();
+        let thread = std::thread::spawn(move || {
+            let message = match export::export(&folder, &target) {
+                Ok(()) => format!("Exported to {}", target.display()),
+                Err(e) => e,
+            };
+            // Nobody is left to tell if the window was closed.
+            let _ = send.send(message);
+            ctx.request_repaint();
+        });
+        self.message = "Exporting…".into();
+        self.export = Some((result, thread));
+    }
+
+    fn follow_export(&mut self) {
+        let Some((result, _)) = &self.export else { return };
+        match result.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Ok(message) => self.message = message,
+            Err(mpsc::TryRecvError::Disconnected) => self.message = "Not exported.".into(),
+        }
+        self.export = None;
+    }
+
+    fn set_background(&mut self, image: &Path) {
+        self.dialog = Dialog::None;
+        self.message = match &mut self.editor {
+            Some(editor) => match editor.set_background(image) {
+                Ok(()) => "Changed the background of this difficulty.".into(),
+                Err(e) => e,
+            },
+            None => "Open a beatmap first, then drop its background image.".into(),
+        };
+    }
+
+    /// Finds the background's file again after its name in the map changed.
+    fn follow_background(&mut self) {
+        let Some(editor) = &self.editor else { return };
+        let name = editor.map().background();
+        if self.background_name.as_deref() != name {
+            self.background_name = name.map(str::to_string);
+            self.background_file = editor.background_path();
+        }
+    }
+
     fn update_title(&self, ctx: &egui::Context) {
         let title = self.editor.as_ref().map_or("osu! editor".into(), |e| {
             let get = |key| e.map().get("Metadata", key).unwrap_or("");
@@ -432,6 +541,26 @@ impl App {
         let Some(editor) = &mut self.editor else { return };
         match action {
             Action::Open | Action::NewMap | Action::Save => {}
+            Action::Export => self.start_export(ctx),
+            Action::SetBackground => self.dialog = Dialog::Open(OpenDialog::image()),
+            Action::AddBreak => {
+                let result = editor.add_break();
+                self.report(result);
+            }
+            Action::RemoveBreak => {
+                let result = editor.remove_break();
+                self.report(result);
+            }
+            Action::ResetBreaks => {
+                self.message = match editor.reset_breaks() {
+                    true => String::new(),
+                    false => "All breaks fill their gaps already.".into(),
+                };
+            }
+            Action::SetPreviewPoint => {
+                editor.set_preview_point();
+                self.message = "The song's preview starts here.".into();
+            }
             Action::NewDifficulty => {
                 self.dialog = Dialog::NewDifficulty { name: String::new(), copy_objects: false };
             }
@@ -1097,6 +1226,11 @@ impl App {
                         Drag::TimelineMove { grabbed: time, anchor, delta: 0 }
                     };
                 }
+            } else if let Some((index, is_end)) =
+                (Timeline { editor, area, zoom, drag: 0, previews: None }).break_edge_at(at)
+                && let Some(&old) = editor.map().breaks().get(index)
+            {
+                self.drag = Drag::Break { index, is_end, grabbed: time, old, new: old };
             } else {
                 self.drag = Drag::TimelineBox { from: time };
             }
@@ -1118,8 +1252,21 @@ impl App {
                 self.preview = length.or_else(|| editor.drag_end(id, end + moved)).map(Previews::from);
             }
         }
+        if let (Drag::Break { index, is_end, grabbed, old, new }, Some(time)) = (&mut self.drag, cursor) {
+            let moved = time - *grabbed;
+            if new != old || (moved as f32 * zoom).abs() > CLICK_DISTANCE {
+                let edge = if *is_end { old.1 } else { old.0 };
+                *new = editor.drag_break(*index, *is_end, edge + moved, !modifiers.shift).unwrap_or(*old);
+            }
+        }
         if pointer.primary_released() {
             match (self.drag, cursor) {
+                (Drag::Break { index, old, new, .. }, _) => {
+                    if new != old {
+                        editor.change_break(index, new);
+                    }
+                    self.drag = Drag::None;
+                }
                 (Drag::TimelineEnd { .. }, _) => {
                     if let Some(preview) = self.preview.take() {
                         editor.apply(preview);
@@ -1149,7 +1296,8 @@ impl App {
         let Some(editor) = &self.editor else { return };
         let timeline = Timeline { editor, area, zoom, drag, previews };
         let painter = ui.painter_at(area);
-        timeline.paint(&painter);
+        let dragged = if let Drag::Break { index, new, .. } = self.drag { Some((index, new)) } else { None };
+        timeline.paint(&painter, dragged);
         if let (Drag::TimelineBox { from }, Some(to)) = (self.drag, cursor) {
             let (a, b) = (timeline.x(from), timeline.x(to));
             selection_box(&painter, Rect::from_x_y_ranges(a.min(b)..=a.max(b), area.y_range()));
@@ -1196,6 +1344,9 @@ impl App {
                 ui.separator();
                 item(ui, "New beatmap…", "", Action::NewMap);
                 item(ui, "New difficulty…", "", Action::NewDifficulty);
+                ui.separator();
+                item(ui, "Set background image…", "", Action::SetBackground);
+                item(ui, "Export as .osz", "", Action::Export);
             });
             ui.menu_button("Edit", |ui| {
                 item(ui, "Undo", "Ctrl+Z", Action::Undo);
@@ -1224,6 +1375,10 @@ impl App {
                 let (polygon, stream) = (generate_window::Kind::Polygon, generate_window::Kind::Stream);
                 item(ui, "Create polygon circles…", "Ctrl+Shift+D", Action::Generate(polygon));
                 item(ui, "Convert slider to stream…", "Ctrl+Shift+F", Action::Generate(stream));
+                ui.separator();
+                item(ui, "Insert break", "", Action::AddBreak);
+                item(ui, "Remove break", "", Action::RemoveBreak);
+                item(ui, "Reset breaks", "", Action::ResetBreaks);
             });
             ui.menu_button("Difficulty", |ui| {
                 let current = self.editor.as_ref().map(Editor::path);
@@ -1248,6 +1403,8 @@ impl App {
                 ui.separator();
                 item(ui, "Add bookmark", "Ctrl+B", Action::AddBookmark);
                 item(ui, "Remove nearest bookmark", "Ctrl+Shift+B", Action::RemoveBookmark);
+                ui.separator();
+                item(ui, "Set preview point", "", Action::SetPreviewPoint);
             });
             if ui.selectable_label(self.settings_open, "Editor settings").clicked() {
                 self.settings_open = !self.settings_open;
@@ -1581,6 +1738,7 @@ impl App {
                             Box::new(move |app| app.request(Next::Open(path), &ctx))
                         }
                         open_dialog::Kind::Song => Box::new(move |app| app.ask_for_names(&path)),
+                        open_dialog::Kind::Image => Box::new(move |app| app.set_background(&path)),
                     });
                 }
             }),
@@ -1629,6 +1787,35 @@ impl App {
                     } else if ui.button("Discard changes").clicked() {
                         result = Some(Box::new(move |app| app.proceed(discard, &ctx)));
                     } else if ui.button("Cancel").clicked() {
+                        result = Some(Box::new(|app| app.dialog = Dialog::None));
+                    }
+                });
+            }),
+            Dialog::Recover(found) => modal.show(ctx, |ui| {
+                ui.heading("Restore unsaved changes?");
+                let age = found.written.elapsed().map_or(0, |t| t.as_secs() / 60);
+                let ago = match age {
+                    0 => "less than a minute ago".into(),
+                    1..120 => format!("{age} min ago"),
+                    120..2880 => format!("{} hours ago", age / 60),
+                    _ => format!("{} days ago", age / 1440),
+                };
+                ui.label(format!(
+                    "The editor stopped before this difficulty was saved. The last changes are from {ago}."
+                ));
+                ui.horizontal(|ui| {
+                    let found = found.clone();
+                    if ui.button("Restore").clicked() {
+                        result = Some(Box::new(move |app| {
+                            app.dialog = Dialog::None;
+                            app.recover(&found);
+                        }));
+                    } else if ui.button("Discard changes").clicked() {
+                        result = Some(Box::new(move |app| {
+                            app.dialog = Dialog::None;
+                            app.message = found.discard().err().unwrap_or_default();
+                        }));
+                    } else if ui.button("Decide later").clicked() {
                         result = Some(Box::new(|app| app.dialog = Dialog::None));
                     }
                 });
@@ -1684,6 +1871,13 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.window(ui);
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some((_, thread)) = self.export.take() {
+            // A failure has already been reported, or there is no window left to do so.
+            let _ = thread.join();
+        }
+    }
 }
 
 impl App {
@@ -1699,6 +1893,8 @@ impl App {
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
             if is_song(&path) {
                 self.ask_for_names(&path);
+            } else if is_image(&path) {
+                self.set_background(&path);
             } else {
                 self.request(Next::Open(path), &ctx);
             }
@@ -1707,6 +1903,7 @@ impl App {
             self.pressed_edges = None;
         }
         self.follow_song(&ctx);
+        self.follow_export();
         let actions = self.keys.actions(&ctx);
         if matches!(self.dialog, Dialog::None) {
             // Keys typed into a field are not shortcuts.
@@ -1716,6 +1913,7 @@ impl App {
             }
             self.handle_wheel(&ctx);
         }
+        self.follow_background();
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
         egui::Panel::top("timeline").show(ui, |ui| self.top(ui));
         egui::Panel::bottom("seek").show(ui, |ui| self.bottom(ui));
@@ -1730,6 +1928,11 @@ impl App {
         self.show_generate(&ctx);
         self.show_dialog(&ctx);
         self.follow_editor();
+        if let Some(editor) = self.editor.as_ref().filter(|_| !self.quitting)
+            && let Err(e) = self.recovery.follow(editor, &ctx)
+        {
+            self.message = e;
+        }
     }
 }
 

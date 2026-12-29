@@ -17,6 +17,10 @@ Phases 1 and 2 of the roadmap are done: loading, saving, display, selection, pla
 From later phases, undo, beat snapping, slider geometry and editing, stacking, copy and paste, and playback of the song and hitsounds are done as well.
 Hitsounds, timing lines and the song setup can be edited too, and selections can be flipped, rotated, scaled and reversed. Distance snap works as well. **File → New difficulty** makes a blank or copied difficulty next to the open one. **File → New beatmap**, or dropping a song on the window, makes a map for a new song.
 
+Breaks, the preview point and the background image can be edited, and **File → Export as .osz** packs the map into the
+`Exports` folder next to your songs folder. If the editor stops with unsaved changes, it offers to restore them the next
+time.
+
 **Editor settings** in the menu bar holds settings that stable does not have. They are saved in
 `~/.config/osu-stable-editor/settings.conf`.
 

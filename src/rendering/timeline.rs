@@ -3,7 +3,7 @@
 use super::{EDGE, SELECTED, colour};
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 use osu_core::beatmap::{HitObject, ObjectId, timing};
-use osu_core::editor::{Derived, Editor, Previews};
+use osu_core::editor::{Break, Derived, Editor, Previews};
 
 pub struct Timeline<'a> {
     pub editor: &'a Editor,
@@ -80,8 +80,39 @@ impl Timeline<'_> {
         (distance <= self.radius()).then_some(edge as usize)
     }
 
-    pub fn paint(&self, painter: &Painter) {
+    /// The break with its start (`false`) or end (`true`) at `at`.
+    pub fn break_edge_at(&self, at: egui::Pos2) -> Option<(usize, bool)> {
+        const REACH: f32 = 6.0;
+        let breaks = self.editor.map().breaks();
+        let edges = breaks.iter().enumerate().flat_map(|(i, b)| [(i, false, b.0), (i, true, b.1)]);
+        let distance = |time: f64| (self.x(time) - at.x).abs();
+        let nearest = edges.min_by(|a, b| distance(a.2).total_cmp(&distance(b.2)))?;
+        (distance(nearest.2) <= REACH).then_some((nearest.0, nearest.1))
+    }
+
+    fn paint_breaks(&self, painter: &Painter, dragged: Option<(usize, Break)>) {
+        for (i, b) in self.editor.map().breaks().into_iter().enumerate() {
+            let (from, to) = dragged.filter(|d| d.0 == i).map_or(b, |d| d.1);
+            let (left, right) = (self.x(from), self.x(to));
+            if right < self.area.left() || left > self.area.right() {
+                continue;
+            }
+            let rect = Rect::from_x_y_ranges(left..=right, self.area.y_range());
+            painter.rect_filled(rect, 0.0, Color32::from_gray(62));
+            for x in [left, right] {
+                painter.vline(x, self.area.y_range(), Stroke::new(3.0, Color32::from_gray(150)));
+            }
+            // In the part that is on screen.
+            let middle = rect.intersect(self.area).center();
+            let font = FontId::proportional(13.0);
+            painter.text(middle, Align2::CENTER_CENTER, "Break", font, Color32::from_gray(190));
+        }
+    }
+
+    /// `dragged` is a break that is being changed, and where it would be.
+    pub fn paint(&self, painter: &Painter, dragged: Option<(usize, Break)>) {
         painter.rect_filled(self.area, 0.0, Color32::from_gray(28));
+        self.paint_breaks(painter, dragged);
         self.paint_ticks(painter);
         for (o, d) in self.visible().collect::<Vec<_>>().into_iter().rev() {
             self.paint_object(painter, o, d);

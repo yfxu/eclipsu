@@ -18,6 +18,8 @@ egui = { version = "0.38", default-features = false }
 egui_glow = { version = "0.38", default-features = false }
 # For background images. egui already uses it for the clipboard.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# For .osz packages.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.dev]
 opt-level = 1

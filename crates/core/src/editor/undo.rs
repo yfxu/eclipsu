@@ -117,7 +117,8 @@ impl History {
         if let Some(timing) = &edit.timing {
             timing.revert(&mut map.timing_points);
         }
-        edit.settings.iter().for_each(|s| s.revert(map));
+        // Backwards, because one edit can change a section twice.
+        edit.settings.iter().rev().for_each(|s| s.revert(map));
         self.undone.push((id, edit.clone()));
         Some(edit)
     }
@@ -139,6 +140,11 @@ impl History {
 
     pub fn is_dirty(&self) -> bool {
         self.state() != self.saved
+    }
+
+    /// Makes the current state count as unsaved, whatever is undone.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = u64::MAX;
     }
 
     pub fn mark_saved(&mut self) {

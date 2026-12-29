@@ -1,6 +1,8 @@
 //! Editing state for one open difficulty.
 
+mod background;
 mod bookmarks;
+mod breaks;
 mod clipboard;
 mod distance;
 mod file;
@@ -14,9 +16,10 @@ mod sounds;
 mod transform;
 mod undo;
 
+pub use breaks::Break;
 pub use clipboard::{Copied, Timestamp, timestamp};
 pub use distance::{SPACING_RANGE, is_outside};
-pub use file::{SaveError, Saved};
+pub use file::{SaveError, Saved, safe_name};
 pub use generate::{Generate, NewCircle};
 pub use hitsounds::{Addition, Edges, Hitsound, Part};
 pub use new_map::{NewMap, is_romanised};
@@ -470,6 +473,9 @@ impl Editor {
             edit.inserted.push((i, o));
         }
         self.after_change(&edit);
+        let breaks = self.make_room(&edit.inserted);
+        breaks.iter().for_each(|s| s.apply(&mut self.map));
+        edit.settings.extend(breaks);
         self.history.push(edit);
     }
 

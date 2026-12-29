@@ -116,7 +116,6 @@ impl Beatmap {
     pub(crate) fn clear_objects(&mut self) {
         self.objects.clear();
         for section in &mut self.sections {
-            let is_break = |l: &str| matches!(l.split(',').next().map(str::trim), Some("2" | "Break"));
             match section.name() {
                 "Events" => section.lines.retain(|l| !is_break(l)),
                 // Objects that could not be read.
@@ -126,21 +125,53 @@ impl Beatmap {
         }
     }
 
+    /// Start and end of every break, in milliseconds.
+    pub fn breaks(&self) -> Vec<(f64, f64)> {
+        self.section("Events").map_or(vec![], |s| s.lines.iter().filter_map(|l| read_break(l)).collect())
+    }
+
+    /// Replaces the breaks. Those that stay keep their lines.
+    pub(crate) fn set_breaks(&mut self, breaks: &[(f64, f64)]) {
+        let lines = self.events();
+        let first = lines.iter().position(|l| is_break(l));
+        let mut old: Vec<String> = lines.extract_if(.., |l| is_break(l)).collect();
+        old.retain(|l| read_break(l).is_none_or(|b| breaks.contains(&b)));
+        let unreadable: Vec<String> = old.extract_if(.., |l| read_break(l).is_none()).collect();
+        let at = first
+            .or_else(|| lines.iter().position(|l| l.trim() == "//Break Periods").map(|i| i + 1))
+            .unwrap_or_else(|| lines.iter().rposition(|l| !l.trim().is_empty()).map_or(0, |i| i + 1));
+        let new = breaks.iter().map(|b| {
+            let kept = old.iter().find(|l| read_break(l) == Some(*b)).cloned();
+            kept.unwrap_or_else(|| format!("2,{},{}", b.0 as i64, b.1 as i64))
+        });
+        let new: Vec<String> = new.chain(unreadable).collect();
+        lines.splice(at..at, new);
+    }
+
+    /// Replaces or adds the background image.
+    pub(crate) fn set_background(&mut self, name: &str) {
+        let lines = self.events();
+        let line = format!("0,0,\"{name}\",0,0");
+        if let Some(i) = lines.iter().position(|l| background_name(l).is_some()) {
+            lines[i] = line;
+            return;
+        }
+        let comment = lines.iter().position(|l| l.trim() == "//Background and Video events");
+        lines.insert(comment.map_or(0, |i| i + 1), line);
+    }
+
+    fn events(&mut self) -> &mut Vec<String> {
+        let index = match self.sections.iter().position(|s| s.name() == "Events") {
+            Some(i) => i,
+            None => self.add_section("Events"),
+        };
+        &mut self.sections[index].lines
+    }
+
     /// The name of the background image.
     pub fn background(&self) -> Option<&str> {
-        self.section("Events")?.lines.iter().find_map(|line| {
-            let mut fields = line.splitn(3, ',');
-            if !matches!(fields.next()?.trim(), "0" | "Background") {
-                return None;
-            }
-            let name = fields.nth(1)?.trim();
-            // Names in quotes can have commas.
-            let name = match name.strip_prefix('"') {
-                Some(rest) => rest.split('"').next()?,
-                None => name.split(',').next()?.trim(),
-            };
-            (!name.is_empty()).then_some(name)
-        })
+        let names = self.section("Events")?.lines.iter().filter_map(|l| background_name(l));
+        names.into_iter().find(|name| !name.is_empty())
     }
 
     pub fn mode(&self) -> i32 {
@@ -164,6 +195,28 @@ impl Beatmap {
 
     pub fn index_of(&self, id: ObjectId) -> Option<usize> {
         self.objects.iter().position(|o| o.id == id)
+    }
+}
+
+fn is_break(line: &str) -> bool {
+    matches!(line.split(',').next().map(str::trim), Some("2" | "Break"))
+}
+
+fn read_break(line: &str) -> Option<(f64, f64)> {
+    let mut times = line.split(',').skip(1).map(|t| t.trim().parse().ok().filter(|t: &f64| t.is_finite()));
+    is_break(line).then_some((times.next()??, times.next()??))
+}
+
+fn background_name(line: &str) -> Option<&str> {
+    let mut fields = line.splitn(3, ',');
+    if !matches!(fields.next()?.trim(), "0" | "Background") {
+        return None;
+    }
+    let name = fields.nth(1)?.trim();
+    // Names in quotes can have commas.
+    match name.strip_prefix('"') {
+        Some(rest) => rest.split('"').next(),
+        None => name.split(',').next().map(str::trim),
     }
 }
 

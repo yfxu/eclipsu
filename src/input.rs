@@ -19,6 +19,18 @@ pub enum Action {
     NewMap,
     NewDifficulty,
     Save,
+    /// Asks for an image.
+    SetBackground,
+    /// Packs the map into an `.osz` file.
+    Export,
+    /// Adds a break at the current time.
+    AddBreak,
+    /// Removes the break at the current time.
+    RemoveBreak,
+    /// Makes all breaks fill the time between their objects.
+    ResetBreaks,
+    /// Starts the song's preview at the current time.
+    SetPreviewPoint,
     Undo,
     Redo,
     SelectAll,

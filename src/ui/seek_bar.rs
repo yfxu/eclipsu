@@ -38,14 +38,8 @@ pub fn show(ui: &mut egui::Ui, editor: &mut Editor) -> Rect {
     if let Some(from) = kiai {
         section(from, length, Color32::from_rgba_unmultiplied(255, 146, 18, 140));
     }
-    for line in editor.map().section("Events").map_or(&[][..], |s| &s.lines) {
-        let mut fields = line.split(',');
-        if matches!(fields.next(), Some("2" | "Break"))
-            && let (Some(Ok(from)), Some(Ok(to))) =
-                (fields.next().map(|f| f.trim().parse()), fields.next().map(|f| f.trim().parse()))
-        {
-            section(from, to, Color32::from_gray(120));
-        }
+    for (from, to) in editor.map().breaks() {
+        section(from, to, Color32::from_gray(120));
     }
 
     painter.hline(area.x_range(), y, Stroke::new(1.0, Color32::from_gray(170)));

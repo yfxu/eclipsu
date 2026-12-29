@@ -1159,3 +1159,141 @@ fn the_background_is_shown_unless_it_is_hidden() {
     assert!(w.app.message.starts_with("The background image cannot be shown"));
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+fn temporary(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("osu-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[test]
+fn unsaved_changes_are_offered_after_a_crash() {
+    let root = temporary("recovery");
+    let (file, copies) = (root.join("map.osu"), root.join("copies"));
+    std::fs::write(&file, MAP).unwrap();
+    let count = || std::fs::read_dir(&copies).map_or(0, |d| d.count());
+    let start = || {
+        let mut w = Window::new();
+        w.app.recovery = Recovery::at(copies.clone());
+        w.app.load(&file);
+        w.frame(vec![]);
+        w
+    };
+    let mut w = start();
+    assert!(matches!(w.app.dialog, Dialog::None));
+    w.editor().select_all();
+    w.editor().move_selection(7, 0);
+    let changed = w.lines();
+    w.frame(vec![]);
+    assert_eq!(count(), 0, "it waits a moment");
+    let copy = |w: &mut Window| w.app.recovery.copy(w.app.editor.as_ref().unwrap()).unwrap();
+    copy(&mut w);
+    assert_eq!(count(), 1);
+    // Undoing everything leaves nothing to restore.
+    w.editor().undo();
+    w.frame(vec![]);
+    assert_eq!(count(), 0);
+    w.editor().redo();
+    copy(&mut w);
+    drop(w);
+
+    let mut w = start();
+    assert_ne!(w.lines(), changed);
+    click_text(&mut w, "Decide later");
+    w.frame(vec![]);
+    assert_eq!(count(), 1);
+    let mut w = start();
+    click_text(&mut w, "Restore");
+    assert_eq!(w.lines(), changed);
+    assert!(w.editor().is_dirty());
+    w.frame(vec![]);
+    assert_eq!(count(), 1, "still kept until it is saved");
+    w.key(Modifiers::CTRL, Key::S);
+    w.frame(vec![]);
+    assert!(!w.editor().is_dirty(), "{}", w.app.message);
+    assert_eq!(count(), 0);
+
+    w.editor().delete_selection();
+    w.editor().select_all();
+    w.editor().delete_selection();
+    copy(&mut w);
+    drop(w);
+    // Another program changes the file before the changes are restored.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&file, MAP).unwrap();
+    let mut w = start();
+    click_text(&mut w, "Restore");
+    w.key(Modifiers::CTRL, Key::S);
+    assert!(matches!(w.app.dialog, Dialog::Overwrite(_)));
+    // Closing without saving forgets the changes.
+    let ctx = w.ctx.clone();
+    w.app.proceed(Next::Quit, &ctx);
+    w.frame(vec![]);
+    assert_eq!(count(), 0);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn breaks_are_dragged_on_the_timeline() {
+    let mut w = Window::new();
+    w.editor().time = 9000.0;
+    w.editor().place_circle(Point::new(1, 1), false);
+    w.editor().time = 5000.0;
+    let ctx = w.ctx.clone();
+    w.app.run(Action::AddBreak, &ctx);
+    assert_eq!(w.editor().map().breaks(), [(1400.0, 8400.0)]);
+    w.editor().time = 1500.0;
+    w.frame(vec![]);
+    let at = |w: &Window, time: f32| {
+        let area = w.app.timeline_area;
+        pos2(area.center().x + (time - 1500.0) * w.app.zoom, area.top() + 4.0)
+    };
+    let (from, to) = (at(&w, 1400.0), at(&w, 2010.0));
+    w.drag(from, to);
+    assert_eq!(w.editor().map().breaks(), [(2000.0, 8400.0)]);
+    let (from, to) = (at(&w, 2000.0), at(&w, 1900.0));
+    w.drag(from, to);
+    assert_eq!(w.editor().map().breaks(), [(1900.0, 8400.0)]);
+    assert_eq!(w.lines().len(), 3);
+    w.app.run(Action::RemoveBreak, &ctx);
+    assert_eq!(w.app.message, "There is no break at the current time.");
+    w.editor().time = 5000.0;
+    w.app.run(Action::RemoveBreak, &ctx);
+    assert_eq!(w.editor().map().breaks(), []);
+    w.app.run(Action::SetPreviewPoint, &ctx);
+    assert_eq!(w.editor().map().get("General", "PreviewTime"), Some("5000"));
+}
+
+#[test]
+fn sets_a_background_and_exports_the_map() {
+    let root = temporary("export-app");
+    let folder = root.join("Songs/map");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("map.osu"), MAP).unwrap();
+    image::RgbImage::new(20, 10).save(root.join("new.png")).unwrap();
+    let mut w = Window::new();
+    w.app.load(&folder.join("map.osu"));
+    w.frame(vec![]);
+    assert_eq!(w.app.background_file, None);
+    w.app.set_background(&root.join("new.png"));
+    w.frame(vec![]);
+    assert_eq!(w.app.background_file, Some(folder.join("new.png")));
+    let ctx = w.ctx.clone();
+    w.app.run(Action::Export, &ctx);
+    assert!(w.app.message.starts_with("Save first"));
+    w.key(Modifiers::CTRL, Key::S);
+    w.app.run(Action::Export, &ctx);
+    for _ in 0..500 {
+        w.frame(vec![]);
+        if w.app.export.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(w.app.message.starts_with("Exported to "), "{}", w.app.message);
+    assert_eq!(std::fs::read_dir(root.join("Exports")).unwrap().count(), 1);
+    w.editor().undo();
+    w.frame(vec![]);
+    assert_eq!(w.app.background_file, None);
+    std::fs::remove_dir_all(&root).unwrap();
+}

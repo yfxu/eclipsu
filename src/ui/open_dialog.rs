@@ -1,4 +1,4 @@
-//! A small file browser for `.osu` files and songs. Built in, so it works without a
+//! A small file browser for `.osu` files, songs and images. Built in, so it works without a
 //! desktop portal under tiling window managers.
 
 use super::new_map_dialog::is_song;
@@ -9,6 +9,8 @@ pub enum Kind {
     Beatmap,
     /// For a new beatmap.
     Song,
+    /// For the background.
+    Image,
 }
 
 pub struct OpenDialog {
@@ -42,6 +44,11 @@ pub fn songs_folder() -> PathBuf {
     find_songs_folder().unwrap_or_else(home)
 }
 
+/// Whether a file looks like an image that stable can show.
+pub fn is_image(path: &Path) -> bool {
+    path.extension().is_some_and(|e| ["jpg", "jpeg", "png"].iter().any(|s| e.eq_ignore_ascii_case(s)))
+}
+
 impl OpenDialog {
     /// Starts in the folder of the open map, or in the songs folder.
     pub fn new(current: Option<&Path>) -> Self {
@@ -53,6 +60,12 @@ impl OpenDialog {
     pub fn song() -> Self {
         let music = home().join("Music");
         Self::at(Kind::Song, if music.is_dir() { music } else { home() })
+    }
+
+    /// Chooses an image, starting in the folder for pictures.
+    pub fn image() -> Self {
+        let pictures = home().join("Pictures");
+        Self::at(Kind::Image, if pictures.is_dir() { pictures } else { home() })
     }
 
     fn at(kind: Kind, folder: PathBuf) -> Self {
@@ -84,6 +97,7 @@ impl OpenDialog {
             let fits = match self.kind {
                 Kind::Beatmap => path.extension().is_some_and(|e| e == "osu"),
                 Kind::Song => is_song(&path),
+                Kind::Image => is_image(&path),
             };
             if !name.starts_with('.') && (is_folder || fits) {
                 self.entries.push(Entry { name, path, is_folder });
@@ -100,6 +114,7 @@ impl OpenDialog {
         ui.heading(match self.kind {
             Kind::Beatmap => "Open beatmap",
             Kind::Song => "Choose the song for a new beatmap",
+            Kind::Image => "Choose a background image",
         });
         ui.horizontal(|ui| {
             if ui.button("Up").clicked() {
@@ -126,6 +141,7 @@ impl OpenDialog {
             ui.weak(match self.kind {
                 Kind::Beatmap => "No folders or .osu files here.",
                 Kind::Song => "No folders or songs (.mp3, .ogg, .wav) here.",
+                Kind::Image => "No folders or images (.jpg, .png) here.",
             });
         }
         let height = (ui.ctx().content_rect().height() * 0.6).max(120.0);

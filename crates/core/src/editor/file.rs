@@ -59,6 +59,26 @@ impl Editor {
         Ok(editor)
     }
 
+    /// Opens unsaved changes that were kept in another place. `disk_time` is when the file at
+    /// `path` was last written as far as the changes know, so that saving notices if another
+    /// program has changed it since.
+    pub fn recover(path: &Path, data: &[u8], disk_time: Option<SystemTime>) -> Result<Self, String> {
+        let map = Beatmap::parse(data).map_err(|e| format!("The changes cannot be read: {e}"))?;
+        let mut editor = Self::new(map, path.to_path_buf());
+        // The changes may include new names, for which saving has to rename the file.
+        if let Ok(saved) = Self::open(path) {
+            editor.file_name = saved.file_name;
+        }
+        editor.disk_time = disk_time;
+        editor.history.mark_unsaved();
+        Ok(editor)
+    }
+
+    /// When the file was last written, as far as this editor knows.
+    pub fn disk_time(&self) -> Option<SystemTime> {
+        self.disk_time
+    }
+
     /// Saves atomically: the old file stays intact if anything goes wrong. Like stable,
     /// renames the file if the names in its metadata were changed.
     pub fn save(&mut self, overwrite_outside_changes: bool) -> Result<Saved, SaveError> {
@@ -114,6 +134,14 @@ impl Editor {
             self.map.set("Editor", "DistanceSpacing", &format(self.spacing));
         }
     }
+}
+
+/// Leaves out what Windows does not allow in names of files.
+pub fn safe_name(name: &str) -> String {
+    let allowed = |c: &char| !c.is_control() && !r#"\/:*?"<>|"#.contains(*c);
+    let name: String = name.chars().filter(allowed).collect();
+    // Not allowed at the end.
+    name.trim().trim_end_matches(['.', ' ']).to_string()
 }
 
 /// Whether a file other than `own` has this name. Windows also sees names that differ

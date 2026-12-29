@@ -4,7 +4,9 @@
 #![deny(unsafe_code)]
 
 mod app;
+mod export;
 mod input;
+mod recovery;
 mod rendering;
 mod settings;
 mod sounds;

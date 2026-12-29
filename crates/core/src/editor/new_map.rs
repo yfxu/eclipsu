@@ -1,6 +1,6 @@
 //! Making a map for a new song.
 
-use super::file::is_taken;
+use super::file::{is_taken, safe_name};
 use crate::beatmap::{Beatmap, Setup};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -149,13 +149,10 @@ impl NewMap {
 
 /// Makes a new folder, with a number after its name if that is taken.
 fn free_folder(songs: &Path, name: &str) -> io::Result<PathBuf> {
-    let allowed = |c: &char| !c.is_control() && !r#"\/:*?"<>|"#.contains(*c);
-    let name: String = name.chars().filter(allowed).collect();
-    // Windows does not allow these at the end.
-    let name = name.trim().trim_end_matches(['.', ' ']);
+    let name = safe_name(name);
     let mut number = 1;
     loop {
-        let folder = songs.join(if number == 1 { name.to_string() } else { format!("{name} ({number})") });
+        let folder = songs.join(if number == 1 { name.clone() } else { format!("{name} ({number})") });
         if !is_taken(&folder, None)? {
             // Fails instead of using a folder that another program made just now.
             return fs::create_dir(&folder).map(|()| folder);

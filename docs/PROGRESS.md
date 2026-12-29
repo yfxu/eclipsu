@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 176 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 186 tests pass, clippy is clean, and the release build is current.
 
 | Phase | Done | Missing |
 | :-- | :-- | :-- |
@@ -15,14 +15,18 @@ Everything below works. All 176 tests pass, clippy is clean, and the release bui
 | 3 Timing and sliders | Slider editing, snapping, stacking, timing window (`F6`) | |
 | 4 Editing workflow | Undo, copy and paste, flip, rotate, scale, reverse, polygon circles, slider to stream | |
 | 5 Audio and hitsounds | Song and hitsound playback, volumes, hitsound editing | |
-| 6 Advanced | Song setup (`F4`), combo colours, new difficulty, background image, distance snap, bookmarks, map for a new song | |
+| 6 Advanced | Song setup (`F4`), combo colours, new difficulty, background image, distance snap, bookmarks, map for a new song, breaks, preview point, `.osz` export, recovery after a crash | |
 | 7 Compatibility and optimisation | Checks against real maps | See "Open points" |
 
 ## Next steps
 
 Not discussed with the user yet, so ask before starting.
 
-1. The points below.
+1. Commands to resnap all notes, move all notes in time, and recalculate slider lengths.
+2. A checker like stable's AiMod.
+3. Follow points, snaking sliders and hit animations.
+4. `Ctrl+L` (revert to saved) and `Ctrl+N` (clear all notes).
+5. The points below.
 
 ## Open points
 
@@ -30,7 +34,6 @@ Not discussed with the user yet, so ask before starting.
 - A map with many kinds of edits has not been opened in stable yet.
 - A map made for a new song has not been opened in stable yet.
 - Memory is about 127 MB with a small map open. The goal is under 100 MB idle and under 200 MB in typical use.
-- The project is not in a git repository. The user was offered one and has not answered.
 
 ## Decisions by the user
 
@@ -47,6 +50,7 @@ Not discussed with the user yet, so ask before starting.
 - `crates/audio/`: decoding, time stretching, mixing and playback.
 - `src/app.rs`: runs each `Action`, dialogs and views. `src/input.rs`: shortcuts. `src/ui/`: windows.
   `src/rendering/`: playfield, timeline and slider bodies.
+- `src/recovery.rs`: copies of unsaved changes. `src/export.rs`: `.osz` packages.
 - `src/app/tests.rs`: drives the whole interface without a real window.
 
 ## Checking a change
@@ -60,6 +64,6 @@ cargo build --release
 
 - Always pass `--workspace`. Other feature sets rebuild the dependencies.
 - The real maps are only read. Never write to the songs folder.
-- For a check in a real window, run the release build in Xephyr with `XDG_CONFIG_HOME` set to a temporary folder, so
-  that the user's settings stay untouched, and open a copy of a map.
+- For a check in a real window, run the release build in Xephyr with `XDG_CONFIG_HOME` and `XDG_STATE_HOME` set to
+  temporary folders, so that the user's settings and recovery files stay untouched, and open a copy of a map.
 - Update the README, KEYBINDINGS.md, COMPATIBILITY.md and this file with each feature.
