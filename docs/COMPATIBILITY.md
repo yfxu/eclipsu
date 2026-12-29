@@ -26,6 +26,7 @@ Measured by `crates/core/tests/corpus.rs` on local stable-saved maps.
 | Circles and slider bodies are drawn at 59/64 of the radius in which they can be hit | The hit circle built into stable is 118 of 128 pixels wide, and the source of osu!(lazer) uses the same edge for slider bodies |
 | A break starts 200 ms after the object before it ends, and ends when the next object appears | 141 and 142 of the 159 breaks in local maps, within 1 ms. The others were probably moved by hand |
 | Stable's exports are called `Artist - Title.osz` in the `Exports` folder next to `Songs` | The 2 local exports |
+| A newly placed object replaces one that starts at the same time | Reported by a stable user |
 | Distance snap measures from the end of a slider, not from its head | Distances after sliders are multiples of a tenth of the spacing in 5,827 of 22,102 pairs from the end and 3,818 from the head. Chance gives 3,804 |
 | Green lines change the distance of distance snap, although the osu! wiki says that only the base slider velocity counts | 3,967 of 17,926 pairs fit with green lines (chance: 2,721), and 3,295 without (chance: 3,190) |
 | If the slider velocity changes between two objects, distance snap uses the one at the new or dragged object | Confirmed by a stable user |
@@ -39,6 +40,8 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 ## Based on knowledge of stable, not yet compared with it
 
 - Adding and removing bookmarks can be undone.
+- An object 1 ms away counts as being at the same time when another is placed there. One that is still going on, such
+  as a slider, stays. Pasting, moving and polygon circles replace nothing.
 - The shortest break is 650 ms, which is from memory. The shortest local one is 685 ms.
 - An object placed or moved into a break pushes it away, as part of the same undo step. The longer part of the break
   stays, or none if that is shorter than 650 ms. A stable user confirmed that stable does about the same, but not

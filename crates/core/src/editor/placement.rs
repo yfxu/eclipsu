@@ -1,5 +1,6 @@
 //! Creating new objects.
 
+use super::undo::Edit;
 use super::{Editor, Hitsound, hitsounds};
 use crate::beatmap::path::SliderPath;
 use crate::beatmap::{CurveType, HitObject, Kind, Point, Slider, timing};
@@ -69,6 +70,7 @@ impl Editor {
         true
     }
 
+    /// Adds an object. As in stable, it replaces one that starts at the same time.
     fn place(&mut self, pos: Point, time: i32, kind: Kind, new_combo: bool) {
         let mut object = HitObject::new(self.map.new_id(), pos, time, kind);
         object.new_combo = new_combo;
@@ -76,6 +78,37 @@ impl Editor {
             hitsounds::change(&mut object, None, |h| *h = self.next_hitsound);
         }
         self.clear_selection();
-        self.insert(vec![object]);
+        // Times are whole milliseconds, so an object on the same tick can be 1 ms off.
+        let same_time = |o: &HitObject| (i64::from(o.time) - i64::from(time)).abs() <= 1;
+        let old = self.map.objects.iter().enumerate().filter(|(_, o)| same_time(o));
+        let removed = old.map(|(i, o)| (i, o.clone())).collect();
+        self.commit(Edit { removed, ..Edit::default() }, vec![object]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::beatmap::Beatmap;
+
+    #[test]
+    fn a_new_object_replaces_those_that_start_at_its_time() {
+        // A slider from 1000 to 1400, a circle 1 ms before a tick, and one on the next tick.
+        let text = "osu file format v14\n\n[Editor]\nBeatDivisor: 4\n\n[Difficulty]\nSliderMultiplier:1\n\n\
+[TimingPoints]\n0,400,4,2,1,60,1,0\n\n[HitObjects]\n1,1,1000,6,0,L|101:1,1,100\n2,2,1499,1,0\n3,3,1600,1,0\n";
+        let mut e = Editor::new(Beatmap::parse(text.as_bytes()).unwrap(), "unused".into());
+        let times = |e: &Editor| e.map.objects.iter().map(|o| (o.time, o.pos.x)).collect::<Vec<_>>();
+        e.time = 1500.0;
+        e.place_circle(Point::new(9, 9), false);
+        assert_eq!(times(&e), [(1000, 1), (1500, 9), (1600, 3)]);
+        assert!(e.undo());
+        assert_eq!(e.map.serialize(), text, "one undo step brings the old object back");
+        // During a slider, but not at its start.
+        e.time = 1200.0;
+        e.place_circle(Point::new(9, 9), false);
+        assert_eq!(times(&e), [(1000, 1), (1200, 9), (1499, 2), (1600, 3)]);
+        assert!(e.place_slider(Point::new(8, 8), &[Point::new(108, 8)], 1000, false));
+        assert!(e.place_spinner(1600, 2000));
+        assert_eq!(times(&e), [(1000, 8), (1200, 9), (1499, 2), (1600, 256)]);
     }
 }

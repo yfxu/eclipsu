@@ -314,8 +314,11 @@ fn places_a_circle_with_new_combo_on_the_grid() {
     w.key(NONE, Key::Num2);
     w.click(50, 50, RIGHT);
     w.click(301, 99, LEFT);
+    w.key(NONE, Key::ArrowRight);
+    w.click(350, 99, LEFT);
+    // Clicking again at the same time replaces the object.
     w.click(400, 99, LEFT);
-    assert_eq!(w.lines()[2..], ["300,100,2000,5,0,0:0:0:0:", "400,100,2000,1,0,0:0:0:0:"]);
+    assert_eq!(w.lines()[2..], ["300,100,2000,5,0,0:0:0:0:", "400,100,2100,1,0,0:0:0:0:"]);
 }
 
 #[test]
