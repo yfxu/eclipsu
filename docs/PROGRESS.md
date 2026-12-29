@@ -20,13 +20,13 @@ Everything below works. All 186 tests pass, clippy is clean, and the release bui
 
 ## Next steps
 
-Not discussed with the user yet, so ask before starting.
+The user is planning a V2 with tabs and a file explorer. The plan is in [V2.md](V2.md), and nothing of it has been
+started. Ask before starting it or anything below.
 
 1. Commands to resnap all notes, move all notes in time, and recalculate slider lengths.
-2. A checker like stable's AiMod.
-3. Follow points, snaking sliders and hit animations.
-4. `Ctrl+L` (revert to saved) and `Ctrl+N` (clear all notes).
-5. The points below.
+2. Follow points, snaking sliders and hit animations.
+3. `Ctrl+L` (revert to saved) and `Ctrl+N` (clear all notes).
+4. The points below.
 
 ## Open points
 
@@ -37,6 +37,7 @@ Not discussed with the user yet, so ask before starting.
 
 ## Decisions by the user
 
+- Mapset Verifier is out of scope for V2. The checker covers what stable's AiMod does.
 - Tempo tapping is out of scope. It was built and removed again. So is the metronome, which mostly helps with tapping.
 - Windows that edit map settings (timing, song setup) stage their changes until **Apply**, and warn before losing them.
 - Settings that stable does not have go in the separate **Editor settings** window.
