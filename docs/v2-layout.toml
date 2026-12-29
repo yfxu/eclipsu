@@ -1,0 +1,101 @@
+# V2 window layout. This file decides; the drawings in images/ only illustrate it.
+# Read this instead of the images. Change it first, then the code.
+#
+# Sizes are in points. `dock` regions are placed in file order, each taking a side of what is
+# left of its parent; `fill` takes the rest. `id` is the egui id in the code.
+# Contents are listed in display order, left to right or top to bottom. "|" is a separator.
+
+[window]
+reference = [1504, 1003]     # Surface Laptop 2 at 150%
+minimum = [960, 600]         # proposed
+remember = ["explorer.size", "explorer.open", "panel.size", "panel.open", "panel.tab"]
+
+[[region]]
+id = "menu"
+dock = "top"
+size = 26
+items = ["File", "Edit", "View", "Song setup", "Timing", "Editor settings"]
+right = ["artist - title [difficulty]"]
+
+[[region]]
+id = "status"
+dock = "bottom"
+size = 22
+items = ["cursor position", "selection count", "grid size", "distance spacing"]
+centre = ["message"]
+right = ["slider velocity", "BPM", "beat snap"]
+
+[[region]]
+id = "explorer"
+dock = "left"
+size = 232
+resizable = [160, 480]       # drag the edge between explorer and editor
+hideable = true
+items = ["title, hide button", "filter", "tree"]
+tree = ["map folder", "difficulty, by name", "audio", "image", "other file"]
+click = "preview tab"
+double_click = "permanent tab"
+highlight = "file of the active tab"
+
+[[region]]
+id = "tabs"
+dock = "top"
+size = 32
+items = ["show explorer button, if hidden", "tabs"]
+right = ["AiMod, with count", "Export .osz", "Open folder"]
+tab = ["difficulty or file name", "song title, dimmed", "close button, or dot if unsaved"]
+preview_tab = "italic name; double click makes it permanent"
+
+# The regions below belong to the active tab. This is for .osu files; images, audio and text
+# replace all of them with one view.
+
+[[region]]
+id = "timeline"
+dock = "top"
+size = 60
+items = ["objects, breaks, ticks and timing lines"]
+right = ["beat snap slider"]
+
+[[region]]
+id = "seek"
+dock = "bottom"
+size = 34
+items = ["time", "play", "seek bar"]
+right = ["25%", "50%", "75%", "100%", "Volume"]
+
+[[region]]
+id = "panel"
+dock = "bottom"
+size = 148
+resizable = [80, 400]        # proposed; the user asked for the explorer only
+hideable = true
+tabs = ["AiMod", "History"]
+aimod = ["filter by kind", "messages: severity, timestamp link, text", "count of hidden kinds"]
+
+[[region]]
+id = "tools"
+dock = "left"
+size = 46
+items = ["Select 1", "Circle 2", "Slider 3", "Spinner 4"]
+show = "icon and shortcut; full name in a tooltip"
+
+[[region]]
+id = "toggles"
+dock = "right"
+size = 46
+items = ["NC Q", "Wh W", "Fi E", "Cl R", "|", "Grid T", "Dist Y", "Lock L", "|", "Set", "Add"]
+show = "short name and shortcut or value; full name in a tooltip"
+
+[[region]]
+id = "playfield"
+dock = "fill"
+items = ["background", "grid", "objects"]
+
+[colours]
+background = "#1b1b1b"
+sunken = "#181818"           # explorer and panel
+line = "#333333"
+text = "#b4b4b4"
+active = "#005c80"           # chosen tool, toggle or row
+accent = "#0092cc"           # line at the active tab
+selected = "#ffd23c"         # selected objects
