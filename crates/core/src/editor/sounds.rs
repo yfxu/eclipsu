@@ -139,7 +139,21 @@ impl Editor {
             b.push(start, Some(d.end_time), body.addition, "sliderwhistle", &body);
         }
 
-        // Positions of ticks are measured from the head, also on the way back.
+        let (ticks, velocity) = self.slider_ticks(o, s);
+        for slide in 0..slides {
+            for &position in &ticks {
+                let travelled = if slide % 2 == 0 { position } else { s.length - position };
+                let time = start + span * f64::from(slide) + travelled / velocity;
+                let at_tick = b.resolve(time, wanted);
+                b.push(time, None, at_tick.normal, "slidertick", &at_tick);
+            }
+        }
+    }
+
+    /// The distances of a slider's ticks from its head, and its pixels per millisecond. They
+    /// are at the same places on the way back.
+    pub fn slider_ticks(&self, o: &HitObject, s: &Slider) -> (Vec<f64>, f64) {
+        let start = f64::from(o.time);
         let points = &self.map.timing_points;
         let multiplier = self.difficulty.slider_multiplier;
         let per_beat = timing::pixels_per_beat(points, start, multiplier);
@@ -151,19 +165,11 @@ impl Editor {
         // No tick within the last 10 ms.
         let last = s.length - velocity * 10.0;
         let usable = tick.is_finite() && tick > 0.0 && velocity.is_finite() && velocity > 0.0;
-        if !usable || last / tick * f64::from(slides) > MAX_TICKS as f64 {
-            return;
+        if !usable || last / tick * f64::from(s.slides.max(1)) > MAX_TICKS as f64 {
+            return (vec![], velocity);
         }
-        for slide in 0..slides {
-            let mut position = tick;
-            while position < last {
-                let travelled = if slide % 2 == 0 { position } else { s.length - position };
-                let time = start + span * f64::from(slide) + travelled / velocity;
-                let at_tick = b.resolve(time, wanted);
-                b.push(time, None, at_tick.normal, "slidertick", &at_tick);
-                position += tick;
-            }
-        }
+        let positions = std::iter::successors(Some(tick), |p| Some(p + tick));
+        (positions.take_while(|p| *p < last).collect(), velocity)
     }
 }
 

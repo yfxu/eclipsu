@@ -1,6 +1,7 @@
 //! Draws the playfield and its hit objects.
 
 use super::background::Background;
+use super::skin::{CIRCLE, Skin};
 use super::sliders::{Body, SliderRenderer};
 use super::{EDGE, SELECTED, colour};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
@@ -54,6 +55,8 @@ pub struct Scene<'a> {
     pub drag: (i32, i32),
     /// A slider whose shape is being changed.
     pub previews: Option<&'a Previews>,
+    /// `None` for the look of this editor.
+    pub skin: Option<&'a Skin>,
 }
 
 impl Scene<'_> {
@@ -61,6 +64,9 @@ impl Scene<'_> {
         painter.rect_filled(self.area, 0.0, Color32::from_gray(18));
         self.background.paint(painter, self.area, self.brightness);
         self.paint_grid(painter);
+        if let Some(skin) = self.skin {
+            skin.set_circle_size(self.skin_scale(self.view) * CIRCLE * painter.pixels_per_point());
+        }
 
         // Earlier objects go on top, so draw from last to first.
         let visible: Vec<_> = self
@@ -125,12 +131,24 @@ impl Scene<'_> {
                 let Some(path) = &d.path else { return };
                 self.paint_body(painter, Some(o.id), path, view, tint, opacity);
                 let end = view.to_screen(path.end());
-                let ring = Stroke::new(1.5, Color32::WHITE.gamma_multiply(opacity * 0.6));
-                painter.circle_stroke(end, radius * view.scale * 0.92, ring);
+                self.paint_ticks(painter, o, s, path, view, opacity);
+                if let Some(skin) = self.skin {
+                    self.paint_disc(painter, skin, "sliderendcircle", end, view, tint, opacity, None);
+                } else {
+                    let ring = Stroke::new(1.5, Color32::WHITE.gamma_multiply(opacity * 0.6));
+                    painter.circle_stroke(end, radius * view.scale * 0.92, ring);
+                }
                 if s.slides > 1 {
                     let near_end = path.position_at(path.length() - radius * 0.5);
                     let back = view.to_screen(near_end) - end;
-                    paint_reverse_arrow(painter, end, back, radius * view.scale, opacity);
+                    let arrow = self.skin.map(|s| s.look(painter.ctx(), "reversearrow"));
+                    match arrow.filter(|a| !a.is_missing()) {
+                        Some(arrow) => {
+                            let white = Color32::WHITE.gamma_multiply(opacity);
+                            arrow.paint(painter, end, self.skin_scale(view), back.angle(), white);
+                        }
+                        None => paint_reverse_arrow(painter, end, back, radius * view.scale, opacity),
+                    }
                 }
                 self.paint_circle(painter, o, d, view, tint, opacity);
                 self.paint_ball(painter, o, d, path, s.slides, view, tint);
@@ -148,13 +166,15 @@ impl Scene<'_> {
         tint: Color32,
         alpha: f32,
     ) {
-        let border = Color32::from_gray(235);
+        let border = self.skin.and_then(Skin::slider_border).unwrap_or(Color32::from_gray(235));
+        // The one being placed is grey.
+        let track = self.skin.and_then(Skin::slider_track).filter(|_| id.is_some());
         let radius = self.editor.difficulty().visible_radius();
         let body = Body {
             id,
             path: path.clone(),
             radius,
-            colour: tint,
+            colour: track.unwrap_or(tint),
             border,
             alpha,
             origin: view.origin,
@@ -177,6 +197,22 @@ impl Scene<'_> {
         let centre = view.to_screen(Vec2::from(o.pos));
         let radius = self.editor.difficulty().visible_radius() * view.scale;
         let white = Color32::WHITE.gamma_multiply(opacity);
+        let remaining = f64::from(o.time) - self.editor.time;
+        let progress = (remaining / self.editor.difficulty().preempt()) as f32;
+        if let Some(skin) = self.skin {
+            let name = if o.is_slider() { "sliderstartcircle" } else { "hitcircle" };
+            self.paint_disc(painter, skin, name, centre, view, tint, opacity, Some(d.combo.number));
+            if remaining > 0.0 {
+                let approach = skin.look(painter.ctx(), "approachcircle");
+                let scale = self.skin_scale(view) * (1.0 + 3.0 * progress);
+                if approach.is_missing() {
+                    paint_approach_circle(painter, centre, radius, progress, tint, opacity);
+                } else {
+                    approach.paint(painter, centre, scale, 0.0, tint.gamma_multiply(opacity));
+                }
+            }
+            return;
+        }
         // As wide as the border of slider bodies.
         let edge = radius * 7.0 / 59.0;
         painter.circle(
@@ -189,11 +225,83 @@ impl Scene<'_> {
         let font = FontId::proportional(radius * 0.85);
         painter.text(centre, Align2::CENTER_CENTER, d.combo.number.to_string(), font, white);
 
-        let remaining = f64::from(o.time) - self.editor.time;
         if remaining > 0.0 {
-            let progress = (remaining / self.editor.difficulty().preempt()) as f32;
-            let stroke = Stroke::new((radius * 0.06).max(1.5), tint.gamma_multiply(opacity));
-            painter.circle_stroke(centre, radius * (1.0 + 3.0 * progress), stroke);
+            paint_approach_circle(painter, centre, radius, progress, tint, opacity);
+        }
+    }
+
+    /// Points per pixel of a skin's images.
+    fn skin_scale(&self, view: View) -> f32 {
+        2.0 * self.editor.difficulty().radius() * view.scale / CIRCLE
+    }
+
+    /// Draws a hit circle of the skin, or the start or end of a slider.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_disc(
+        &self,
+        painter: &Painter,
+        skin: &Skin,
+        name: &str,
+        at: Pos2,
+        view: View,
+        tint: Color32,
+        opacity: f32,
+        number: Option<u32>,
+    ) {
+        let look = |name: &str| skin.look(painter.ctx(), name);
+        let special = look(name);
+        // A skin with its own images for sliders does not get the normal overlay on them.
+        let (circle, overlay, is_special) = if special.is_missing() || name == "hitcircle" {
+            (look("hitcircle"), look("hitcircleoverlay"), false)
+        } else {
+            (special, look(&format!("{name}overlay")), true)
+        };
+        let scale = self.skin_scale(view);
+        let radius = self.editor.difficulty().visible_radius() * view.scale;
+        let edge = radius * 7.0 / 59.0;
+        let white = Color32::WHITE.gamma_multiply(opacity);
+        if circle.is_missing() {
+            painter.circle_filled(at, radius - edge / 2.0, tint.gamma_multiply(opacity * 0.85));
+        }
+        circle.paint(painter, at, scale, 0.0, tint.gamma_multiply(opacity));
+        let paint_overlay = || {
+            if overlay.is_missing() && !is_special {
+                painter.circle_stroke(at, radius - edge / 2.0, Stroke::new(edge, white));
+            }
+            overlay.paint(painter, at, scale, 0.0, white);
+        };
+        if !skin.overlay_above_number() {
+            paint_overlay();
+        }
+        if let Some(number) = number
+            && !skin.paint_number(painter, at, number, scale, white)
+        {
+            let font = FontId::proportional(radius * 0.85);
+            painter.text(at, Align2::CENTER_CENTER, number.to_string(), font, white);
+        }
+        if skin.overlay_above_number() {
+            paint_overlay();
+        }
+    }
+
+    /// The look of this editor has no ticks, so only those of a skin are drawn.
+    fn paint_ticks(
+        &self,
+        painter: &Painter,
+        o: &HitObject,
+        s: &osu_core::beatmap::Slider,
+        path: &SliderPath,
+        view: View,
+        opacity: f32,
+    ) {
+        let Some(look) = self.skin.map(|s| s.look(painter.ctx(), "sliderscorepoint")) else { return };
+        if !matches!(look, super::skin::Look::Image { .. }) {
+            return;
+        }
+        let white = Color32::WHITE.gamma_multiply(opacity);
+        for position in self.editor.slider_ticks(o, s).0 {
+            let at = view.to_screen(path.position_at(position as f32));
+            look.paint(painter, at, self.skin_scale(view), 0.0, white);
         }
     }
 
@@ -224,12 +332,19 @@ impl Scene<'_> {
 
     fn paint_spinner(&self, painter: &Painter, o: &HitObject, d: &Derived, opacity: f32) {
         let centre = self.view.to_screen(Vec2::from(o.pos));
+        let since = self.editor.time - f64::from(o.time);
+        let length = (d.end_time - f64::from(o.time)).max(1.0);
+        let left = (1.0 - since / length).clamp(0.0, 1.0) as f32;
+        let turning = since.min(length) as f32;
+        if let Some(skin) = self.skin
+            && skin.paint_spinner(painter, centre, self.view.scale, left, turning, opacity)
+        {
+            return;
+        }
         let white = Color32::WHITE.gamma_multiply(opacity * 0.7);
         let full = 180.0 * self.view.scale;
         painter.circle_stroke(centre, full, Stroke::new(2.0, white));
         painter.circle_filled(centre, 6.0 * self.view.scale, white);
-        let length = (d.end_time - f64::from(o.time)).max(1.0);
-        let left = (1.0 - (self.editor.time - f64::from(o.time)) / length).clamp(0.0, 1.0) as f32;
         painter.circle_stroke(centre, full * left, Stroke::new(2.0, SELECTED.gamma_multiply(opacity)));
     }
 
@@ -280,6 +395,18 @@ fn paint_control_points(painter: &Painter, view: View, head: Point, points: &[Po
         let rect = Rect::from_center_size(pos2(at.x, at.y), vec2(8.0, 8.0));
         painter.rect(rect, 0.0, fill, Stroke::new(1.0, Color32::BLACK), StrokeKind::Outside);
     }
+}
+
+fn paint_approach_circle(
+    painter: &Painter,
+    centre: Pos2,
+    radius: f32,
+    progress: f32,
+    tint: Color32,
+    opacity: f32,
+) {
+    let stroke = Stroke::new((radius * 0.06).max(1.5), tint.gamma_multiply(opacity));
+    painter.circle_stroke(centre, radius * (1.0 + 3.0 * progress), stroke);
 }
 
 /// The chevron on a slider end that is played back, pointing in direction `back`.

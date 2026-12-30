@@ -1927,3 +1927,54 @@ fn images_and_sounds_are_shown_in_tabs() {
     w.text_position("00:00:000 / 00:01:000");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_skin_changes_the_look_and_the_combo_colours() {
+    let dir = temporary("skin-app");
+    std::fs::create_dir_all(dir.join("Pink")).unwrap();
+    std::fs::write(dir.join("Pink/skin.ini"), "[Colours]\nCombo1: 1,2,3\nCombo2: 4,5,6\n").unwrap();
+    image::RgbaImage::from_pixel(128, 128, image::Rgba([255, 0, 0, 255]))
+        .save(dir.join("Pink/hitcircle.png"))
+        .unwrap();
+    let mut w = Window::new();
+    let images = |w: &mut Window| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), w.size)),
+            time: Some(w.time),
+            ..Default::default()
+        };
+        let app = &mut w.app;
+        let mut output = w.ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let is_image = |s: &&egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default());
+        output.shapes.iter().filter(is_image).count()
+    };
+    let own = w.editor().colour(Default::default());
+    assert_eq!(images(&mut w), 0);
+    w.app.skin = Skin::open(&dir.join("Pink"));
+    w.app.tab.editor.as_mut().unwrap().skin_colours = w.app.skin.as_ref().unwrap().combo_colours().to_vec();
+    assert_eq!(images(&mut w), 2, "both circles");
+    let combo = w.editor().objects().next().unwrap().1.combo;
+    // As in maps, the first combo has the second colour.
+    assert_eq!(w.editor().colour(combo), [4, 5, 6]);
+    assert_ne!(own, [1, 2, 3]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn objects_keep_their_beats_in_another_map() {
+    let dir = temporary("paste-app");
+    let file = dir.join("fast.osu");
+    let map =
+        "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1\n\n[TimingPoints]\n0,200,4,2,1,60,1,0\n";
+    std::fs::write(&file, map).unwrap();
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Copy]);
+    w.load(&file);
+    w.editor().seek(1000.0);
+    w.paste("x");
+    let times: Vec<i32> = w.editor().map().objects.iter().map(|o| o.time).collect();
+    assert_eq!(times, [1000, 1100], "half a beat");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

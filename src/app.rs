@@ -5,9 +5,11 @@ use crate::export;
 use crate::history;
 use crate::input::{self, Action, Keys, Tool, Wheel, quarter_turn};
 use crate::layout::{self, Drawn};
+use crate::links;
 use crate::recovery::{self, Found};
 use crate::rendering::background::Background;
 use crate::rendering::playfield::{Ghost, Scene, View};
+use crate::rendering::skin::Skin;
 use crate::rendering::sliders::SliderRenderer;
 use crate::rendering::timeline::Timeline;
 use crate::rendering::{SELECTED, colour};
@@ -176,6 +178,12 @@ pub struct App {
     keys: Keys,
     dialog: Dialog,
     background: Background,
+    /// `None` for the look of this editor.
+    skin: Option<Skin>,
+    /// Receives clicked timestamps. `None` in tests, or if it could not be started.
+    links: Option<links::Listener>,
+    /// Whether clicked timestamps come here. Asked for when the settings are opened.
+    links_installed: Option<bool>,
     /// Gives the result of an export that is running, and its thread.
     export: Option<(mpsc::Receiver<String>, JoinHandle<()>)>,
     settings: Settings,
@@ -217,6 +225,8 @@ impl App {
         app.recovery_folder = recovery::folder();
         app.session_file = session::file();
         app.history_folder = history::folder();
+        app.links = links::Listener::start(&cc.egui_ctx);
+        app.choose_skin();
         app.explorer = Explorer::new(find_songs_folder());
         app.restore_tabs(path, &cc.egui_ctx);
         // Otherwise maps are chosen in the explorer.
@@ -251,6 +261,9 @@ impl App {
             keys: Keys::default(),
             dialog: Dialog::None,
             background: Background::default(),
+            skin: None,
+            links: None,
+            links_installed: None,
             export: None,
             settings: Settings::default(),
             settings_open: false,
@@ -359,6 +372,43 @@ impl App {
         self.explorer.refresh();
         self.aimod.look_again();
         self.history.look_again();
+    }
+
+    /// Uses the skin from the settings.
+    fn choose_skin(&mut self) {
+        let folder = self.settings.skin_folder(&self.settings.skin);
+        if self.skin.as_ref().map(Skin::folder) != folder.as_deref() {
+            self.skin = folder.and_then(|f| Skin::open(&f));
+        }
+        if let Some(editor) = &mut self.tab.editor {
+            editor.skin_colours = self.skin.as_ref().map_or(vec![], |s| s.combo_colours().to_vec());
+        }
+    }
+
+    /// Jumps to a timestamp that was clicked in another program.
+    fn follow_link(&mut self, ctx: &egui::Context) {
+        let Some(to) = self.links.as_ref().and_then(links::Listener::next) else { return };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.message = if matches!(self.dialog, Dialog::None) {
+            // What was being dragged may be another object then.
+            (self.tab.drag, self.tab.preview) = (Drag::None, None);
+            self.go_to(&to)
+        } else {
+            "Answer the question first, then click the link again.".into()
+        };
+    }
+
+    /// Goes to a timestamp in the active tab. Returns what to tell the user.
+    fn go_to(&mut self, to: &Timestamp) -> String {
+        let Some(editor) = &mut self.tab.editor else {
+            return "Open a map first, then click the link again.".into();
+        };
+        let found = editor.go_to(to);
+        let time = timestamp(f64::from(to.time));
+        match to.combo_numbers.len() {
+            0 => format!("Went to {time}."),
+            n => format!("Went to {time} and selected {found} of {n} objects."),
+        }
     }
 
     fn history_panel(&mut self, ui: &mut egui::Ui) {
@@ -863,7 +913,7 @@ impl App {
             }
         };
         let library = self.sounds.insert(library);
-        library.set_skin(&self.settings.hitsound_skin);
+        library.set_skin(self.settings.skin_folder(&self.settings.hitsound_skin));
         player.set_sounds(library.resolve(editor.hit_sounds()));
         self.sounds_revision = Some(editor.revision());
     }
@@ -945,19 +995,20 @@ impl App {
     fn paste(&mut self, text: &str) {
         let Some(editor) = &mut self.tab.editor else { return };
         let other = Timestamp::parse(text).filter(|_| text.trim() != self.copied.text.trim());
-        if other.is_none() && editor.paste(&self.copied.objects, editor.placement_time()) {
-            self.message.clear();
+        if other.is_none()
+            && let Some(unfitting) = editor.paste_copied(&self.copied, editor.placement_time())
+        {
+            self.message = match unfitting {
+                0 => String::new(),
+                1 => "1 slider has another length in beats here, because the slider velocity differs.".into(),
+                n => format!(
+                    "{n} sliders have another length in beats here, because the slider velocity differs."
+                ),
+            };
             return;
         }
         self.message = match other.or_else(|| Timestamp::parse(text)) {
-            Some(to) => {
-                let found = editor.go_to(&to);
-                let time = timestamp(f64::from(to.time));
-                match to.combo_numbers.len() {
-                    0 => format!("Went to {time}."),
-                    n => format!("Went to {time} and selected {found} of {n} objects."),
-                }
-            }
+            Some(to) => self.go_to(&to),
             None => "There is nothing to paste.".into(),
         };
     }
@@ -1173,7 +1224,8 @@ impl App {
         let previews = self.previews();
         let Some(editor) = &self.tab.editor else { return };
         let sliders = self.sliders.as_ref();
-        Scene { editor, sliders, area, view, show_grid, background, brightness, drag, previews }
+        let skin = self.skin.as_ref();
+        Scene { editor, sliders, area, view, show_grid, background, brightness, drag, previews, skin }
             .paint(&painter, &ghosts);
         if let (Drag::Box { from }, Some(to)) = (self.tab.drag, cursor) {
             selection_box(&painter, Rect::from_two_pos(view.to_screen(from), view.to_screen(to)));
@@ -1379,15 +1431,31 @@ impl App {
             .id(Popup::Settings.id())
             .open(&mut self.settings_open)
             .default_pos(corner);
-        let shown = window.collapsible(false).resizable(false).default_width(300.0).show(ctx, |ui| {
-            ui.set_max_width(300.0);
-            self.settings.show(ui)
+        let shown = window.collapsible(false).resizable(false).default_width(360.0).show(ctx, |ui| {
+            ui.set_max_width(360.0);
+            // It is longer than small windows are high.
+            let height = ctx.content_rect().height() - 120.0;
+            let area = egui::ScrollArea::vertical().max_height(height);
+            let shown = area.show(ui, |ui| {
+                let result = self.settings.show(ui);
+                ui.separator();
+                (result, show_links(ui, &mut self.links_installed))
+            });
+            let (result, links) = shown.inner;
+            if let Some(links) = links {
+                self.message = links;
+            }
+            result
         });
+        if !self.settings_open {
+            self.links_installed = None;
+        }
         match shown.and_then(|w| w.inner) {
             Some(Ok(true)) => {}
             Some(Err(e)) => self.message = e,
             _ => return,
         }
+        self.choose_skin();
         let Some(editor) = &mut self.tab.editor else { return };
         self.settings.apply(editor);
         // Another skin may have been chosen for the hitsounds.
@@ -1678,6 +1746,10 @@ impl App {
         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             // Another program may have changed them.
             self.files_changed();
+            // Links go to the editor that was used last.
+            if self.links.as_ref().is_some_and(|l| !l.is_own()) {
+                self.links = links::Listener::start(&ctx);
+            }
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.has_changes() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1699,6 +1771,7 @@ impl App {
         }
         self.follow_song(&ctx);
         self.follow_export();
+        self.follow_link(&ctx);
         let actions = self.keys.actions(&ctx);
         if matches!(self.dialog, Dialog::None) {
             // Keys typed into a field are not shortcuts.
@@ -1755,6 +1828,27 @@ fn until_next_frame(next: &mut Option<Instant>, now: Instant) -> Duration {
     };
     *next = Some(due);
     due - now
+}
+
+/// Chooses whether clicked timestamps come to this editor. Returns what to tell the user.
+fn show_links(ui: &mut egui::Ui, installed: &mut Option<bool>) -> Option<String> {
+    let system = links::System::new()?;
+    let is_installed = *installed.get_or_insert_with(|| system.is_installed());
+    let mut wanted = is_installed;
+    let mut message = None;
+    if ui.checkbox(&mut wanted, "Clicked timestamps open here").changed() {
+        let result = if wanted { system.install() } else { system.undo() };
+        message = Some(match (result, wanted) {
+            (Ok(()), true) => "osu://edit links now open in this editor.".into(),
+            (Ok(()), false) => "osu:// links go to the program from before again.".into(),
+            (Err(e), _) => format!("The program for osu:// links was not changed: {e}"),
+        });
+        *installed = None;
+    }
+    let note = "osu://edit links jump in the active tab while this editor is running. All other osu:// links go to \
+                the program that opens them now. Turning this off gives them all back to it.";
+    ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
+    message
 }
 
 fn selection_box(painter: &egui::Painter, rect: Rect) {

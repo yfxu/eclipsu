@@ -82,6 +82,8 @@ pub struct Editor {
     colours: Vec<Rgb>,
     /// Whether the map chooses its combo colours.
     has_own_colours: bool,
+    /// Combo colours of the player's skin, for maps without their own. Can be empty.
+    pub skin_colours: Vec<Rgb>,
     /// Current position in the song, in milliseconds.
     pub time: f64,
     /// Length of the song in milliseconds, once it was opened.
@@ -111,6 +113,7 @@ impl Editor {
             difficulty: map.difficulty(),
             colours: map.combo_colours(),
             has_own_colours: map.custom_colours().is_some(),
+            skin_colours: vec![],
             file_name: map.file_name(),
             map,
             path,
@@ -170,13 +173,10 @@ impl Editor {
         })
     }
 
-    /// Whether the map chooses its combo colours, so that those of a skin are not used.
-    pub fn has_own_colours(&self) -> bool {
-        self.has_own_colours
-    }
-
     pub fn colour(&self, combo: Combo) -> Rgb {
-        self.colours[combo.colour as usize % self.colours.len()]
+        let use_skin = !self.has_own_colours && !self.skin_colours.is_empty();
+        let colours = if use_skin { &self.skin_colours } else { &self.colours };
+        colours[combo.colour as usize % colours.len()]
     }
 
     /// End of the last object, or of the last timing point if there are none.

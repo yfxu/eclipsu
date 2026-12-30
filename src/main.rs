@@ -9,6 +9,7 @@ mod export;
 mod history;
 mod input;
 mod layout;
+mod links;
 mod recovery;
 mod rendering;
 mod session;
@@ -20,6 +21,9 @@ use std::path::PathBuf;
 
 fn main() -> eframe::Result {
     let path = std::env::args_os().nth(1).map(PathBuf::from);
+    if path.as_deref() == Some(links::ARGUMENT.as_ref()) {
+        std::process::exit(links::open(&std::env::args().nth(2).unwrap_or_default()));
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         // Used to merge the overlapping parts of each slider body.

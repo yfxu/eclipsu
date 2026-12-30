@@ -146,29 +146,40 @@ impl App {
         let has_map = self.tab.editor.is_some();
         let found = self.aimod.count(&self.settings);
         let mut action = None;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.add_space(6.0);
-            if self.tabs.active().is_some()
-                && ui.button("Folder").on_hover_text("Open the folder in the file manager").clicked()
-            {
-                action = Some(Action::ShowFolder);
-            }
-            if has_map {
-                if ui.button("Export").on_hover_text("Export as .osz").clicked() {
-                    action = Some(Action::Export);
+        let area = ui.max_rect();
+        let mut right = area.right();
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.add_space(6.0);
+                if self.tabs.active().is_some()
+                    && ui.button("Folder").on_hover_text("Open the folder in the file manager").clicked()
+                {
+                    action = Some(Action::ShowFolder);
                 }
-                let open = self.settings.panel_open && !self.settings.panel_history;
-                let button = egui::Button::selectable(open, crate::aimod::button_text(found, ui));
-                if ui.add(button).on_hover_text("Find common mistakes (Ctrl+Shift+A)").clicked() {
-                    action = Some(Action::AiMod);
+                if has_map {
+                    if ui.button("Export").on_hover_text("Export as .osz").clicked() {
+                        action = Some(Action::Export);
+                    }
+                    let open = self.settings.panel_open && !self.settings.panel_history;
+                    let button = egui::Button::selectable(open, crate::aimod::button_text(found, ui));
+                    if ui.add(button).on_hover_text("Find common mistakes (Ctrl+Shift+A)").clicked() {
+                        action = Some(Action::AiMod);
+                    }
                 }
-            }
-            ui.add_space(4.0);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add_space(4.0);
+                right = ui.available_rect_before_wrap().right();
+            },
+        );
+        let tabs = area.with_max_x(right);
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(tabs).layout(Layout::left_to_right(Align::Min)),
+            |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 if !self.settings.explorer_open {
-                    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), Sense::click());
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(30.0, tabs.height()), Sense::click());
                     let colour = if response.hovered() { Color32::WHITE } else { layout::TEXT };
                     Icon::Lines.paint(ui.painter(), rect.center(), colour);
                     if response.on_hover_text("Show the explorer (Ctrl+Shift+E)").clicked() {
@@ -176,8 +187,8 @@ impl App {
                     }
                 }
                 self.tab_bar(ui);
-            });
-        });
+            },
+        );
         if let Some(action) = action {
             self.run(action, ui.ctx());
         }
@@ -381,7 +392,7 @@ impl App {
         let message = layout_text(&self.message, strong, area.width() * 0.6);
         if let Some(editor) = &self.tab.editor {
             let points = &editor.map().timing_points;
-            let velocity = 100.0 / timing::velocity_divisor(points, editor.time).max(0.001);
+            let velocity = 1.0 / timing::velocity_divisor(points, editor.time).max(0.001);
             let bpm = timing::grid_at(points, editor.time).map_or(0.0, |g| 60_000.0 / g.beat_length);
             let text =
                 format!("SV {velocity:.2}x    {} BPM    1/{}", (bpm * 100.0).round() / 100.0, editor.divisor);

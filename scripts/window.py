@@ -4,7 +4,8 @@
     scripts/window.py copy-of-a-map.osu 'key F4' 'wait 0.5' 'shot /tmp/a.png'
 
 Steps: key NAME (with ctrl+, shift+ or alt+ in front), click X Y, dclick X Y, rclick X Y, move X Y,
-wheel UP_OR_DOWN, wait SECONDS, shot FILE. Names of keys are those of X11, such as Escape.
+wheel UP_OR_DOWN, wait SECONDS, shot FILE, link URL (as if it was clicked). Steps that start with
+'set ' are settings, such as 'set skin = User', and take effect before the editor starts. Names of keys are those of X11, such as Escape.
 Settings, recovery files and exports go to a temporary folder. The map is opened as it is, so
 pass a copy and never a file in the real songs folder. If the copy is in SOMEWHERE/Songs/map-folder,
 that Songs folder is shown in the explorer. The window is 1203x802, the size of the user's screen in
@@ -112,6 +113,11 @@ def main():
         env.update(XDG_CONFIG_HOME=home + "/config", XDG_STATE_HOME=home + "/state")
         # The runtime folder is where a running editor listens for links.
         env.update(XDG_DATA_HOME=home + "/data", XDG_RUNTIME_DIR=home)
+        settings = [s[4:] for s in steps if s.startswith("set ")]
+        steps = [s for s in steps if not s.startswith("set ")]
+        os.makedirs(home + "/config/osu-stable-editor")
+        with open(home + "/config/osu-stable-editor/settings.conf", "w") as file:
+            file.write("\n".join(settings))
         server = subprocess.Popen(["Xephyr", DISPLAY, "-screen", "1203x802"], **quiet)
         editor = None
         try:
@@ -121,7 +127,11 @@ def main():
             screen = Screen()
             screen.focus()
             for step in steps:
-                screen.run(step)
+                if step.startswith("link "):
+                    editor_file = ROOT + "/target/release/osu-stable-editor"
+                    subprocess.run([editor_file, "--open-link", step[5:]], env=env, check=True)
+                else:
+                    screen.run(step)
         finally:
             for process in (editor, server):
                 if process:

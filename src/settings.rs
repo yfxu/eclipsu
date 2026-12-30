@@ -32,6 +32,10 @@ pub struct Settings {
     pub effects: i32,
     /// Folder name of the skin whose hitsounds are used. Empty for only osu!'s own.
     pub hitsound_skin: String,
+    /// Folder name of the skin that the playfield looks like. Empty for this editor's look.
+    pub skin: String,
+    /// The folder with the skins. Empty for stable's own.
+    skins_folder: String,
     pub explorer_open: bool,
     /// Width of the explorer in points.
     pub explorer_size: i32,
@@ -63,6 +67,8 @@ impl Default for Settings {
             music: 60,
             effects: 80,
             hitsound_skin: "User".into(),
+            skin: "User".into(),
+            skins_folder: String::new(),
             explorer_open: true,
             explorer_size: crate::layout::EXPLORER.size as i32,
             panel_open: false,
@@ -90,6 +96,8 @@ impl Settings {
             match name.trim() {
                 "creator" => settings.creator = value.trim().into(),
                 "hitsound_skin" => settings.hitsound_skin = value.trim().into(),
+                "skin" => settings.skin = value.trim().into(),
+                "skins_folder" => settings.skins_folder = value.trim().into(),
                 "hidden_checks" => {
                     settings.hidden_checks = value.split_whitespace().map(str::to_string).collect();
                 }
@@ -127,7 +135,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
@@ -139,6 +147,8 @@ impl Settings {
             self.music,
             self.effects,
             self.hitsound_skin,
+            self.skin,
+            self.skins_folder,
             i32::from(self.explorer_open),
             self.explorer_size,
             i32::from(self.panel_open),
@@ -200,8 +210,6 @@ impl Settings {
     /// Shows the settings and saves them after a change. Returns whether one changed,
     /// or why it was not saved.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Result<bool, String> {
-        let skin = self.show_hitsound_skin(ui);
-        ui.separator();
         let offset = milliseconds(
             ui,
             "Song offset",
@@ -244,6 +252,8 @@ impl Settings {
         let brightness = ui.add_enabled(self.show_background, slider.text("Brightness"));
         let bright = brightness.drag_stopped() || (brightness.changed() && !brightness.dragged());
         ui.separator();
+        let skin = self.show_skins(ui);
+        ui.separator();
         let slow = ui.checkbox(&mut self.slow_playback, "Save power during playback").changed();
         let note = "Shows 30 frames per second instead of 60 while the song plays. It looks less smooth, but \
                     needs less of the processor and graphics chip. Sound and input stay as they are.";
@@ -261,26 +271,62 @@ impl Settings {
             || skin)
     }
 
-    fn show_hitsound_skin(&mut self, ui: &mut egui::Ui) -> bool {
-        const BUILT_IN: &str = "osu! default";
-        let before = self.hitsound_skin.clone();
-        ui.horizontal(|ui| {
-            ui.label("Hitsounds from skin");
-            let shown = if before.is_empty() { BUILT_IN } else { &before };
-            egui::ComboBox::from_id_salt("hitsound skin")
-                .selected_text(shown)
-                .width(150.0)
-                .truncate()
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.hitsound_skin, String::new(), BUILT_IN);
-                    for name in crate::sounds::skins(&crate::ui::open_dialog::songs_folder()) {
-                        ui.selectable_value(&mut self.hitsound_skin, name.clone(), name);
+    /// The folder of a skin, if there is one with this name.
+    pub fn skin_folder(&self, name: &str) -> Option<PathBuf> {
+        let is_name = !name.is_empty() && !name.contains(['/', '\\']) && !matches!(name, "." | "..");
+        let folder = if self.skins_folder.is_empty() {
+            // Tests do not depend on what is installed.
+            self.file.as_ref()?;
+            crate::sounds::skins_folder(&crate::ui::open_dialog::songs_folder())
+        } else {
+            Some(PathBuf::from(&self.skins_folder))
+        };
+        folder.filter(|_| is_name).map(|f| f.join(name)).filter(|f| f.is_dir())
+    }
+
+    fn show_skins(&mut self, ui: &mut egui::Ui) -> bool {
+        let before = (self.skin.clone(), self.hitsound_skin.clone());
+        let own = crate::sounds::skins_folder(&crate::ui::open_dialog::songs_folder());
+        let folder =
+            if self.skins_folder.is_empty() { own.clone() } else { Some(PathBuf::from(&self.skins_folder)) };
+        let mut names = None;
+        let mut list = |ui: &mut egui::Ui, label: &str, built_in: &str, chosen: &mut String| {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                let shown = if chosen.is_empty() { built_in } else { chosen.as_str() }.to_string();
+                let list = egui::ComboBox::from_id_salt(label).selected_text(shown).width(150.0).truncate();
+                list.show_ui(ui, |ui| {
+                    ui.selectable_value(chosen, String::new(), built_in);
+                    let read = || folder.as_deref().map(crate::rendering::skin::skins).unwrap_or_default();
+                    for name in names.get_or_insert_with(read) {
+                        ui.selectable_value(chosen, name.clone(), name.as_str());
                     }
                 });
-        });
-        let note = "The map's own hitsounds come first. What the skin lacks comes from osu! itself.";
+            });
+        };
+        list(ui, "Look from skin", "Default", &mut self.skin);
+        list(ui, "Hitsounds from skin", "osu! default", &mut self.hitsound_skin);
+        let note = "The map's own hitsounds come first. What the skin lacks comes from osu! itself. A look that \
+                    the skin lacks comes from this editor.";
         ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-        self.hitsound_skin != before
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label("Skins folder");
+            let hint = own.map_or("Not found".into(), |f| f.to_string_lossy().into_owned());
+            // Taken over only when it is finished, because half a path is another folder.
+            let id = ui.make_persistent_id("skins folder");
+            let mut text = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| self.skins_folder.clone());
+            let field = egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(f32::INFINITY);
+            let response = ui.add(field);
+            if response.lost_focus() {
+                changed = text.trim() != self.skins_folder;
+                self.skins_folder = text.trim().into();
+                ui.data_mut(|d| d.remove::<String>(id));
+            } else if response.has_focus() {
+                ui.data_mut(|d| d.insert_temp(id, text));
+            }
+        });
+        changed || (self.skin.clone(), self.hitsound_skin.clone()) != before
     }
 }
 
@@ -328,6 +374,8 @@ mod tests {
         settings.creator = "a = b".into();
         assert_eq!(settings.hitsound_skin, "User");
         settings.hitsound_skin.clear();
+        (settings.skin, settings.skins_folder) = ("A B".into(), folder.to_string_lossy().into());
+        std::fs::create_dir_all(folder.join("A B")).unwrap();
         settings.fade_out = 0;
         assert!(settings.clamp_to_playfield);
         settings.clamp_to_playfield = false;
@@ -348,6 +396,11 @@ mod tests {
         assert_eq!(loaded.hidden_checks, ["a", "b_c"]);
         assert!(loaded.slow_playback);
         assert_eq!(loaded.hitsound_skin, "", "osu!'s own sounds stay chosen");
+        assert_eq!(loaded.skin_folder(&loaded.skin), Some(folder.join("A B")));
+        assert_eq!(
+            [loaded.skin_folder("gone"), loaded.skin_folder(".."), loaded.skin_folder("")],
+            [None, None, None]
+        );
         assert!(!loaded.clamp_to_playfield && loaded.spacing_from_previous);
         assert!((loaded.volume().effects - 0.35).abs() < 1e-6);
         std::fs::write(&file, "future = 1\nsong_offset_ms = 99999\n").unwrap();

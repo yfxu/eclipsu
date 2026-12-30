@@ -1,5 +1,6 @@
 pub mod background;
 pub mod playfield;
+pub mod skin;
 pub mod sliders;
 pub mod timeline;
 

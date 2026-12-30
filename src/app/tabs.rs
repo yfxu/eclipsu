@@ -437,6 +437,7 @@ impl App {
         self.open_song(&mut editor);
         self.settings.apply(&mut editor);
         self.tab.editor = Some(editor);
+        self.choose_skin();
     }
 
     /// Opens the song of a difficulty. Difficulties often share one, which then keeps
@@ -679,7 +680,7 @@ impl App {
             dirty
         };
         let mut request = None;
-        let (active, height) = (self.tabs.active, ui.available_height().max(TAB_HEIGHT));
+        let (active, height) = (self.tabs.active, ui.available_height());
         // Everything at its own width if there is room, or else narrower ones.
         let natural: Vec<f32> = self.tabs.list.iter().map(|t| tab_width(ui, t)).collect();
         let total: f32 = natural.iter().sum();
@@ -694,7 +695,7 @@ impl App {
             if wheel != 0.0 && ui.ui_contains_pointer() {
                 ui.scroll_with_delta(egui::vec2(wheel, 0.0));
             }
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 for (i, tab) in self.tabs.list.iter().enumerate() {
                     let width = (natural[i] * shrink).max(MIN_TAB_WIDTH.min(natural[i]));
                     let shown = show_tab(ui, tab, i == active, dirty[i], egui::vec2(width, height));
@@ -708,7 +709,6 @@ impl App {
     }
 }
 
-const TAB_HEIGHT: f32 = 31.0;
 const MIN_TAB_WIDTH: f32 = 84.0;
 const TAB_PADDING: f32 = 12.0;
 const TAB_GAP: f32 = 8.0;
