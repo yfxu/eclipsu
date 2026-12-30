@@ -258,7 +258,9 @@ impl OpenDialog {
         }
         let (marked, reveal) = (self.marked, std::mem::take(&mut self.reveal));
         let height = (ui.ctx().content_rect().height() * 0.6).max(120.0).min(ui.available_height());
-        let row = ui.text_style_height(&egui::TextStyle::Button);
+        // As high as the buttons are. Otherwise the list scrolls to the wrong place.
+        let text = ui.text_style_height(&egui::TextStyle::Button);
+        let row = (text + 2.0 * ui.spacing().button_padding.y).max(ui.spacing().interact_size.y).ceil();
         let area = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
         // It has the focus of the whole list. The rows are in front of it.
         if ui.interact(area, list_id, egui::Sense::click()).clicked() {
@@ -277,12 +279,13 @@ impl OpenDialog {
                     let step = row + ui.spacing().item_spacing.y;
                     let top = ui.max_rect().top() + (marked as f32 - rows.start as f32) * step;
                     let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + row);
-                    ui.scroll_to_rect(place, None);
+                    // At once, to keep up with a key that is held.
+                    ui.scroll_to_rect_animation(place, None, egui::style::ScrollAnimation::none());
                 }
                 for (i, entry) in shown[rows.clone()].iter().enumerate() {
                     let label = if entry.is_folder { format!("{}/", entry.name) } else { entry.name.clone() };
-                    if ui.add(egui::Button::selectable(rows.start + i == marked, label).truncate()).clicked()
-                    {
+                    let button = egui::Button::selectable(rows.start + i == marked, label);
+                    if ui.add(button.truncate().min_size(egui::vec2(0.0, row))).clicked() {
                         let target = Some(entry.path.clone());
                         if entry.is_folder {
                             enter = target

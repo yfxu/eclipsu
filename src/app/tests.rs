@@ -2276,3 +2276,45 @@ fn ctrl_k_searches_the_songs_folder() {
     w.key(NONE, Key::Escape);
     assert!(matches!(w.app.dialog, Dialog::None));
 }
+
+#[test]
+fn the_marked_file_is_always_in_view() {
+    let dir = temporary("open-scroll");
+    std::fs::create_dir_all(&dir).unwrap();
+    let name = |i: usize| format!("{i:03}.osu");
+    for i in 0..150 {
+        std::fs::write(dir.join(name(i)), MAP).unwrap();
+    }
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.open_file(&dir.join(name(100)), false, &ctx);
+    w.key(Modifiers::CTRL, Key::O);
+    w.frame(vec![]);
+    let check = |w: &mut Window, i: usize| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), w.size)),
+            time: Some(w.time),
+            ..Default::default()
+        };
+        let app = &mut w.app;
+        let mut output = w.ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let in_view = output.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == name(i) => {
+                s.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size()))
+            }
+            _ => false,
+        });
+        assert!(in_view, "{} is out of view", name(i));
+    };
+    check(&mut w, 100);
+    for i in (0..100).rev() {
+        w.key(NONE, Key::ArrowUp);
+        check(&mut w, i);
+    }
+    for i in 1..150 {
+        w.key(NONE, Key::ArrowDown);
+        check(&mut w, i);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
