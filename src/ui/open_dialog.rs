@@ -18,7 +18,8 @@ pub struct OpenDialog {
     folder: PathBuf,
     filter: String,
     entries: Vec<Entry>,
-    /// The marked one among those that are shown. The arrow keys move it, and Enter opens it.
+    /// The marked one among those that are shown. The arrow keys and Tab move it, and Enter opens it.
+    /// The keyboard focus stays in the filter, so that nothing else can look chosen.
     marked: usize,
     /// Whether the marked one has to be scrolled into view.
     reveal: bool,
@@ -145,8 +146,11 @@ impl OpenDialog {
         // Before the text field, which would use them to move its cursor.
         let is_empty = self.filter.is_empty();
         let (up, down, open, back) = ui.input_mut(|i| {
+            // First, because the one without Shift would match it too.
+            let back_tab = i.count_and_consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
             let mut count = |key| i.count_and_consume_key(egui::Modifiers::NONE, key);
-            let (up, down) = (count(egui::Key::ArrowUp), count(egui::Key::ArrowDown));
+            let up = count(egui::Key::ArrowUp) + back_tab;
+            let down = count(egui::Key::ArrowDown) + count(egui::Key::Tab);
             let open = count(egui::Key::Enter) > 0;
             (up, down, open, is_empty && count(egui::Key::Backspace) > 0)
         });
@@ -154,12 +158,16 @@ impl OpenDialog {
             enter = self.folder.parent().map(Path::to_path_buf);
         }
         let filter = ui.add(
-            egui::TextEdit::singleline(&mut self.filter).hint_text("Filter").desired_width(f32::INFINITY),
+            egui::TextEdit::singleline(&mut self.filter)
+                .hint_text("Filter")
+                .desired_width(f32::INFINITY)
+                // Tab does not leave it.
+                .lock_focus(true),
         );
         if filter.changed() {
             (self.marked, self.reveal) = (0, true);
         }
-        if ui.memory(|m| m.focused().is_none()) {
+        if !filter.has_focus() {
             filter.request_focus();
         }
         if let Some(error) = &self.error {

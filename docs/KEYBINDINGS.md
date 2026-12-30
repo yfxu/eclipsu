@@ -69,7 +69,7 @@ Editing a map in the preview tab keeps the tab.
 
 | Keys | Action |
 | :-- | :-- |
-| `Up` / `Down` | Mark another file or folder. The open map is marked at first |
+| `Up` / `Down`, `Shift+Tab` / `Tab` | Mark another file or folder. The open map is marked at first |
 | `Enter` | Open what is marked. A map replaces the active tab if that is the preview tab |
 | `Backspace` with an empty filter | Go to the folder above |
 | Letters | Filter the list |

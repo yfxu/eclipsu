@@ -2195,3 +2195,43 @@ fn saving_shows_a_banner_for_a_moment() {
     assert!(w.app.banner.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn tab_and_arrows_move_the_same_mark_in_the_open_dialog() {
+    let dir = temporary("open-tab");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["a.osu", "b.osu", "c.osu", "d.osu"] {
+        std::fs::write(dir.join(name), MAP).unwrap();
+    }
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.open_file(&dir.join("a.osu"), false, &ctx);
+    w.key(Modifiers::CTRL, Key::O);
+    w.frame(vec![]);
+    let focus = ctx.memory(|m| m.focused());
+    assert!(focus.is_some());
+    for (modifiers, key) in [
+        (NONE, Key::Tab),
+        (NONE, Key::ArrowDown),
+        (NONE, Key::Tab),
+        (Modifiers::SHIFT, Key::Tab),
+        (NONE, Key::ArrowUp),
+        (NONE, Key::Tab),
+    ] {
+        w.key(modifiers, key);
+        w.frame(vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), focus, "{key:?} leaves the filter");
+    }
+    w.key(NONE, Key::Enter);
+    assert_eq!(w.editor().path(), dir.join("c.osu"));
+
+    // Typing still filters after Tab.
+    w.key(Modifiers::CTRL, Key::O);
+    w.frame(vec![]);
+    w.key(NONE, Key::Tab);
+    w.frame(vec![Event::Text("b.o".into())]);
+    w.frame(vec![]);
+    w.key(NONE, Key::Enter);
+    assert_eq!(w.editor().path(), dir.join("b.osu"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
