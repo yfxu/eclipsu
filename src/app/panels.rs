@@ -248,6 +248,9 @@ impl App {
         let mut zoom = 0;
         let mut menus_end = 0.0;
         let keys = &self.settings.keys;
+        // As high as the buttons on the right, and in the middle like them.
+        ui.add_space((ui.available_height() - TITLE_BUTTON.y) / 2.0);
+        ui.spacing_mut().interact_size.y = TITLE_BUTTON.y;
         egui::MenuBar::new().ui(ui, |ui| {
             let mut item = |ui: &mut egui::Ui, text: &str, value: Action| {
                 let shortcut = keys.text(&value);

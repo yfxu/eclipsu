@@ -1821,7 +1821,9 @@ fn the_window_follows_the_layout_file() {
         }
         // What the file lists is there.
         for text in ["File", "Edit", "View", "Song setup", "Timing", "Settings"] {
-            w.text_position(text);
+            let at = w.text_position(text);
+            let menu = w.app.drawn.get("menu").unwrap();
+            assert!((at.y - menu.center().y).abs() < 1.5, "{text} is not in the middle: {at} in {menu}");
         }
         let status = w.app.drawn.get("status").unwrap();
         for text in ["1/4", "4", "1.00x", "SV 1.00x", "150 BPM", "4/4", "Soft 1", "60%"] {
