@@ -1,10 +1,10 @@
 //! Runs AiMod's checks a moment after each change, and shows what they found. What the checks
 //! need from the disk is read by a thread.
 
-use crate::layout::DIM;
+use crate::layout;
 use crate::settings::Settings;
 use crate::ui::icons::Icon;
-use egui::{Color32, Sense, Ui, pos2, vec2};
+use egui::{Sense, Ui, pos2, vec2};
 use osu_core::beatmap::Beatmap;
 use osu_core::editor::aimod::{Check, Facts, Message, Tab, named_files};
 use osu_core::editor::{Editor, find_file};
@@ -216,8 +216,9 @@ fn show_message(ui: &mut Ui, message: &Message) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     // No clip area of its own: each one is sent to the graphics chip separately.
     let painter = ui.painter().clone();
+    let c = layout::colours(ui.ctx());
     if response.hovered() {
-        painter.rect_filled(rect, 0.0, Color32::from_gray(0x26));
+        painter.rect_filled(rect, 0.0, c.grey(0x26));
     }
     let (icon, colour) = if message.check.is_error() {
         (Icon::Error, ui.visuals().error_fg_color)
@@ -226,7 +227,7 @@ fn show_message(ui: &mut Ui, message: &Message) -> egui::Response {
     };
     icon.paint(&painter, pos2(rect.left() + 10.0, rect.center().y), colour);
     let mut x = rect.left() + 24.0;
-    let link = if message.time.is_some() { ui.visuals().hyperlink_color } else { DIM };
+    let link = if message.time.is_some() { ui.visuals().hyperlink_color } else { c.dim };
     let strong = ui.visuals().text_color();
     for (text, colour, width) in [(&message.place, link, 170.0), (&message.text, strong, f32::INFINITY)] {
         let font = egui::FontId::proportional(13.0);

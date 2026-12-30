@@ -14,7 +14,7 @@ use std::path::PathBuf;
 const LIST: f32 = 104.0;
 const WIDTH: f32 = 420.0;
 /// Enough for the longest section, so that nothing has to scroll.
-const HEIGHT: f32 = 430.0;
+const HEIGHT: f32 = 460.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Section {
@@ -97,10 +97,8 @@ impl SettingsWindow {
     pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings, corner: egui::Pos2) -> Shown {
         let mut result = Shown::default();
         let mut open = self.open;
-        let window = egui::Window::new("Editor settings")
-            .id(super::Popup::Settings.id())
-            .open(&mut open)
-            .default_pos(corner);
+        let window =
+            egui::Window::new("Settings").id(super::Popup::Settings.id()).open(&mut open).default_pos(corner);
         window.collapsible(false).resizable(false).show(ctx, |ui| {
             let mut next = self.section;
             ui.horizontal_top(|ui| {
@@ -112,7 +110,7 @@ impl SettingsWindow {
                             let is_staged = section == Section::Keybinds && self.keybinds.is_staged();
                             let mut name = egui::RichText::new(section.name());
                             if is_staged {
-                                name = name.color(super::STAGED);
+                                name = name.color(crate::layout::colours(ui.ctx()).legible(super::STAGED));
                             }
                             let button = egui::Button::selectable(self.section == section, name);
                             if ui.add(button.min_size(vec2(LIST, 26.0))).clicked() {
@@ -221,7 +219,15 @@ fn behaviour(ui: &mut Ui, s: &mut Settings) -> Change {
 }
 
 fn appearance(ui: &mut Ui, s: &mut Settings) -> Change {
-    let mut change = number_field(
+    let was_light = s.light_theme;
+    ui.horizontal(|ui| {
+        ui.label("Theme");
+        ui.selectable_value(&mut s.light_theme, false, "Dark");
+        ui.selectable_value(&mut s.light_theme, true, "Light").on_hover_text("The playfield stays dark");
+    });
+    let mut change = Change::at_once(s.light_theme != was_light);
+    ui.separator();
+    change |= number_field(
         ui,
         ("Object fade out", " ms"),
         &mut s.fade_out,

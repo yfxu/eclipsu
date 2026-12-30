@@ -28,9 +28,10 @@ Version 2 works more like an IDE:
 - **AiMod** checks the open map, and the **history** keeps a version of every save that can be compared and restored.
 - Objects that are pasted into a map with another timing keep their beats.
 - The playfield can look like one of your osu! skins.
-- Clicked `osu://edit` timestamps jump in the open map, if this is turned on in the editor settings.
+- The window can be dark or light.
+- Clicked `osu://edit` timestamps jump in the open map, if this is turned on in the settings.
 
-**Editor settings** in the menu bar holds settings that stable does not have, in sections. They are saved in
+**Settings** in the menu bar holds settings that stable does not have, in sections. They are saved in
 `~/.config/osu-stable-editor/settings.conf`.
 
 - [Progress and next steps](docs/PROGRESS.md)

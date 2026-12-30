@@ -8,14 +8,14 @@ be looked at later. The ones most worth a look come first.
 1. **Snapping to objects nearby** wins over grid snap but not over distance snap. The user chose 9 osu! pixels, and that
    dragged objects snap too. When several are dragged, the closest pair of a dragged and another object counts.
 2. **The playfield uses the skin `User` at first**, so it looks different from V1 right after the update. **Default**
-   in the editor settings brings the look of V1 back.
+   in the settings brings the look of V1 back.
 3. **HP and OD suggestions of AiMod are left out**, although V2.md lists them. As far as known, stable shows them only
    for osu!mania.
 4. **The offscreen area of AiMod** is x from -64 to 576 and y from -56 to 424, a 4:3 screen, measured at the visible
    edge of the circle. These numbers are not confirmed.
 5. **Pasting by beats says when sliders do not fit.** It counts the sliders whose length in beats changed because the
    slider velocity differs, and leaves them alone.
-6. **Clicked links are off** until they are turned on in the editor settings.
+6. **Clicked links are off** until they are turned on in the settings.
 
 ## Tabs
 
@@ -42,6 +42,11 @@ be looked at later. The ones most worth a look come first.
 
 - The status bar shows position, combo and other details of the selection as well, because V1 had them in the panel
   that is gone. Messages are in its middle, and fade out after 5 seconds.
+- There is a light theme in the settings. The playfield stays dark in it, because skins and hit objects are made for that.
+  Bright colours of text and thin lines, such as those of `.osu` files, are darker in it.
+- A value on the left of the status bar lights up for a moment after a key or the wheel changed it.
+- The last 8 background images are kept in memory while their maps are open. While another one is read, the one before
+  stays, unless the new map has none.
 - Selected objects that are not visible are only outlined, behind the visible ones: circles, and the heads and ends of
   sliders. More than 100 outlines get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be
   clicked. Spinners are left out.

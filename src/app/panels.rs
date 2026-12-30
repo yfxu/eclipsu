@@ -13,7 +13,8 @@ impl App {
     /// Draws everything except windows and dialogs.
     pub(super) fn regions(&mut self, ui: &mut egui::Ui) {
         self.drawn.0.clear();
-        let (normal, sunken) = (layout::BACKGROUND, layout::SUNKEN);
+        let c = layout::colours(ui.ctx());
+        let (normal, sunken) = (c.background, c.sunken);
         self.region(ui, &layout::MENU, None, normal, ROW, Self::menu);
         self.region(ui, &layout::STATUS, None, normal, ROW, Self::status);
         if self.settings.explorer_open {
@@ -40,7 +41,10 @@ impl App {
             self.region(ui, &layout::TOOLS, None, normal, FLAT, Self::tools);
             self.region(ui, &layout::TOGGLES, None, normal, FLAT, Self::toggles);
         }
-        let central = egui::CentralPanel::default().frame(egui::Frame::NONE);
+        // The playfield is dark in both themes, as skins expect.
+        let is_dark = c.is_dark || self.tab.editor.is_some();
+        let page = if is_dark { Color32::from_gray(12) } else { c.field };
+        let central = egui::CentralPanel::default().frame(egui::Frame::new().fill(page));
         let rect = central.show(ui, |ui| self.centre(ui)).response.rect;
         self.drawn.0.push((layout::PLAYFIELD, rect));
     }
@@ -168,7 +172,8 @@ impl App {
                 if !self.settings.explorer_open {
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(30.0, tabs.height()), Sense::click());
-                    let colour = if response.hovered() { Color32::WHITE } else { layout::TEXT };
+                    let c = layout::colours(ui.ctx());
+                    let colour = if response.hovered() { c.strong } else { c.text };
                     Icon::Lines.paint(ui.painter(), rect.center(), colour);
                     if response
                         .on_hover_text(self.settings.keys.hint("Show the explorer", &Action::Explorer))
@@ -189,7 +194,8 @@ impl App {
         // The playfield always keeps some room.
         let (low, high) = layout::PANEL.resizable.unwrap_or_default();
         let high = (ui.available_height() - 140.0).clamp(low, high);
-        let panel = layout::PANEL.panel(Some(size), layout::SUNKEN, Margin::symmetric(8, 4));
+        let panel =
+            layout::PANEL.panel(Some(size), layout::colours(ui.ctx()).sunken, Margin::symmetric(8, 4));
         let shown = panel.size_range(low..=high).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             self.panel(ui);
@@ -327,8 +333,8 @@ impl App {
                 ui.separator();
                 item(ui, "Set preview point", Action::SetPreviewPoint);
             });
-            let settings = ui.selectable_label(self.settings_window.open, "Editor settings");
-            if settings.on_hover_text(keys.hint("Editor settings", &Action::Settings)).clicked() {
+            let settings = ui.selectable_label(self.settings_window.open, "Settings");
+            if settings.on_hover_text(keys.hint("Settings", &Action::Settings)).clicked() {
                 self.settings_window.open = !self.settings_window.open;
             }
             if opens_setup {
@@ -359,7 +365,8 @@ impl App {
         let get = |key| editor.map().get("Metadata", key).unwrap_or("");
         let name = format!("{} - {} [{}]", get("Artist"), get("Title"), get("Version"));
         let font = egui::FontId::proportional(13.0);
-        let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), font, layout::TEXT);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(name.clone(), font, layout::colours(ui.ctx()).text);
         job.wrap = egui::text::TextWrapping::truncate_at_width((right - left).max(1.0));
         let galley = ui.painter().layout_job(job);
         let (area, size) = (ui.max_rect(), galley.size());
@@ -369,7 +376,7 @@ impl App {
             let rect = Rect::from_min_size(at, size);
             ui.interact(rect, egui::Id::unique("title"), Sense::hover()).on_hover_text(name);
         }
-        ui.painter().galley(at, galley, layout::TEXT);
+        ui.painter().galley(at, galley, layout::colours(ui.ctx()).text);
     }
 
     /// AiMod, export and folder, from right to left.
@@ -389,15 +396,16 @@ impl App {
             let sense = if enabled { Sense::click() } else { Sense::hover() };
             let response = ui.interact(rect, egui::Id::unique(("title button", icon as u8)), sense);
             let painter = ui.painter();
+            let c = layout::colours(ui.ctx());
             if on {
-                painter.rect_filled(rect, 3.0, layout::ACTIVE);
+                painter.rect_filled(rect, 3.0, c.active);
             } else if enabled && response.hovered() {
                 painter.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
             }
             let colour = match (enabled, on || response.hovered()) {
-                (false, _) => layout::DIM.gamma_multiply(0.5),
-                (true, true) => Color32::WHITE,
-                (true, false) => layout::TEXT,
+                (false, _) => c.dim.gamma_multiply(0.5),
+                (true, true) => c.strong,
+                (true, false) => c.text,
             };
             let is_aimod = icon == Icon::Check;
             // To the left, where the badge leaves room.
@@ -607,7 +615,11 @@ fn badge(painter: &egui::Painter, centre: Pos2, count: usize, has_error: bool) {
 
 fn divider(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), Sense::hover());
-    ui.painter().hline(rect.shrink2(egui::vec2(8.0, 0.0)).x_range(), rect.center().y, (1.0, layout::LINE));
+    ui.painter().hline(
+        rect.shrink2(egui::vec2(8.0, 0.0)).x_range(),
+        rect.center().y,
+        (1.0, layout::colours(ui.ctx()).line),
+    );
 }
 
 /// A button of the narrow strips, with its shortcut or value below the name.
@@ -625,18 +637,19 @@ impl Face<'_> {
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         // No clip area of its own: each one is sent to the graphics chip separately.
         let painter = ui.painter().clone();
+        let c = layout::colours(ui.ctx());
         let inner = rect.shrink2(egui::vec2(3.0, 1.0));
         if self.on {
-            painter.rect_filled(inner, 3.0, layout::ACTIVE);
+            painter.rect_filled(inner, 3.0, c.active);
         } else if response.hovered() {
             painter.rect_filled(inner, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
         }
         let colour = match (self.warn, self.on) {
             (true, _) => ui.visuals().error_fg_color,
-            (_, true) => Color32::WHITE,
-            _ => layout::TEXT,
+            (_, true) => c.strong,
+            _ => c.text,
         };
-        let key_colour = if self.on { Color32::from_gray(200) } else { layout::DIM };
+        let key_colour = if self.on { c.grey(200) } else { c.dim };
         let centre = rect.center();
         // Side by side if there is no room for two lines.
         let is_low = height < 30.0;

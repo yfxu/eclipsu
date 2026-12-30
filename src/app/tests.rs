@@ -1767,7 +1767,7 @@ fn the_window_follows_the_layout_file() {
             assert!(apart < 1.0, "{id} at {size}: {rect} and not {expected}");
         }
         // What the file lists is there.
-        for text in ["File", "Edit", "View", "Song setup", "Timing", "Editor settings"] {
+        for text in ["File", "Edit", "View", "Song setup", "Timing", "Settings"] {
             w.text_position(text);
         }
         let status = w.app.drawn.get("status").unwrap();
@@ -2950,4 +2950,105 @@ fn the_timeline_shows_the_slider_that_is_placed() {
     assert_eq!(placed, long);
     w.frame(vec![]);
     assert_eq!(w.app.tab.draft_times, None);
+}
+
+#[test]
+fn values_light_up_when_a_key_changes_them() {
+    let mut w = Window::new();
+    let light = |w: &Window| [0, 1, 2].map(|i| w.app.chips.light(i, &w.ctx));
+    w.frame(vec![]);
+    assert_eq!(light(&w), [0.0; 3]);
+    w.app.run(Action::SetDivisor(6), &w.ctx.clone());
+    w.app.run(Action::CycleGrid, &w.ctx.clone());
+    w.frame(vec![]);
+    assert_eq!(light(&w), [1.0, 1.0, 0.0]);
+    let over = w.at(256, 192);
+    w.frame(vec![Event::PointerMoved(over)]);
+    w.modifiers = Modifiers::ALT;
+    w.wheel(-1.0);
+    w.modifiers = Modifiers::NONE;
+    w.frame(vec![]);
+    assert_eq!(light(&w)[2], 1.0);
+    w.time += 2.0;
+    w.frame(vec![]);
+    assert_eq!(light(&w), [0.0; 3]);
+    // A click on the bar shows what it changes anyway.
+    let (status, grid) = (w.app.drawn.get("status").unwrap(), w.editor().grid_size);
+    for x in 0..200 {
+        let at = pos2(status.left() + x as f32, status.center().y);
+        w.button(at, LEFT, true);
+        w.button(at, LEFT, false);
+        if w.editor().grid_size != grid {
+            break;
+        }
+    }
+    assert_ne!(w.editor().grid_size, grid);
+    w.frame(vec![]);
+    assert_eq!(light(&w), [0.0; 3]);
+}
+
+#[test]
+fn backgrounds_are_kept_while_their_tabs_are_open() {
+    let dir = temporary("backgrounds");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    let files = ["a", "b"].map(|name| {
+        image::RgbImage::new(20, 10).save(dir.join(format!("{name}.png"))).unwrap();
+        let events = format!("[Events]\n0,0,\"{name}.png\",0,0\n\n[TimingPoints]");
+        let file = dir.join(format!("{name}.osu"));
+        std::fs::write(&file, MAP.replace("[TimingPoints]", &events)).unwrap();
+        file
+    });
+    for (i, file) in files.iter().enumerate() {
+        w.app.open_file(file, true, &ctx);
+        w.frame(vec![]);
+        for _ in 0..500 {
+            if w.app.background.is_shown() {
+                break;
+            }
+            assert_eq!(w.app.background.image().is_some(), i > 0, "the one before stays until then");
+            std::thread::sleep(Duration::from_millis(5));
+            w.frame(vec![]);
+        }
+        assert!(w.app.background.is_shown());
+    }
+    let second = w.app.background.image().unwrap().0;
+    w.app.open_file(&files[0], true, &ctx);
+    w.frame(vec![]);
+    assert!(w.app.background.is_shown(), "at once");
+    assert_ne!(w.app.background.image().unwrap().0, second);
+    assert_eq!(w.app.background.kept(), 2);
+    w.app.run(Action::CloseTab, &ctx);
+    w.frame(vec![]);
+    assert_eq!(w.app.background.kept(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_light_theme_leaves_the_playfield_dark() {
+    let mut w = Window::new();
+    crate::layout::apply_theme(&w.ctx);
+    w.app.settings.light_theme = true;
+    w.frame(vec![]);
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), w.size)),
+        time: Some(w.time),
+        ..Default::default()
+    };
+    let app = &mut w.app;
+    let mut output = w.ctx.run_ui(input, |ui| app.window(ui));
+    output.textures_delta.clear();
+    // What fills the place last.
+    let fill = |at: Pos2| {
+        let mut rects = output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.contains(at) && r.fill.a() == 255 => Some(r.fill),
+            _ => None,
+        });
+        rects.next_back().unwrap()
+    };
+    let corner = |id: &str| w.app.drawn.get(id).unwrap().right_bottom() - egui::vec2(1.5, 1.5);
+    assert_eq!(fill(corner("menu")), crate::layout::LIGHT.background);
+    assert_eq!(fill(corner("explorer")), crate::layout::LIGHT.sunken);
+    assert!(fill(corner("playfield")).r() < 20);
 }

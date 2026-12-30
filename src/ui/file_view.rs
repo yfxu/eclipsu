@@ -3,7 +3,7 @@
 use super::new_map_dialog::is_song;
 use super::open_dialog::is_image;
 use super::text_view::TextView;
-use crate::layout::{ACCENT, DIM, SUNKEN};
+use crate::layout;
 use crate::rendering::background::Background;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osu_audio::waveform::{self, Waveform};
@@ -103,7 +103,13 @@ impl ImageView {
         ui.painter().image(texture, shown, whole, Color32::WHITE);
         let text = format!("{width} x {height} pixels, shown at {:.0}%", scale * 100.0);
         let font = FontId::proportional(12.5);
-        ui.painter().text(pos2(area.center().x, bottom + 12.0), Align2::CENTER_CENTER, text, font, DIM);
+        ui.painter().text(
+            pos2(area.center().x, bottom + 12.0),
+            Align2::CENTER_CENTER,
+            text,
+            font,
+            layout::colours(ui.ctx()).dim,
+        );
     }
 }
 
@@ -234,14 +240,15 @@ impl AudioView {
             self.seek(f64::from((at.x - wave.left()) / wave.width()) * length);
         }
         let painter = ui.painter_at(wave);
-        painter.rect_filled(wave, 0.0, SUNKEN);
+        let c = layout::colours(ui.ctx());
+        painter.rect_filled(wave, 0.0, c.sunken);
         match &self.wave {
             Some(Ok(w)) => paint_wave(&painter, wave, w, self.time),
             Some(Err(e)) => note(ui, wave, &format!("The waveform cannot be shown: {e}")),
             None => note(ui, wave, "Reading the waveform…"),
         }
         let x = wave.left() + (self.time / length.max(1.0)) as f32 * wave.width();
-        painter.vline(x, wave.y_range(), Stroke::new(2.0, Color32::WHITE));
+        painter.vline(x, wave.y_range(), Stroke::new(2.0, c.strong));
 
         let below = Rect::from_min_size(wave.left_bottom() + vec2(0.0, 12.0), vec2(wave.width(), 26.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
@@ -271,6 +278,7 @@ fn paint_wave(painter: &egui::Painter, area: Rect, wave: &Waveform, time: f64) {
     let columns = area.width().max(1.0) as usize;
     let played = (time / wave.length.max(1.0) * columns as f64) as usize;
     let mut mesh = egui::Mesh::default();
+    let c = layout::colours(painter.ctx());
     for column in 0..columns {
         let part = |c: usize| c * wave.parts.len() / columns;
         let (from, to) = (part(column), part(column + 1).max(part(column) + 1).min(wave.parts.len()));
@@ -280,7 +288,7 @@ fn paint_wave(painter: &egui::Painter, area: Rect, wave: &Waveform, time: f64) {
         let y = |v: f32| area.center().y - v.clamp(-1.0, 1.0) * area.height() / 2.0;
         let x = area.left() + column as f32;
         let line = Rect::from_min_max(pos2(x, y(high) - 0.5), pos2(x + 1.0, y(low) + 0.5));
-        mesh.add_colored_rect(line, if column < played { ACCENT } else { Color32::from_gray(110) });
+        mesh.add_colored_rect(line, if column < played { c.accent } else { c.grey(110) });
     }
     painter.add(mesh);
 }

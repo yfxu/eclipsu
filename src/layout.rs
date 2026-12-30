@@ -38,18 +38,104 @@ pub const PLAYFIELD: &str = "playfield";
 
 pub const MINIMUM: [f32; 2] = [960.0, 600.0];
 
-pub const BACKGROUND: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
-/// Explorer and panel.
-pub const SUNKEN: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
-pub const LINE: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
-pub const TEXT: Color32 = Color32::from_rgb(0xb4, 0xb4, 0xb4);
-/// The chosen tool, toggle or row.
-pub const ACTIVE: Color32 = Color32::from_rgb(0x00, 0x5c, 0x80);
-/// The line at the active tab.
-pub const ACCENT: Color32 = Color32::from_rgb(0x00, 0x92, 0xcc);
-pub const SELECTED: Color32 = Color32::from_rgb(0xff, 0xd2, 0x3c);
-/// Text that is less important.
-pub const DIM: Color32 = Color32::from_rgb(0x78, 0x78, 0x78);
+/// Selected objects on the playfield, which is dark in both themes.
+pub const SELECTED: Color32 = DARK.selected;
+
+/// The colours of a theme.
+#[derive(Debug, PartialEq)]
+pub struct Colours {
+    pub is_dark: bool,
+    pub background: Color32,
+    /// Explorer and panel.
+    pub sunken: Color32,
+    /// Text fields and pages of text.
+    pub field: Color32,
+    pub line: Color32,
+    pub text: Color32,
+    /// Text and icons that stand out, also on `active`.
+    pub strong: Color32,
+    /// Text that is less important.
+    pub dim: Color32,
+    /// The chosen tool, toggle or row.
+    pub active: Color32,
+    /// The line at the active tab.
+    pub accent: Color32,
+    /// Selected objects on the timeline.
+    pub selected: Color32,
+}
+
+const fn hex(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+pub const DARK: Colours = Colours {
+    is_dark: true,
+    background: hex(0x1b1b1b),
+    sunken: hex(0x181818),
+    field: hex(0x121212),
+    line: hex(0x333333),
+    text: hex(0xb4b4b4),
+    strong: hex(0xffffff),
+    dim: hex(0x787878),
+    active: hex(0x005c80),
+    accent: hex(0x0092cc),
+    selected: hex(0xffd23c),
+};
+
+pub const LIGHT: Colours = Colours {
+    is_dark: false,
+    background: hex(0xf3f3f3),
+    sunken: hex(0xeaeaea),
+    field: hex(0xffffff),
+    line: hex(0xcccccc),
+    text: hex(0x3c3c3c),
+    strong: hex(0x000000),
+    dim: hex(0x757575),
+    active: hex(0xaed8ec),
+    accent: hex(0x0078ae),
+    selected: hex(0xe08600),
+};
+
+/// The colours of the current theme.
+pub fn colours(ctx: &egui::Context) -> &'static Colours {
+    if ctx.theme() == egui::Theme::Dark { &DARK } else { &LIGHT }
+}
+
+/// How bright a colour looks, from 0 to 1.
+fn brightness(c: Color32) -> f32 {
+    let [r, g, b, _] = c.to_array().map(f32::from);
+    (0.3 * r + 0.59 * g + 0.11 * b) / 255.0
+}
+
+impl Colours {
+    /// A grey of the dark theme, or its opposite.
+    pub fn grey(&self, level: u8) -> Color32 {
+        Color32::from_gray(if self.is_dark { level } else { 255 - level })
+    }
+
+    /// Makes a surface stand out a little.
+    pub fn veil(&self, alpha: u8) -> Color32 {
+        if self.is_dark { Color32::from_white_alpha(alpha) } else { Color32::from_black_alpha(alpha) }
+    }
+
+    /// Text on a combo colour. White as on the playfield, unless a light theme would leave it
+    /// without contrast.
+    pub fn on_colour(&self, c: Color32) -> Color32 {
+        if self.is_dark || brightness(c) < 0.6 { Color32::WHITE } else { Color32::BLACK }
+    }
+
+    /// A bright colour for text and thin lines, made darker if it could not be seen on a light
+    /// surface.
+    pub fn legible(&self, c: Color32) -> Color32 {
+        const DARKEST: f32 = 0.38;
+        let brightness = brightness(c);
+        if self.is_dark || brightness <= DARKEST {
+            return c;
+        }
+        let [r, g, b, _] = c.to_array().map(|v| (f32::from(v) * DARKEST / brightness) as u8);
+        Color32::from_rgb(r, g, b)
+    }
+}
 
 impl Region {
     /// The egui panel for this region. `size` is what the user resized it to.
@@ -83,20 +169,27 @@ impl Drawn {
     }
 }
 
+/// Prepares both themes. The dark one is used until another is chosen.
 pub fn apply_theme(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
-    ctx.global_style_mut(|style| {
-        let v = &mut style.visuals;
-        (v.panel_fill, v.window_fill) = (BACKGROUND, BACKGROUND);
-        v.extreme_bg_color = Color32::from_gray(0x12);
-        v.faint_bg_color = SUNKEN;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-        v.selection.bg_fill = ACTIVE;
-        v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    });
+    for (theme, c) in [(egui::Theme::Dark, &DARK), (egui::Theme::Light, &LIGHT)] {
+        ctx.style_mut_of(theme, |style| {
+            let v = &mut style.visuals;
+            (v.panel_fill, v.window_fill) = (c.background, c.background);
+            v.extreme_bg_color = c.field;
+            v.faint_bg_color = c.sunken;
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c.line);
+            v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, c.text);
+            v.widgets.inactive.fg_stroke = Stroke::new(1.0, c.text);
+            if !c.is_dark {
+                // Checkboxes and the lines of sliders could hardly be seen.
+                v.widgets.inactive.bg_fill = Color32::from_gray(0xcf);
+            }
+            v.selection.bg_fill = c.active;
+            v.selection.stroke = Stroke::new(1.0, c.strong);
+            style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        });
+    }
 }
 
 #[cfg(test)]
@@ -122,6 +215,7 @@ pub mod definition {
         pub minimum: egui::Vec2,
         pub regions: Vec<Defined>,
         pub colours: Vec<(String, Color32)>,
+        pub light: Vec<(String, Color32)>,
     }
 
     fn pair(value: &str) -> (f32, f32) {
@@ -133,7 +227,7 @@ pub mod definition {
         let text = include_str!("../docs/v2-layout.toml");
         let mut section = "";
         let (mut reference, mut minimum) = (egui::Vec2::ZERO, egui::Vec2::ZERO);
-        let (mut regions, mut colours): (Vec<Defined>, _) = (vec![], vec![]);
+        let (mut regions, mut colours, mut light): (Vec<Defined>, _, _) = (vec![], vec![], vec![]);
         for line in text.lines().map(str::trim) {
             if line.starts_with('[') {
                 section = line;
@@ -152,6 +246,9 @@ pub mod definition {
                 ("[window]", "minimum") => minimum = pair(&value).into(),
                 ("[colours]", name) => {
                     colours.push((name.to_string(), Color32::from_hex(&text(&value)).unwrap()));
+                }
+                ("[light]", name) => {
+                    light.push((name.to_string(), Color32::from_hex(&text(&value)).unwrap()));
                 }
                 ("[[region]]", key) => {
                     let r = regions.last_mut().unwrap();
@@ -172,7 +269,7 @@ pub mod definition {
                 _ => {}
             }
         }
-        Definition { reference, minimum, regions, colours }
+        Definition { reference, minimum, regions, colours, light }
     }
 
     #[test]
@@ -188,16 +285,33 @@ pub mod definition {
         }
         let last = d.regions.last().unwrap();
         assert_eq!((last.id.as_str(), last.dock.as_str()), (PLAYFIELD, "fill"));
-        let ours = [
-            ("background", BACKGROUND),
-            ("sunken", SUNKEN),
-            ("line", LINE),
-            ("text", TEXT),
-            ("active", ACTIVE),
-            ("accent", ACCENT),
-            ("selected", SELECTED),
-            ("edge", crate::rendering::EDGE),
-        ];
-        assert_eq!(d.colours, ours.map(|(name, c)| (name.to_string(), c)));
+        let named = |c: &Colours| {
+            let colours = [
+                ("background", c.background),
+                ("sunken", c.sunken),
+                ("field", c.field),
+                ("line", c.line),
+                ("text", c.text),
+                ("strong", c.strong),
+                ("dim", c.dim),
+                ("active", c.active),
+                ("accent", c.accent),
+                ("selected", c.selected),
+            ];
+            colours.map(|(name, c)| (name.to_string(), c)).to_vec()
+        };
+        let mut dark = named(&DARK);
+        dark.push(("edge".into(), crate::rendering::EDGE));
+        assert_eq!((d.colours, d.light), (dark, named(&LIGHT)));
+    }
+
+    #[test]
+    fn bright_colours_can_be_seen_on_light_surfaces() {
+        let gold = Color32::from_rgb(255, 210, 60);
+        assert_eq!(DARK.legible(gold), gold);
+        let darker = LIGHT.legible(gold);
+        assert!(darker.r() < 130 && darker.r() > darker.b(), "{darker:?}");
+        assert_eq!(LIGHT.legible(darker), darker);
+        assert_eq!(LIGHT.legible(LIGHT.text), LIGHT.text);
     }
 }

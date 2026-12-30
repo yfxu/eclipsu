@@ -14,6 +14,49 @@ const HEIGHT: f32 = 20.0;
 const CUSTOM_SETS: std::ops::RangeInclusive<i32> = 0..=9999;
 const KIAI: Color32 = Color32::from_rgb(0xff, 0xd2, 0x3c);
 
+/// Lights up the values on the left after they were changed by a key or the wheel.
+#[derive(Default)]
+pub struct Chips {
+    tab: Option<TabId>,
+    /// What was shown last: beat snap, grid size and distance spacing.
+    seen: [f64; 3],
+    /// When each was changed, in egui's time.
+    changed: [Option<f64>; 3],
+}
+
+impl Chips {
+    fn values(editor: &Editor) -> [f64; 3] {
+        [f64::from(editor.divisor), f64::from(editor.grid_size), editor.spacing()]
+    }
+
+    fn follow(&mut self, tab: Option<TabId>, editor: &Editor, now: f64) {
+        let values = Self::values(editor);
+        if self.tab != tab {
+            *self = Self { tab, seen: values, changed: [None; 3] };
+        }
+        for ((value, seen), changed) in values.iter().zip(&self.seen).zip(&mut self.changed) {
+            if value != seen {
+                *changed = Some(now);
+            }
+        }
+        self.seen = values;
+    }
+
+    /// How strongly a value is lit, from 0 to 1.
+    pub fn light(&self, index: usize, ctx: &egui::Context) -> f32 {
+        const SHOWN: f64 = 0.7;
+        const FADE: f64 = 0.4;
+        let Some(since) = self.changed[index] else { return 0.0 };
+        let left = since + SHOWN - ctx.input(|i| i.time);
+        let light = (1.0 + left / FADE).clamp(0.0, 1.0) as f32;
+        if light > 0.0 {
+            // Frames are only needed while it changes.
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
+        }
+        light
+    }
+}
+
 /// A value of the timing lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Value {
@@ -149,9 +192,13 @@ impl App {
         let divisor_hint = keys.hint_all("Beat snap divisor", &[4, 6, 8].map(Action::SetDivisor));
         let grid_hint = keys.hint("Grid size in osu! pixels", &Action::CycleGrid);
         let Some(editor) = &mut self.tab.editor else { return area.left() };
+        self.chips.follow(self.tabs.active().map(|t| t.id), editor, ui.input(|i| i.time));
+        let light = [0, 1, 2].map(|i| self.chips.light(i, ui.ctx()));
         let layout = Layout::left_to_right(Align::Center);
         let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(layout), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
+            let left = ui.cursor().left();
+            let behind = ui.painter().add(egui::Shape::Noop);
             let id = Id::unique("beat snap");
             match entry::step_button(ui, id, false, "Coarser beat snap (Ctrl+wheel)") {
                 0 => {}
@@ -167,11 +214,14 @@ impl App {
                 0 => {}
                 step => editor.step_divisor(step),
             }
+            light_up(ui, behind, left, light[0]);
             separator(ui);
 
+            let left = ui.cursor().left();
+            let behind = ui.painter().add(egui::Shape::Noop);
             let id = Id::unique("grid size");
             let place = GRID_SIZES.iter().position(|&g| g == editor.grid_size).unwrap_or(0);
-            icon(ui, Icon::Grid, layout::TEXT);
+            icon(ui, Icon::Grid, layout::colours(ui.ctx()).text);
             let mut step = entry::step_button(ui, id, false, "Finer grid");
             let text = editor.grid_size.to_string();
             let hint = &grid_hint;
@@ -180,17 +230,20 @@ impl App {
             step += entry::step_button(ui, id, true, "Coarser grid");
             let stepped = place.checked_add_signed(step as isize).and_then(|i| GRID_SIZES.get(i));
             editor.grid_size = chosen.or(stepped.copied()).unwrap_or(editor.grid_size);
+            light_up(ui, behind, left, light[1]);
             separator(ui);
 
+            let left = ui.cursor().left();
+            let behind = ui.painter().add(egui::Shape::Noop);
             let id = Id::unique("distance spacing");
             let hint = "0.1x. Shift: 0.01x (Alt+wheel over the playfield)";
-            icon(ui, Icon::Spacing, layout::TEXT);
+            icon(ui, Icon::Spacing, layout::colours(ui.ctx()).text);
             let mut step = entry::step_button(ui, id, false, hint);
             let text = format!("{:.2}x", editor.spacing());
             let range = SPACING_RANGE;
             let hint = "Distance spacing. Click to type it";
             let parse = |text: &str| entry::number(text, "x", range.clone());
-            let typed = entry::show(ui, id, (&text, layout::TEXT), 46.0, hint, parse);
+            let typed = entry::show(ui, id, (&text, layout::colours(ui.ctx()).text), 46.0, hint, parse);
             step += entry::step_button(ui, id, true, "0.1x. Shift: 0.01x (Alt+wheel over the playfield)");
             if let Some(spacing) = typed {
                 editor.set_spacing(spacing);
@@ -198,9 +251,12 @@ impl App {
                 let size = if ui.input(|i| i.modifiers.shift) { 0.01 } else { 0.1 };
                 editor.set_spacing(editor.spacing() + f64::from(step) * size);
             }
+            light_up(ui, behind, left, light[2]);
             separator(ui);
             ui.min_rect().right()
         });
+        // What was changed in the bar itself does not need to light up.
+        self.chips.seen = Chips::values(editor);
         shown.inner
     }
 
@@ -229,9 +285,9 @@ impl App {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (value, symbol, text, width) in values {
                 let colour = match (value, is_kiai) {
-                    (Value::Kiai, true) => KIAI,
-                    (Value::Kiai, false) => layout::DIM.gamma_multiply(0.6),
-                    _ => layout::TEXT,
+                    (Value::Kiai, true) => layout::colours(ui.ctx()).legible(KIAI),
+                    (Value::Kiai, false) => layout::colours(ui.ctx()).dim.gamma_multiply(0.6),
+                    _ => layout::colours(ui.ctx()).text,
                 };
                 let id = Id::unique(value);
                 let response = labelled(ui, id, symbol, &text, width, colour);
@@ -331,9 +387,10 @@ impl App {
         };
         let draw = |galley: Arc<egui::Galley>, x: f32| {
             let at = egui::pos2(x, area.center().y - galley.size().y / 2.0);
-            painter.galley(at, galley, layout::TEXT);
+            painter.galley(at, galley, layout::colours(ui.ctx()).text);
         };
         let mut left = area.left();
+        let c = layout::colours(ui.ctx());
         let strong = ui.visuals().strong_text_color();
         let message = layout_text(&self.notice.text, strong, area.width());
         if let Some(editor) = &self.tab.editor {
@@ -346,7 +403,7 @@ impl App {
             let end = area.right() - reserved;
             // The position changes all the time, so its room is constant.
             for (text, colour, width) in
-                [(&at, layout::TEXT, 62.0), (&selection, tint.unwrap_or(layout::TEXT), 0.0)]
+                [(&at, c.text, 62.0), (&selection, tint.map_or(c.text, |t| c.legible(t)), 0.0)]
             {
                 if end - left < 20.0 {
                     break;
@@ -367,9 +424,23 @@ impl App {
     }
 }
 
+/// Colours what was drawn since `left`, behind it.
+fn light_up(ui: &egui::Ui, behind: egui::layers::ShapeIdx, left: f32, light: f32) {
+    if light > 0.0 {
+        let y = ui.max_rect().center().y;
+        let rect = Rect::from_x_y_ranges(left..=ui.cursor().left(), y - 11.0..=y + 11.0);
+        let colour = layout::colours(ui.ctx()).accent.gamma_multiply(0.6 * light);
+        ui.painter().set(behind, egui::Shape::rect_filled(rect, 4.0, colour));
+    }
+}
+
 fn separator(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(13.0, HEIGHT), Sense::hover());
-    ui.painter().vline(rect.center().x, rect.shrink(3.0).y_range(), Stroke::new(1.0, layout::LINE));
+    ui.painter().vline(
+        rect.center().x,
+        rect.shrink(3.0).y_range(),
+        Stroke::new(1.0, layout::colours(ui.ctx()).line),
+    );
 }
 
 fn icon(ui: &mut egui::Ui, icon: Icon, colour: Color32) {
@@ -409,7 +480,8 @@ fn list<T: Copy>(
     values: &[T],
     row: impl Fn(&T) -> (String, bool),
 ) -> Option<T> {
-    let button = labelled(ui, id.with("list"), None, text, width, layout::TEXT).on_hover_text(hint);
+    let button =
+        labelled(ui, id.with("list"), None, text, width, layout::colours(ui.ctx()).text).on_hover_text(hint);
     let shown = egui::Popup::menu(&button).show(|ui| {
         let mut chosen = None;
         for value in values {
@@ -461,12 +533,15 @@ fn show_quick(ui: &mut egui::Ui, quick: &mut Quick, editor: &Editor, window_key:
     let line = editor.line_for(value.kind(), time);
     let at = timestamp(time);
     ui.strong(value.name());
+    let theme = layout::colours(ui.ctx());
     let (colour, text) = match line {
         Some(p) if p.uninherited => {
-            (timing_window::RED, format!("From the red line at {}", timestamp(p.time)))
+            (theme.legible(timing_window::RED), format!("From the red line at {}", timestamp(p.time)))
         }
-        Some(p) => (timing_window::GREEN, format!("From the green line at {}", timestamp(p.time))),
-        None => (layout::DIM, "No green line is in effect here".into()),
+        Some(p) => {
+            (theme.legible(timing_window::GREEN), format!("From the green line at {}", timestamp(p.time)))
+        }
+        None => (theme.dim, "No green line is in effect here".into()),
     };
     ui.label(RichText::new(text).small().color(colour));
     ui.add_space(2.0);

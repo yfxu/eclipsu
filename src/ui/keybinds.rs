@@ -117,7 +117,11 @@ impl Keybinds {
                 ui.strong(group);
             }
             ui.horizontal(|ui| {
-                let colour = if keys.of(i) == saved.of(i) { ui.visuals().text_color() } else { STAGED };
+                let colour = if keys.of(i) == saved.of(i) {
+                    ui.visuals().text_color()
+                } else {
+                    crate::layout::colours(ui.ctx()).legible(STAGED)
+                };
                 let width = ui.available_width() - SLOTS as f32 * (SLOT.x + ui.spacing().item_spacing.x);
                 let name = egui::Label::new(RichText::new(command.name).color(colour)).truncate();
                 ui.allocate_ui_with_layout(
@@ -180,7 +184,10 @@ impl Keybinds {
             (_, Some(problem), _) => (problem.into(), Some(error)),
             (_, _, 1) => ("Two commands have the same keys (red).".into(), Some(error)),
             (_, _, n) if n > 1 => (format!("{n} keys belong to several commands (red)."), Some(error)),
-            _ if self.is_staged() => ("These changes are not saved yet.".into(), Some(STAGED)),
+            _ if self.is_staged() => (
+                "These changes are not saved yet.".into(),
+                Some(crate::layout::colours(ui.ctx()).legible(STAGED)),
+            ),
             _ => ("Click keys to change them, right click to remove them.".into(), None),
         };
         ui.label(RichText::new(text).color(colour.unwrap_or(ui.visuals().weak_text_color())));

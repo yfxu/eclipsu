@@ -126,9 +126,11 @@ impl TimingWindow {
                 ui.vertical(|ui| {
                     ui.set_width(LIST_WIDTH);
                     self.list(ui, &mut draft, editor);
+                    let theme = crate::layout::colours(ui.ctx());
+                    let plain = ui.visuals().text_color();
                     ui.horizontal(|ui| {
                         let mut button = |name: &str, colour, action, value| {
-                            let text = egui::RichText::new(name).color(colour);
+                            let text = egui::RichText::new(name).color(theme.legible(colour));
                             if ui.button(text).on_hover_text(keys.hint(name, &action)).clicked() {
                                 request = Some(value);
                             }
@@ -140,7 +142,7 @@ impl TimingWindow {
                             Action::AddTimingPoint(false),
                             Request::Add { red: false },
                         );
-                        button("Delete", Color32::LIGHT_GRAY, Action::Delete, Request::Delete);
+                        button("Delete", plain, Action::Delete, Request::Delete);
                     });
                 });
             });
@@ -155,7 +157,10 @@ impl TimingWindow {
                     request = Some(Request::Close);
                 }
                 if draft.is_staged() {
-                    ui.colored_label(STAGED, "Changes are staged. Apply them to change the map.");
+                    ui.colored_label(
+                        crate::layout::colours(ui.ctx()).legible(STAGED),
+                        "Changes are staged. Apply them to change the map.",
+                    );
                 }
             });
             request
@@ -195,7 +200,7 @@ impl TimingWindow {
                     if draft.selection().contains(&p.id) {
                         ui.painter().rect_filled(rect, 2.0, SELECTED.gamma_multiply(0.35));
                     } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 2.0, Color32::from_white_alpha(12));
+                        ui.painter().rect_filled(rect, 2.0, crate::layout::colours(ui.ctx()).veil(12));
                     }
                     paint_row(ui, rect, p, current == Some(p.id), draft.is_changed(p));
                     if response.clicked() {
@@ -365,17 +370,18 @@ fn text(ui: &Ui, row: Rect, x: f32, text: impl ToString, colour: Color32) {
 }
 
 fn paint_row(ui: &Ui, row: Rect, p: &TimingPoint, current: bool, staged: bool) {
+    let c = crate::layout::colours(ui.ctx());
     let normal = if staged {
-        STAGED
+        c.legible(STAGED)
     } else if current {
-        Color32::WHITE
+        c.strong
     } else {
         ui.visuals().text_color()
     };
     let dot = pos2(row.left() + 9.0, row.center().y);
     ui.painter().circle_filled(dot, 4.0, if p.uninherited { RED } else { GREEN });
     if current {
-        ui.painter().circle_stroke(dot, 6.5, egui::Stroke::new(1.5, Color32::WHITE));
+        ui.painter().circle_stroke(dot, 6.5, egui::Stroke::new(1.5, c.strong));
     }
     let set = SampleSet::from_number(p.sample_set).map_or("–", |s| match s {
         SampleSet::Normal => "N",

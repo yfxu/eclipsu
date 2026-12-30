@@ -15,11 +15,12 @@ const NUMBER: f32 = 42.0;
 
 /// Shows the speed. Returns the new one if it was changed. The size is always the same.
 pub fn show(ui: &mut Ui, speed: i32, hint: &str) -> Option<i32> {
+    let c = layout::colours(ui.ctx());
     // The surrounding layout goes from right to left.
     let parse = |text: &str| entry::whole(text, "%", RANGE);
     let id = egui::Id::unique("speed");
     let text = format!("{speed}%");
-    let typed = entry::show(ui, id, (&text, layout::TEXT), NUMBER, "Click to type a speed", parse);
+    let typed = entry::show(ui, id, (&text, c.text), NUMBER, "Click to type a speed", parse);
 
     let (area, response) = ui.allocate_exact_size(vec2(LINE, 24.0), Sense::click_and_drag());
     let line = area.shrink2(vec2(7.0, 0.0));
@@ -38,15 +39,15 @@ pub fn show(ui: &mut Ui, speed: i32, hint: &str) -> Option<i32> {
     let shown = new.unwrap_or(speed);
     let painter = ui.painter();
     let y = area.center().y;
-    painter.hline(line.x_range(), y, Stroke::new(2.0, layout::LINE.gamma_multiply(1.6)));
+    painter.hline(line.x_range(), y, Stroke::new(2.0, c.grey(82)));
     for percent in RANGE.step_by(STEP as usize) {
         // The normal speed stands out.
-        let (half, colour) = if percent == 100 { (6.0, layout::TEXT) } else { (3.0, layout::DIM) };
+        let (half, colour) = if percent == 100 { (6.0, c.text) } else { (3.0, c.dim) };
         painter.vline(x(percent), y - half..=y + half, Stroke::new(1.0, colour));
     }
-    painter.hline(x(shown.min(100))..=x(shown.max(100)), y, Stroke::new(2.0, layout::ACCENT));
+    painter.hline(x(shown.min(100))..=x(shown.max(100)), y, Stroke::new(2.0, c.accent));
     let is_active = response.hovered() || response.dragged();
-    let handle = if is_active { Color32::WHITE } else { Color32::from_gray(215) };
+    let handle = if is_active { c.strong } else { c.grey(215) };
     painter.circle(egui::pos2(x(shown), y), 5.5, handle, Stroke::new(1.0, Color32::BLACK));
     response
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)

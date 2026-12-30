@@ -102,7 +102,7 @@ impl SetupWindow {
                     request = Some(Request::Close);
                 }
                 if draft.setup != draft.base {
-                    ui.colored_label(STAGED, "Changes are staged.");
+                    ui.colored_label(crate::layout::colours(ui.ctx()).legible(STAGED), "Changes are staged.");
                 }
             });
             request

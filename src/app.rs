@@ -213,6 +213,7 @@ pub struct App {
     /// Shown in the status bar for a while.
     message: String,
     notice: Notice,
+    chips: status::Chips,
     /// Shown across the playfield after saving.
     banner: Option<Banner>,
     quitting: bool,
@@ -290,6 +291,7 @@ impl App {
             drawn: Drawn::default(),
             message: String::new(),
             notice: Notice::default(),
+            chips: status::Chips::default(),
             banner: None,
             quitting: false,
             playfield_area: Rect::ZERO,
@@ -1352,6 +1354,9 @@ impl App {
         let drag = if let Drag::Move { delta, .. } = self.tab.drag { delta } else { (0, 0) };
         let painter = ui.painter_at(area);
         let file = self.tab.background_file.as_deref().filter(|_| self.settings.show_background);
+        if !self.settings.show_background {
+            self.background.retain(|_| false);
+        }
         if let Err(e) = self.background.update(ui.ctx(), file) {
             self.message = format!("The background image cannot be shown: {e}");
         }
@@ -1899,6 +1904,12 @@ impl App {
 
     fn window(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let theme = if self.settings.light_theme { egui::Theme::Light } else { egui::Theme::Dark };
+        if ctx.theme() != theme {
+            ctx.set_theme(theme);
+            // This frame has the old one already.
+            ctx.request_repaint();
+        }
         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             // Another program may have changed them.
             self.files_changed();

@@ -6,8 +6,8 @@
 //! - `index`: one line for each version.
 //! - `1.z`, `2.z` and so on: the content of the versions, compressed.
 
-use crate::layout::DIM;
-use egui::{Color32, FontId, RichText, Sense, Ui, pos2, vec2};
+use crate::layout;
+use egui::{FontId, RichText, Sense, Ui, pos2, vec2};
 use osu_core::beatmap::Beatmap;
 use osu_core::editor::{Changes, Editor};
 use std::io::{self, Read, Write};
@@ -366,10 +366,11 @@ fn show_version(ui: &mut Ui, version: &Version, selected: bool) -> egui::Respons
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     // No clip area of its own: each one is sent to the graphics chip separately.
     let painter = ui.painter().clone();
+    let c = layout::colours(ui.ctx());
     if selected {
-        painter.rect_filled(rect, 0.0, crate::layout::ACTIVE);
+        painter.rect_filled(rect, 0.0, c.active);
     } else if response.hovered() {
-        painter.rect_filled(rect, 0.0, Color32::from_gray(0x26));
+        painter.rect_filled(rect, 0.0, c.grey(0x26));
     }
     let source = match (version.source, version.number) {
         (Source::Saved, _) => "Saved",
@@ -379,7 +380,7 @@ fn show_version(ui: &mut Ui, version: &Version, selected: bool) -> egui::Respons
     };
     let strong = ui.visuals().strong_text_color();
     let text = ui.visuals().text_color();
-    let quiet = if selected { text } else { DIM };
+    let quiet = if selected { text } else { c.dim };
     let mut x = rect.left() + 6.0;
     let age = ago(version.written());
     for (part, colour, width) in [

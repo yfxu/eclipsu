@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 274 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 278 tests pass, clippy is clean, and the release build is current.
 
 **V2 is built** in the git branch `v2`, and `master` still has V1. The user has tried it, and the first
 round of findings is fixed.
@@ -48,7 +48,7 @@ These were never part of V2:
 - Mapset Verifier is out of scope for V2. The checker covers what stable's AiMod does.
 - Tempo tapping is out of scope. It was built and removed again. So is the metronome, which mostly helps with tapping.
 - Windows that edit map settings (timing, song setup) stage their changes until **Apply**, and warn before losing them.
-- Settings that stable does not have go in the separate **Editor settings** window. It has a list of sections on the
+- Settings that stable does not have go in the separate **Settings** window. It has a list of sections on the
   left: behaviour, appearance, audio and performance. Each fits without scrolling.
 - The user knows stable well: ask about its behaviour instead of guessing, and record the answer in COMPATIBILITY.md.
 

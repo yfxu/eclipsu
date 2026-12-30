@@ -19,7 +19,7 @@ pub enum Action {
     Open,
     /// Asks for an `.osz` file to unpack.
     Import,
-    /// Shows or hides the editor settings.
+    /// Shows or hides the settings.
     Settings,
     /// Puts the text cursor into the explorer's filter.
     SearchSongs,

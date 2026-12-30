@@ -60,6 +60,8 @@ pub struct Settings {
     pub snap_reach: i32,
     /// How many times as far the wheel goes back while the song plays.
     pub rewind: i32,
+    /// Whether everything around the playfield is light.
+    pub light_theme: bool,
     pub show_background: bool,
     /// How bright the background image is, in percent.
     pub background_brightness: i32,
@@ -115,6 +117,7 @@ impl Default for Settings {
             spacing_from_previous: false,
             snap_reach: SNAP_REACH as i32,
             rewind: 2,
+            light_theme: false,
             show_background: true,
             background_brightness: 40,
             slider_look: SliderLook::Solid,
@@ -181,6 +184,7 @@ impl Settings {
                 "snap_reach" => settings.snap_reach = within(REACH_RANGE),
                 "rewind" => settings.rewind = within(REWIND_RANGE),
                 "show_background" => settings.show_background = value != 0,
+                "light_theme" => settings.light_theme = value != 0,
                 "background_brightness" => settings.background_brightness = within(BRIGHTNESS_RANGE),
                 "slider_look" => {
                     let look = usize::try_from(value).ok().and_then(|i| SliderLook::ALL.get(i));
@@ -214,13 +218,14 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let mut text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nrewind = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nglass_colour = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nrewind = {}\nlight_theme = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nglass_colour = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
             i32::from(self.spacing_from_previous),
             self.snap_reach,
             self.rewind,
+            i32::from(self.light_theme),
             i32::from(self.show_background),
             self.background_brightness,
             self.slider_look as i32,
@@ -339,6 +344,7 @@ mod tests {
         (settings.show_background, settings.background_brightness) = (false, 70);
         assert!(!settings.slow_playback);
         settings.slow_playback = true;
+        settings.light_theme = true;
         (settings.slider_look, settings.slider_blur) = (SliderLook::DeepGlass, 11);
         settings.node_size = 13;
         (settings.rewind, settings.glass_brightness, settings.glass_colour) = (5, 140, 77);
@@ -351,7 +357,7 @@ mod tests {
         settings.save().unwrap();
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
-        assert_eq!(loaded.glass_colour, 77);
+        assert_eq!((loaded.glass_colour, loaded.light_theme), (77, true));
         assert_eq!((loaded.node_size, loaded.rewind, loaded.glass_brightness), (13, 5, 140));
         assert!(!loaded.follow_circle && !loaded.follow_points);
         assert_eq!(loaded.keys, settings.keys);

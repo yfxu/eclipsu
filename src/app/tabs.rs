@@ -696,6 +696,8 @@ impl App {
         if was_active {
             self.show_active(ctx);
         }
+        let used: Vec<_> = self.maps().filter_map(|(_, map)| map.background_file.clone()).collect();
+        self.background.retain(|file| used.iter().any(|f| f == file));
         self.save_session();
     }
 

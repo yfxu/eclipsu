@@ -37,8 +37,8 @@ index a53f95a..6962f59 100644
 +        use crate::measure::mark;
 +        mark("start");
          let ctx = ui.ctx().clone();
-         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
-             // Another program may have changed them.
+         let theme = if self.settings.light_theme { egui::Theme::Light } else { egui::Theme::Dark };
+         if ctx.theme() != theme {
 @@ -1784,6 +1795,7 @@ impl App {
          let is_busy = self.import.is_some() || self.export.is_some();
          self.notice.follow(&mut self.message, is_busy, &ctx);
@@ -60,7 +60,7 @@ index 9f9313d..ccf4eb6 100644
 --- a/src/app/panels.rs
 +++ b/src/app/panels.rs
 @@ -43,6 +43,7 @@ impl App {
-         let central = egui::CentralPanel::default().frame(egui::Frame::NONE);
+         let central = egui::CentralPanel::default().frame(egui::Frame::new().fill(page));
          let rect = central.show(ui, |ui| self.centre(ui)).response.rect;
          self.drawn.0.push((layout::PLAYFIELD, rect));
 +        crate::measure::mark(layout::PLAYFIELD);

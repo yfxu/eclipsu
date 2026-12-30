@@ -3,8 +3,8 @@
 use super::icons::Icon;
 use super::new_map_dialog::is_song;
 use super::open_dialog::is_image;
-use crate::layout::{ACTIVE, DIM};
-use egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
+use crate::layout;
+use egui::{FontId, Rect, Sense, Ui, pos2, vec2};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -352,7 +352,13 @@ impl Explorer {
         let (in_list, entered) = self.switch_focus(ui);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.label(egui::RichText::new("SONGS").size(11.0).strong().color(DIM).extra_letter_spacing(1.0));
+            ui.label(
+                egui::RichText::new("SONGS")
+                    .size(11.0)
+                    .strong()
+                    .color(layout::colours(ui.ctx()).dim)
+                    .extra_letter_spacing(1.0),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
                 let hide = egui::Button::new(egui::RichText::new("‹").size(15.0)).frame(false);
@@ -516,10 +522,11 @@ fn show_row(ui: &mut Ui, row: &Row, active: bool, marked: bool) -> egui::Respons
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     // No clip area of its own: each one is sent to the graphics chip separately.
     let painter = ui.painter().clone();
+    let c = layout::colours(ui.ctx());
     if active {
-        painter.rect_filled(rect, 0.0, ACTIVE);
+        painter.rect_filled(rect, 0.0, c.active);
     } else if response.hovered() || marked {
-        painter.rect_filled(rect, 0.0, Color32::from_gray(0x26));
+        painter.rect_filled(rect, 0.0, c.grey(0x26));
     }
     if marked {
         painter.rect_stroke(rect, 0.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
@@ -529,10 +536,10 @@ fn show_row(ui: &mut Ui, row: &Row, active: bool, marked: bool) -> egui::Respons
     let strong = ui.visuals().strong_text_color();
     let colour = match (active, quiet) {
         (true, _) => strong,
-        (_, true) => DIM,
+        (_, true) => c.dim,
         _ => ui.visuals().text_color(),
     };
-    row.kind.icon(row.open).paint(&painter, pos2(left, rect.center().y), DIM);
+    row.kind.icon(row.open).paint(&painter, pos2(left, rect.center().y), c.dim);
     let mut job =
         egui::text::LayoutJob::simple_singleline(row.name.clone(), FontId::proportional(13.0), colour);
     job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - left - 16.0).max(10.0));

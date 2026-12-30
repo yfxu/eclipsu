@@ -1,5 +1,6 @@
 //! The song timeline at the bottom of the editor.
 
+use crate::layout;
 use egui::{Color32, Rect, Sense, Stroke, pos2, vec2};
 use osu_core::editor::Editor;
 
@@ -15,6 +16,7 @@ pub fn show(ui: &mut egui::Ui, editor: &mut Editor) -> Rect {
     }
 
     let painter = ui.painter_at(area);
+    let theme = layout::colours(ui.ctx());
     let x = |time: f64| area.left() + (time / length) as f32 * area.width();
     let y = area.center().y;
     let section = |from: f64, to: f64, c: Color32| {
@@ -39,10 +41,10 @@ pub fn show(ui: &mut egui::Ui, editor: &mut Editor) -> Rect {
         section(from, length, Color32::from_rgba_unmultiplied(255, 146, 18, 140));
     }
     for (from, to) in editor.map().breaks() {
-        section(from, to, Color32::from_gray(120));
+        section(from, to, theme.grey(120));
     }
 
-    painter.hline(area.x_range(), y, Stroke::new(1.0, Color32::from_gray(170)));
+    painter.hline(area.x_range(), y, Stroke::new(1.0, theme.grey(170)));
     let mark = |time: f64, top: f32, bottom: f32, c: Color32| {
         painter.vline(x(time), y - top..=y + bottom, Stroke::new(1.0, c));
     };
@@ -54,8 +56,8 @@ pub fn show(ui: &mut egui::Ui, editor: &mut Editor) -> Rect {
         mark(time, 0.0, 11.0, Color32::from_rgb(80, 140, 255));
     }
     if let Some(time) = editor.map().get_f64("General", "PreviewTime").filter(|t| *t >= 0.0) {
-        mark(time, 11.0, 11.0, Color32::YELLOW);
+        mark(time, 11.0, 11.0, theme.legible(Color32::YELLOW));
     }
-    painter.vline(x(editor.time), area.y_range(), Stroke::new(2.0, Color32::WHITE));
+    painter.vline(x(editor.time), area.y_range(), Stroke::new(2.0, theme.strong));
     area
 }

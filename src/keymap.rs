@@ -1,4 +1,4 @@
-//! Which keys do what. The user can change this in the editor settings.
+//! Which keys do what. The user can change this in the settings.
 
 use crate::input::{Action, FAST, Tool, quarter_turn};
 use crate::ui::{generate_window, transform_window};
@@ -138,7 +138,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 ("history", "Version history", A::History, "Ctrl+Shift+H"),
                 ("song_setup", "Song setup", A::SetupWindow, "F4"),
                 ("timing", "Timing and control points", A::TimingWindow, "F6"),
-                ("settings", "Editor settings", A::Settings, "Ctrl+Shift+O"),
+                ("settings", "Settings", A::Settings, "Ctrl+Shift+O"),
             ],
         ),
         (

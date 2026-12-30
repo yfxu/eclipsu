@@ -2,7 +2,7 @@
 
 Source: the osu! wiki's [keyboard shortcut reference](https://osu.ppy.sh/wiki/en/Client/Keyboard_shortcuts)
 and [compose page](https://osu.ppy.sh/wiki/en/Client/Beatmap_editor/Compose), read on 2026-12-28.
-They are defined in `src/keymap.rs`. These are the defaults: **Editor settings → Keybinds** changes them.
+They are defined in `src/keymap.rs`. These are the defaults: **Settings → Keybinds** changes them.
 
 ## Implemented
 
@@ -10,7 +10,7 @@ They are defined in `src/keymap.rs`. These are the defaults: **Editor settings �
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
-| `Ctrl+Shift+O` | Open or close the editor settings |
+| `Ctrl+Shift+O` | Open or close the settings |
 | `Ctrl+F` or `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
@@ -51,13 +51,13 @@ They are defined in `src/keymap.rs`. These are the defaults: **Editor settings �
 | `Alt+Up` / `Alt+Down` | Master volume by 5% |
 | `Z` / `V` | First / last object. Again: start / end of the song |
 | `Shift+1`–`9` | Beat snap divisor |
-| Wheel, with `Shift` | Seek one tick, four ticks. Further backward while the song plays, twice as far unless the editor settings say otherwise |
+| Wheel, with `Shift` | Seek one tick, four ticks. Further backward while the song plays, twice as far unless the settings say otherwise |
 | `Ctrl+wheel` / `Alt+wheel` on the timeline | Beat snap divisor / timeline zoom. Up shows a shorter time, with more room between objects |
 | Right click | Delete (select tool), toggle new combo (other tools), finish a slider or spinner |
 
 ### Changing the keys
 
-In **Editor settings → Keybinds**, click a key and press the new one. `Esc` keeps the old one, and a right click removes
+In **Settings → Keybinds**, click a key and press the new one. `Esc` keeps the old one, and a right click removes
 it, so that a command can have no key at all. Each command can have two. Changes are staged until **Save keys**, which is
 not possible while two commands have the same key. **Reset all to default** is staged too.
 
@@ -106,10 +106,10 @@ them. A dragged object keeps that distance too. The distance wins over grid snap
 0.1x to 6x, and changes it.
 
 The button turns red if the distance leads out of the playfield. Objects then stop at the edge, unless **Keep objects
-inside the playfield** is turned off in the editor settings.
+inside the playfield** is turned off in the settings.
 
 Where the slider velocity changes between two objects, the one at the new or dragged object counts, as in stable.
-The editor settings can switch this to the previous object's velocity.
+The settings can switch this to the previous object's velocity.
 
 ### Selecting
 

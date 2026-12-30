@@ -2,7 +2,7 @@
 //! the file format.
 
 use super::timing_window::{GREEN, RED};
-use crate::layout::{DIM, TEXT};
+use crate::layout::Colours;
 use egui::Color32;
 use std::ops::Range;
 
@@ -53,10 +53,10 @@ impl Section {
 pub type Piece = (Range<usize>, Color32);
 
 /// The coloured pieces of a line, in order and without gaps.
-pub fn colours(section: Section, line: &str) -> Vec<Piece> {
-    let whole = |colour| vec![(0..line.len(), colour)];
+pub fn colours(theme: &Colours, section: Section, line: &str) -> Vec<Piece> {
+    let whole = |colour| vec![(0..line.len(), theme.legible(colour))];
     if line.is_empty() || line.len() > LONGEST {
-        return whole(TEXT);
+        return whole(theme.text);
     }
     if line.trim_start().starts_with("//") {
         return whole(COMMENT);
@@ -66,7 +66,7 @@ pub fn colours(section: Section, line: &str) -> Vec<Piece> {
     }
     let found = match section {
         Section::Start => return whole(HEADER),
-        Section::Pairs | Section::Metadata | Section::Colours => pair(section, line),
+        Section::Pairs | Section::Metadata | Section::Colours => pair(theme, section, line),
         Section::Events => event(line),
         Section::TimingPoints => timing_point(line),
         Section::HitObjects => hit_object(line),
@@ -75,13 +75,13 @@ pub fn colours(section: Section, line: &str) -> Vec<Piece> {
     let (mut pieces, mut end): (Vec<Piece>, _) = (vec![], 0);
     for (range, colour) in found.into_iter().filter(|f| !f.0.is_empty()) {
         if range.start > end {
-            pieces.push((end..range.start, DIM));
+            pieces.push((end..range.start, theme.dim));
         }
         end = range.end;
-        pieces.push((range, colour));
+        pieces.push((range, theme.legible(colour)));
     }
     if end < line.len() {
-        pieces.push((end..line.len(), DIM));
+        pieces.push((end..line.len(), theme.dim));
     }
     pieces
 }
@@ -107,8 +107,8 @@ fn is_number(text: &str) -> bool {
     text.trim().parse::<f64>().is_ok()
 }
 
-fn pair(section: Section, line: &str) -> Vec<Piece> {
-    let Some(colon) = line.find(':') else { return vec![(0..line.len(), TEXT)] };
+fn pair(theme: &Colours, section: Section, line: &str) -> Vec<Piece> {
+    let Some(colon) = line.find(':') else { return vec![(0..line.len(), theme.text)] };
     let key = line[..colon].trim();
     let value = &line[colon + 1..];
     let mut pieces = vec![(0..colon, KEY)];
@@ -117,8 +117,9 @@ fn pair(section: Section, line: &str) -> Vec<Piece> {
         let mut parts = value.split(',').map(|p| p.trim().parse::<u8>().ok());
         let rgb = (parts.next().flatten(), parts.next().flatten(), parts.next().flatten());
         let colour = match rgb {
-            (Some(r), Some(g), Some(b)) => readable(Color32::from_rgb(r, g, b)),
-            _ => TEXT,
+            (Some(r), Some(g), Some(b)) if theme.is_dark => readable(Color32::from_rgb(r, g, b)),
+            (Some(r), Some(g), Some(b)) => Color32::from_rgb(r, g, b),
+            _ => theme.text,
         };
         pieces.push((colon + 1..line.len(), colour));
     } else if !is_text && value.split(',').all(is_number) {
@@ -215,9 +216,10 @@ fn hit_object(line: &str) -> Vec<Piece> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::DARK;
 
     fn pieces(section: Section, line: &str) -> Vec<(&str, Color32)> {
-        let pieces = colours(section, line);
+        let pieces = colours(&DARK, section, line);
         let mut end = 0;
         for (range, _) in &pieces {
             assert_eq!(range.start, end, "gap or overlap in {line:?}");
@@ -225,7 +227,7 @@ mod tests {
         }
         assert_eq!(end, line.len(), "{line:?}");
         // Without the punctuation.
-        pieces.into_iter().filter(|p| p.1 != DIM).map(|(r, c)| (&line[r], c)).collect()
+        pieces.into_iter().filter(|p| p.1 != DARK.dim).map(|(r, c)| (&line[r], c)).collect()
     }
 
     #[test]

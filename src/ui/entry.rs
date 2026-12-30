@@ -96,7 +96,8 @@ pub fn show<T>(
 /// Small buttons around a value. Returns -1 or 1 if one was clicked.
 pub fn step_button(ui: &mut Ui, id: egui::Id, plus: bool, hint: &str) -> i32 {
     let (rect, response) = flat(ui, id.with(plus), vec2(16.0, 20.0));
-    let colour = if response.hovered() { Color32::WHITE } else { layout::TEXT };
+    let c = layout::colours(ui.ctx());
+    let colour = if response.hovered() { c.strong } else { c.text };
     let (c, stroke) = (rect.center(), Stroke::new(1.3, colour));
     ui.painter().hline(c.x - 3.5..=c.x + 3.5, c.y, stroke);
     if plus {

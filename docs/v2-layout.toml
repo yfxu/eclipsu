@@ -14,7 +14,7 @@ remember = ["explorer.size", "explorer.open", "panel.size", "panel.open", "panel
 id = "menu"
 dock = "top"
 size = 26
-items = ["File", "Edit", "View", "Song setup", "Timing", "Editor settings"]
+items = ["File", "Edit", "View", "Song setup", "Timing", "Settings"]
 centre = ["artist - title [difficulty]"]
 right = ["AiMod icon, with a badge for the count", "Export .osz icon", "Open folder icon"]
 
@@ -95,12 +95,30 @@ items = ["background", "grid", "objects", "banner across the middle for a moment
 
 # Kept from V1: Esc does one thing at a time, in the order of docs/KEYBINDINGS.md.
 
+# The playfield is dark in both themes. Everything else follows the theme.
+
+# The dark theme, which is used at first.
 [colours]
 background = "#1b1b1b"
 sunken = "#181818"           # explorer and panel
+field = "#121212"            # text fields and pages of text
 line = "#333333"
 text = "#b4b4b4"
+strong = "#ffffff"           # text that stands out, also on active
+dim = "#787878"
 active = "#005c80"           # chosen tool, toggle or row
 accent = "#0092cc"           # line at the active tab
-selected = "#ffd23c"         # selected objects
+selected = "#ffd23c"         # selected objects, on the playfield in both themes
 edge = "#5ab4ff"             # selected edges of a slider
+
+[light]
+background = "#f3f3f3"
+sunken = "#eaeaea"
+field = "#ffffff"
+line = "#cccccc"
+text = "#3c3c3c"
+strong = "#000000"
+dim = "#757575"
+active = "#aed8ec"
+accent = "#0078ae"
+selected = "#e08600"         # on the timeline

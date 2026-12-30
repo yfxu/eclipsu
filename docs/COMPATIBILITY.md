@@ -17,7 +17,7 @@ Measured by `crates/core/tests/corpus.rs` on local stable-saved maps.
 | Saving renames the file to `Artist - Title (Creator) [Difficulty].osu` after one of these was changed, without characters that Windows forbids | Confirmed by a stable user. 172 of 173 local files have this name |
 | Changing the base slider velocity leaves the length of sliders alone | Confirmed by a stable user |
 | Slower playback keeps the pitch of the song | Confirmed by a stable user |
-| Sounds come 23 ms after their object's time in the audio file, so the song offset in the editor settings can be set to 23. It is 0 by default | Median over 48 songs, `crates/audio/examples/align.rs` |
+| Sounds come 23 ms after their object's time in the audio file, so the song offset in the settings can be set to 23. It is 0 by default | Median over 48 songs, `crates/audio/examples/align.rs` |
 | Bookmarks are sorted whole milliseconds without duplicates, on the first line of `[Editor]`. Maps without any have no such line | All 122 local files with bookmarks, and the 52 without |
 | Polygon circles are centred on the playfield, with settings for the distance snap, the angle and the number of points | Confirmed by a stable user |
 | A stream with a chosen number of circles is spread evenly over the slider's duration, with the last one at its end. It follows repeats back and forth | Confirmed by a stable user |
@@ -105,14 +105,14 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 ## Deliberate differences
 
 - The background image fills the whole area around the playfield. Its position in the file is ignored, and videos and
-  storyboards are not shown. The editor settings can hide or dim it.
+  storyboards are not shown. The settings can hide or dim it.
 - Unsaved changes are copied to `~/.local/state/osu-stable-editor/recovery` after 5 seconds, and offered when the
   difficulty is opened after a crash. Staged changes in a window are not included.
 - A chosen background is copied next to the map and never replaces a file. It changes only the open difficulty.
 - An export contains every file in the map's folder, except hidden ones and packages. Unsaved changes have to be
   saved first. It replaces an older export of the same name.
-- The skin for hitsounds is chosen in the editor settings and is `User` at first. It does not follow stable's setting.
-- The look of the playfield comes from a skin chosen in the editor settings, `User` at first. Of its animations only
+- The skin for hitsounds is chosen in the settings and is `User` at first. It does not follow stable's setting.
+- The look of the playfield comes from a skin chosen in the settings, `User` at first. Of its animations only
   those of the slider ball and the follow points are used. `hitcircleselect` is not, and the timeline keeps this editor's look.
 - Objects pasted into a map with other red lines keep their beats instead of milliseconds.
 - `Ctrl+W` closes a tab. In stable it is the normal sample set for additions, which is `Ctrl+Shift+W` here.
@@ -121,8 +121,8 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Every save is kept in the version history, in `~/.local/share/osu-stable-editor/history`.
 - Clicked `osu://edit` links can go to this editor instead of osu!. This is off by default.
 - `Shift` + click selects a range of objects.
-- While the song plays, the wheel goes back twice as far as forward. The editor settings can change this.
-- All shortcuts can be changed or removed in the editor settings.
+- While the song plays, the wheel goes back twice as far as forward. The settings can change this.
+- All shortcuts can be changed or removed in the settings.
 - Selected objects are outlined at any time, and pointing at a slider shows its control points.
 - **File → Import .osz** unpacks a map into a new folder in the songs folder, named like the file, and opens it. If the
   folder exists, nothing in it is changed and its map is opened. osu! finds the new map by itself or after `F5` in the song
@@ -131,7 +131,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - A map for a new song gets the folder `Artist - Title`, with a copy of the song called `audio.mp3` (or `.ogg`,
   `.wav`). It is created only after the names were entered. It has no timing, and the settings that are assumed to be
   stable's defaults.
-- Keeping objects inside the playfield can be turned off in the editor settings, with and without distance snap.
+- Keeping objects inside the playfield can be turned off in the settings, with and without distance snap.
   It is on by default, as in stable.
 - Distance snap can use the slider velocity at the previous object instead of the new one. This is off by default.
 - A new difficulty is written to disk at once, with `BeatmapID:0`. A blank one keeps red and green lines,
@@ -143,7 +143,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Song setup has no audio tab. The timing window sets samples and volumes.
 - The timing window stays open next to the editor and has Apply and Close instead of OK and Cancel.
 - The last red line cannot be deleted.
-- How long objects stay visible after they end can be set in the editor settings. The default, 700 ms, is
+- How long objects stay visible after they end can be set in the settings. The default, 700 ms, is
   meant to match stable but was not measured.
 - Spinners sound only at their end. The spinning sound is not played.
 - Without a stable install, only the map's own hitsounds can be heard.

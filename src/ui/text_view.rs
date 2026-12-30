@@ -1,7 +1,7 @@
 //! Tabs for text files, which can be edited here.
 
 use super::syntax::{self, Section};
-use crate::layout::{DIM, TEXT};
+use crate::layout::{self, Colours};
 use egui::text::LayoutJob;
 use egui::{FontId, Galley, TextFormat, Ui, vec2};
 use osu_core::editor::{SaveError, write_safely};
@@ -184,12 +184,12 @@ fn sizes(ui: &Ui) -> (f32, f32) {
     ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')))
 }
 
-fn append(job: &mut LayoutJob, section: Section, line: &str, is_coloured: bool) {
+fn append(theme: &Colours, job: &mut LayoutJob, section: Section, line: &str, is_coloured: bool) {
     if !is_coloured {
-        job.append(line, 0.0, TextFormat::simple(font(), TEXT));
+        job.append(line, 0.0, TextFormat::simple(font(), theme.text));
         return;
     }
-    for (range, colour) in syntax::colours(section, line) {
+    for (range, colour) in syntax::colours(theme, section, line) {
         job.append(&line[range], 0.0, TextFormat::simple(font(), colour));
     }
 }
@@ -215,7 +215,9 @@ struct Line {
 impl Lines {
     /// Lays out what changed in the text.
     fn follow(&mut self, ui: &Ui, text: &str) {
-        let probe = ui.fonts_mut(|f| f.layout_no_wrap("probe".into(), font(), TEXT));
+        // Another theme has another text colour, so it gives another probe too.
+        let theme = layout::colours(ui.ctx());
+        let probe = ui.fonts_mut(|f| f.layout_no_wrap("probe".into(), font(), theme.text));
         if self.probe.as_ref().is_none_or(|p| !Arc::ptr_eq(p, &probe)) {
             *self = Self { probe: Some(probe), ..Self::default() };
         } else if self.joined.is_some() && self.text == text {
@@ -227,7 +229,7 @@ impl Lines {
         let ends = old[start..].iter().rev().zip(new[start..].iter().rev());
         let end = ends.take_while(|(a, b)| a == b).count();
         let changed = new[start..new.len() - end].iter().map(|line| {
-            let job = LayoutJob::single_section((*line).into(), TextFormat::simple(font(), TEXT));
+            let job = LayoutJob::single_section((*line).into(), TextFormat::simple(font(), theme.text));
             let galley = ui.fonts_mut(|f| f.layout_job(job));
             Line { galley, section: Section::Start, coloured: None }
         });
@@ -243,18 +245,19 @@ impl Lines {
 
     /// The whole text, with colours for these lines.
     fn galley(&mut self, ui: &Ui, in_view: Range<usize>) -> Arc<Galley> {
+        let theme = layout::colours(ui.ctx());
         let texts = self.text.split('\n');
         for (line, text) in self.lines.iter_mut().zip(texts).skip(in_view.start).take(in_view.len()) {
             if line.coloured != Some(line.section) {
                 let mut job = LayoutJob::default();
-                append(&mut job, line.section, text, true);
+                append(theme, &mut job, line.section, text, true);
                 line.galley = ui.fonts_mut(|f| f.layout_job(job));
                 line.coloured = Some(line.section);
                 self.joined = None;
             }
         }
         let join = || {
-            let format = TextFormat::simple(font(), TEXT);
+            let format = TextFormat::simple(font(), theme.text);
             let job = Arc::new(LayoutJob::single_section(self.text.clone(), format));
             let lines: Vec<_> = self.lines.iter().map(|l| l.galley.clone()).collect();
             Arc::new(Galley::concat(job, &lines, ui.ctx().pixels_per_point()))
@@ -344,7 +347,7 @@ impl Edited {
         let in_view = output.galley.rows.iter().enumerate().skip(first);
         for (i, r) in in_view.take_while(|(_, r)| y(r) < numbers.bottom()) {
             let at = egui::pos2(numbers.right() - 1.5 * letter, y(r));
-            painter.text(at, egui::Align2::RIGHT_TOP, i + 1, font(), DIM);
+            painter.text(at, egui::Align2::RIGHT_TOP, i + 1, font(), layout::colours(ui.ctx()).dim);
         }
         let changed = output.response.changed();
         if changed {
@@ -381,12 +384,13 @@ impl Shown {
             for i in rows {
                 ui.horizontal(|ui| {
                     ui.set_min_height(row);
+                    let theme = layout::colours(ui.ctx());
                     let number = egui::RichText::new(format!(" {:>digits$}", i + 1)).font(font());
-                    ui.add(egui::Label::new(number.color(DIM)).selectable(false));
+                    ui.add(egui::Label::new(number.color(theme.dim)).selectable(false));
                     let before = self.sections.partition_point(|s| s.0 <= i);
                     let section = before.checked_sub(1).map_or(Section::Start, |s| self.sections[s].1);
                     let mut job = LayoutJob::default();
-                    append(&mut job, section, &text[self.lines[i].clone()], is_coloured);
+                    append(theme, &mut job, section, &text[self.lines[i].clone()], is_coloured);
                     ui.add(egui::Label::new(job).extend());
                 });
             }
@@ -439,7 +443,7 @@ mod tests {
                 lines.follow(ui, text);
                 let galley = lines.galley(ui, 0..100);
                 assert_eq!(galley.text(), text);
-                let whole = ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font(), TEXT));
+                let whole = ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font(), layout::DARK.text));
                 assert_eq!(galley.rows.len(), whole.rows.len(), "{text:?}");
                 assert_eq!(galley.size().y, whole.size().y, "{text:?}");
                 assert_eq!(galley.end(), whole.end());

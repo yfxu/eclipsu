@@ -3,6 +3,7 @@
 use egui::{Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::SystemTime;
 
 /// Larger images are made smaller, to save memory.
 const MAX_SIZE: (u32, u32) = (1920, 1080);
@@ -10,62 +11,109 @@ const MAX_SIZE: (u32, u32) = (1920, 1080);
 /// An image and its size in the file.
 type Read = (ColorImage, (u32, u32));
 
+/// How many images are kept, with about 8 MB each at most.
+const KEPT: usize = 8;
+
+#[derive(Clone)]
+struct Image {
+    file: PathBuf,
+    modified: Option<SystemTime>,
+    texture: TextureHandle,
+    /// The size in the file, in pixels.
+    size: (u32, u32),
+}
+
+type Reading = (Option<SystemTime>, Receiver<Result<Read, String>>);
+
 #[derive(Default)]
 pub struct Background {
     /// The image that is shown or being read.
     file: Option<PathBuf>,
-    reading: Option<Receiver<Result<Read, String>>>,
-    texture: Option<TextureHandle>,
-    /// The size in the file, in pixels.
-    size: Option<(u32, u32)>,
+    reading: Option<Reading>,
+    /// While another image is read, this is still the one before, so that nothing flashes.
+    shown: Option<Image>,
+    /// The images that were shown last, the latest at the end.
+    kept: Vec<Image>,
 }
 
 impl Background {
-    /// Reads `file` if it is another one than before, without waiting for it. `None` frees
-    /// the image. Returns why it could not be read, once.
+    /// Shows `file`, and reads it if it is not kept from before, without waiting for it.
+    /// Returns why it could not be read, once.
     pub fn update(&mut self, ctx: &Context, file: Option<&Path>) -> Result<(), String> {
         if self.file.as_deref() != file {
-            *self = Self { file: file.map(Path::to_path_buf), ..Self::default() };
-            if let Some(file) = self.file.clone() {
-                let (sender, receiver) = channel();
-                let ctx = ctx.clone();
-                self.reading = Some(receiver);
-                std::thread::spawn(move || {
-                    // Nobody waits for it any more if another map was opened.
-                    if sender.send(read(&file)).is_ok() {
-                        ctx.request_repaint();
-                    }
-                });
+            self.file = file.map(Path::to_path_buf);
+            self.reading = None;
+            match file {
+                Some(file) => self.choose(ctx, file),
+                None => self.shown = None,
             }
         }
-        let Some(reading) = &self.reading else { return Ok(()) };
+        let Some((modified, reading)) = &self.reading else { return Ok(()) };
         let result = match reading.try_recv() {
             Err(TryRecvError::Empty) => return Ok(()),
             Err(TryRecvError::Disconnected) => Err("it is damaged".into()),
             Ok(result) => result,
         };
-        self.reading = None;
+        let modified = *modified;
+        (self.reading, self.shown) = (None, None);
         let (image, size) = result?;
-        self.texture = Some(ctx.load_texture("image", image, TextureOptions::LINEAR));
-        self.size = Some(size);
+        let texture = ctx.load_texture("image", image, TextureOptions::LINEAR);
+        let image = Image { file: self.file.clone().unwrap_or_default(), modified, texture, size };
+        self.shown = Some(image.clone());
+        self.kept.push(image);
+        if self.kept.len() > KEPT {
+            self.kept.remove(0);
+        }
         Ok(())
+    }
+
+    fn choose(&mut self, ctx: &Context, file: &Path) {
+        let modified = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        if let Some(i) = self.kept.iter().position(|image| image.file == file) {
+            let image = self.kept.remove(i);
+            // Otherwise the file was changed.
+            if image.modified == modified {
+                self.shown = Some(image.clone());
+                self.kept.push(image);
+                return;
+            }
+        }
+        let (sender, receiver) = channel();
+        let (file, ctx) = (file.to_path_buf(), ctx.clone());
+        self.reading = Some((modified, receiver));
+        std::thread::spawn(move || {
+            // Nobody waits for it any more if another map was opened.
+            if sender.send(read(&file)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Frees the images that are not needed any more.
+    pub fn retain(&mut self, is_needed: impl Fn(&Path) -> bool) {
+        self.kept.retain(|image| is_needed(&image.file));
     }
 
     /// Fills `area` with the image, cutting off what does not fit. Brightness is from 0 to 1.
     pub fn paint(&self, painter: &Painter, area: Rect, brightness: f32) {
-        let Some(texture) = &self.texture else { return };
+        let Some(Image { texture, .. }) = &self.shown else { return };
         let part = visible_part(texture.resolution_vec2(), area.size());
         painter.image(texture.id(), area, part, Color32::from_gray((brightness * 255.0).round() as u8));
     }
 
     /// The image and its size in the file, once it was read.
     pub fn image(&self) -> Option<(egui::TextureId, (u32, u32))> {
-        Some((self.texture.as_ref()?.id(), self.size?))
+        self.shown.as_ref().map(|image| (image.texture.id(), image.size))
     }
 
     #[cfg(test)]
     pub fn is_shown(&self) -> bool {
-        self.texture.is_some()
+        self.shown.is_some() && self.reading.is_none()
+    }
+
+    #[cfg(test)]
+    pub fn kept(&self) -> usize {
+        self.kept.len()
     }
 }
 

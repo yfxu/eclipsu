@@ -47,7 +47,8 @@ impl Icon {
             Self::Slider => {
                 painter.line_segment([at(-3.0, 3.0), at(5.0, -3.5)], Stroke::new(6.0, colour));
                 painter.circle_filled(at(5.0, -3.5), 3.0, colour);
-                painter.circle(at(-4.0, 3.5), 3.4, Color32::BLACK, Stroke::new(1.6, colour));
+                let inside = crate::layout::colours(painter.ctx()).field;
+                painter.circle(at(-4.0, 3.5), 3.4, inside, Stroke::new(1.6, colour));
             }
             Self::Spinner => {
                 painter.circle_stroke(centre, 7.0, thin);

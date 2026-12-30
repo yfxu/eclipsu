@@ -1,7 +1,8 @@
 //! Draws the object timeline at the top of the editor.
 
 use super::playfield::paint_reverse_arrow;
-use super::{EDGE, SELECTED, colour};
+use super::{EDGE, colour};
+use crate::layout::colours;
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 use osu_core::beatmap::{HitObject, ObjectId, timing};
 use osu_core::editor::{Break, Derived, Editor, Previews};
@@ -92,6 +93,7 @@ impl Timeline<'_> {
     }
 
     fn paint_breaks(&self, painter: &Painter, dragged: Option<(usize, Break)>) {
+        let theme = colours(painter.ctx());
         for (i, b) in self.editor.map().breaks().into_iter().enumerate() {
             let (from, to) = dragged.filter(|d| d.0 == i).map_or(b, |d| d.1);
             let (left, right) = (self.x(from), self.x(to));
@@ -99,9 +101,9 @@ impl Timeline<'_> {
                 continue;
             }
             let rect = Rect::from_x_y_ranges(left..=right, self.area.y_range());
-            painter.rect_filled(rect, 0.0, Color32::from_gray(62));
+            painter.rect_filled(rect, 0.0, theme.grey(62));
             for x in [left, right] {
-                painter.vline(x, self.area.y_range(), Stroke::new(3.0, Color32::from_gray(150)));
+                painter.vline(x, self.area.y_range(), Stroke::new(3.0, theme.grey(150)));
             }
             // Repeated at fixed places, so that it moves along with the timeline.
             const SPACING: f32 = 160.0;
@@ -116,7 +118,7 @@ impl Timeline<'_> {
             for x in places.take_while(|x| *x < self.area.right() + TEXT_WIDTH) {
                 let font = FontId::proportional(13.0);
                 let at = pos2(x, self.area.center().y);
-                painter.text(at, Align2::CENTER_CENTER, "Break", font, Color32::from_gray(190));
+                painter.text(at, Align2::CENTER_CENTER, "Break", font, theme.grey(190));
             }
         }
     }
@@ -124,7 +126,8 @@ impl Timeline<'_> {
     /// `dragged` is a break that is being changed, and where it would be. `draft` is the start
     /// and end of a slider that is being placed.
     pub fn paint(&self, painter: &Painter, dragged: Option<(usize, Break)>, draft: Option<(f64, f64)>) {
-        painter.rect_filled(self.area, 0.0, Color32::from_gray(28));
+        let theme = colours(painter.ctx());
+        painter.rect_filled(self.area, 0.0, theme.grey(28));
         self.paint_breaks(painter, dragged);
         self.paint_ticks(painter);
         for (o, d) in self.visible().collect::<Vec<_>>().into_iter().rev() {
@@ -135,21 +138,22 @@ impl Timeline<'_> {
         }
         let middle = self.area.center().x;
         for x in [middle - 1.5, middle + 1.5] {
-            painter.vline(x, self.area.y_range(), Stroke::new(1.0, Color32::WHITE));
+            painter.vline(x, self.area.y_range(), Stroke::new(1.0, theme.strong));
         }
     }
 
     /// Grey, as on the playfield, because it is no object yet.
     fn paint_draft(&self, painter: &Painter, start: f64, end: f64) {
         let (r, y) = (self.radius(), self.centre());
-        let stroke = Stroke::new(1.5, Color32::from_white_alpha(200));
+        let theme = colours(painter.ctx());
+        let stroke = Stroke::new(1.5, theme.veil(200));
         let (x, x_end) = (self.x(start), self.x(end));
         if end > start {
             let body = Rect::from_min_max(pos2(x - r, y - r), pos2(x_end + r, y + r));
-            painter.rect(body, r, Color32::from_white_alpha(60), stroke, StrokeKind::Inside);
-            painter.circle(pos2(x_end, y), r - 1.0, Color32::from_gray(120), stroke);
+            painter.rect(body, r, theme.veil(60), stroke, StrokeKind::Inside);
+            painter.circle(pos2(x_end, y), r - 1.0, theme.grey(120), stroke);
         }
-        painter.circle(pos2(x, y), r - 1.0, Color32::from_gray(120), stroke);
+        painter.circle(pos2(x, y), r - 1.0, theme.grey(120), stroke);
     }
 
     fn paint_ticks(&self, painter: &Painter) {
@@ -188,12 +192,13 @@ impl Timeline<'_> {
     }
 
     fn paint_tick(&self, painter: &Painter, time: f64, n: i64, divisor: i64, meter: i64) {
+        let theme = colours(painter.ctx());
         let within = n.rem_euclid(divisor);
         let (height, c) = if within == 0 {
             let downbeat = (n / divisor).rem_euclid(meter) == 0;
-            (if downbeat { 0.45 } else { 0.3 }, Color32::WHITE)
+            (if downbeat { 0.45 } else { 0.3 }, theme.strong)
         } else {
-            (0.18, division_colour(divisor / gcd(within, divisor)))
+            (0.18, theme.legible(division_colour(divisor / gcd(within, divisor))))
         };
         let bottom = self.area.bottom();
         let range = bottom - self.area.height() * height..=bottom;
@@ -205,7 +210,8 @@ impl Timeline<'_> {
         let r = self.radius();
         let y = self.centre();
         let selected = self.editor.selection().contains(&o.id);
-        let edge = if selected { SELECTED } else { Color32::WHITE };
+        let theme = colours(painter.ctx());
+        let edge = if selected { theme.selected } else { theme.strong };
         let stroke = Stroke::new(if selected { 3.0 } else { 1.5 }, edge);
         let tint = if o.is_spinner() { Color32::from_gray(110) } else { colour(self.editor.colour(d.combo)) };
         let (x, x_end) = (self.x(start), self.x(end));
@@ -229,14 +235,14 @@ impl Timeline<'_> {
         let slides = o.slider().map_or(1, |s| s.slides.max(1));
         for edge in (0..=slides).filter(|&e| edges.is_some_and(|s| s.contains(e as usize))) {
             let at = x + (x_end - x) * edge as f32 / slides as f32;
-            painter.circle(pos2(at, y), r - 1.0, SELECTED.gamma_multiply(0.6), Stroke::new(3.0, EDGE));
+            painter.circle(pos2(at, y), r - 1.0, theme.selected.gamma_multiply(0.6), Stroke::new(3.0, EDGE));
             if (1..slides).contains(&edge) {
                 paint_reverse_arrow(painter, pos2(at, y), vec2(-1.0, 0.0), r, 1.0);
             }
         }
         if d.combo.number > 0 {
             let font = FontId::proportional(r * 1.1);
-            painter.text(pos2(x, y), Align2::CENTER_CENTER, d.combo.number, font, Color32::WHITE);
+            painter.text(pos2(x, y), Align2::CENTER_CENTER, d.combo.number, font, theme.on_colour(tint));
         }
         if o.new_combo {
             let mark = Rect::from_center_size(pos2(x, self.area.top() + 3.0), vec2(6.0, 4.0));
