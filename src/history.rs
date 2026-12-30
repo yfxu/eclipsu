@@ -370,7 +370,12 @@ fn show_version(ui: &mut Ui, version: &Version, selected: bool) -> egui::Respons
     } else if response.hovered() {
         painter.rect_filled(rect, 0.0, Color32::from_gray(0x26));
     }
-    let source = if version.source == Source::Saved { "Saved" } else { "Changed elsewhere" };
+    let source = match (version.source, version.number) {
+        (Source::Saved, _) => "Saved",
+        // What the file had before the first save.
+        (_, 1) => "Original",
+        _ => "Changed elsewhere",
+    };
     let strong = ui.visuals().strong_text_color();
     let text = ui.visuals().text_color();
     let quiet = if selected { text } else { DIM };

@@ -1435,7 +1435,7 @@ impl App {
             ui.set_max_width(360.0);
             // It is longer than small windows are high.
             let height = ctx.content_rect().height() - 120.0;
-            let area = egui::ScrollArea::vertical().max_height(height);
+            let area = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height);
             let shown = area.show(ui, |ui| {
                 let result = self.settings.show(ui);
                 ui.separator();

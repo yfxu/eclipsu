@@ -381,7 +381,7 @@ fn show_row(ui: &mut Ui, row: &Row, active: bool) -> egui::Response {
 }
 
 /// Folders of downloaded maps start with a number.
-fn without_number(name: &str) -> &str {
+pub fn without_number(name: &str) -> &str {
     let rest = name.trim_start_matches(|c: char| c.is_ascii_digit());
     rest.strip_prefix(' ').map(str::trim).filter(|r| rest.len() < name.len() && !r.is_empty()).unwrap_or(name)
 }

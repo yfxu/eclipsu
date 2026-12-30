@@ -3,7 +3,7 @@
 use super::*;
 use crate::recovery::Recovery;
 use crate::session::Entry;
-use crate::ui::explorer::read_head;
+use crate::ui::explorer::{read_head, without_number};
 use crate::ui::file_view::{TextView, is_map};
 use osu_core::beatmap::Beatmap;
 
@@ -202,7 +202,8 @@ fn file_labels(path: &Path, as_text: bool) -> (String, String) {
         let head = read_head(path);
         return (format!("{} (text)", head.version), head.title);
     }
-    (name(path.file_name()), name(path.parent().and_then(Path::file_name)))
+    let folder = name(path.parent().and_then(Path::file_name));
+    (name(path.file_name()), without_number(&folder).into())
 }
 
 fn labels(map: &Beatmap) -> (String, String) {
