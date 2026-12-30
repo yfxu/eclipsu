@@ -196,6 +196,7 @@ pub mod definition {
             ("active", ACTIVE),
             ("accent", ACCENT),
             ("selected", SELECTED),
+            ("edge", crate::rendering::EDGE),
         ];
         assert_eq!(d.colours, ours.map(|(name, c)| (name.to_string(), c)));
     }
