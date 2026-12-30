@@ -202,6 +202,8 @@ pub struct App {
     /// Where the regions of the window were last drawn.
     drawn: Drawn,
     message: String,
+    /// Shown across the playfield after saving.
+    banner: Option<Banner>,
     quitting: bool,
     /// Where the views were last drawn.
     playfield_area: Rect,
@@ -275,6 +277,7 @@ impl App {
             history_folder: None,
             drawn: Drawn::default(),
             message: String::new(),
+            banner: None,
             quitting: false,
             playfield_area: Rect::ZERO,
             timeline_area: Rect::ZERO,
@@ -353,6 +356,7 @@ impl App {
                 {
                     self.message = e;
                 }
+                self.show_banner(ctx);
                 self.files_changed();
                 self.update_title(ctx);
                 if let Some(next) = next {
@@ -363,8 +367,18 @@ impl App {
             Err(e) => {
                 self.cancel_dialog();
                 self.message = format!("Not saved: {e}");
+                self.show_banner(ctx);
             }
         }
+    }
+
+    /// Shows the message about saving across the playfield.
+    fn show_banner(&mut self, ctx: &egui::Context) {
+        let (text, seconds) = match self.message.as_str() {
+            "Saved." => ("Beatmap saved".into(), 1.0),
+            other => (other.to_string(), 4.0),
+        };
+        self.banner = Some(Banner { text, until: ctx.input(|i| i.time) + seconds });
     }
 
     /// Looks at the files again that are shown or checked.
@@ -1229,6 +1243,9 @@ impl App {
         if let (Drag::Box { from }, Some(to)) = (self.tab.drag, cursor) {
             selection_box(&painter, Rect::from_two_pos(view.to_screen(from), view.to_screen(to)));
         }
+        if self.banner.as_ref().is_some_and(|b| !b.paint(&painter, area)) {
+            self.banner = None;
+        }
     }
 
     /// Selects the pressed slider edges if the press was a click and not a drag.
@@ -1858,6 +1875,35 @@ fn show_links(ui: &mut egui::Ui, installed: &mut Option<bool>) -> Option<String>
                 the program that opens them now. Turning this off gives them all back to it.";
     ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
     message
+}
+
+struct Banner {
+    text: String,
+    /// When it starts to fade out, in egui's time.
+    until: f64,
+}
+
+impl Banner {
+    /// Returns `false` once it is gone.
+    fn paint(&self, painter: &egui::Painter, area: Rect) -> bool {
+        const FADE: f64 = 0.4;
+        let ctx = painter.ctx();
+        let left = self.until - ctx.input(|i| i.time);
+        let opacity = (1.0 + left / FADE).clamp(0.0, 1.0) as f32;
+        if opacity == 0.0 {
+            return false;
+        }
+        // Frames are only needed while it changes.
+        ctx.request_repaint_after(Duration::from_secs_f64(left.max(0.0)));
+        let font = egui::FontId::proportional(26.0);
+        let text = painter.layout(self.text.clone(), font, Color32::WHITE, area.width() - 40.0);
+        let size = egui::vec2(area.width(), text.size().y + 32.0);
+        let rect = Rect::from_center_size(area.center(), size);
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(200).gamma_multiply(opacity));
+        let at = rect.center() - text.size() / 2.0;
+        painter.galley_with_override_text_color(at, text, Color32::WHITE.gamma_multiply(opacity));
+        true
+    }
 }
 
 fn selection_box(painter: &egui::Painter, rect: Rect) {

@@ -91,7 +91,7 @@ show = "full name in small text, and shortcut or value"
 [[region]]
 id = "playfield"
 dock = "fill"
-items = ["background", "grid", "objects"]
+items = ["background", "grid", "objects", "banner across the middle for a moment after saving"]
 
 # Kept from V1: Esc does one thing at a time, in the order of docs/KEYBINDINGS.md.
 

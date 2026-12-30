@@ -43,6 +43,8 @@ be looked at later. The ones most worth a look come first.
   get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be clicked, and
   spinners are left out.
 - Objects fade in from nothing and out to nothing. Before, they appeared and vanished at 15%.
+- The banner after saving is there for 1 second and then fades out in 0.4 seconds. If saving failed or something is
+  worth knowing, it says so and stays for 4 seconds. Clicks go through it.
 - The grid is always visible, as the user asked. `T` only turns snapping to it on and off.
 - The percentage of the song is only in the tooltip of the time.
 - The wheel over any window or open menu never moves the song, even if there is nothing to scroll in it.

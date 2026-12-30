@@ -2168,3 +2168,30 @@ fn selected_objects_are_outlined_at_any_time() {
     w.editor().time = 1000.0;
     assert_eq!(rings(&mut w), 2, "visible ones have their own outline");
 }
+
+#[test]
+fn saving_shows_a_banner_for_a_moment() {
+    let dir = temporary("banner");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("map.osu");
+    std::fs::write(&file, MAP).unwrap();
+    let mut w = Window::new();
+    w.load(&file);
+    assert!(!w.has_text("Beatmap saved"));
+    w.key(Modifiers::CTRL, Key::S);
+    let at = w.text_position("Beatmap saved");
+    assert!(at.distance(w.app.playfield_area.center()) < 2.0);
+    // It is not in the way.
+    w.editor().time = 3000.0;
+    w.key(NONE, Key::Num2);
+    let before = w.lines().len();
+    w.click(256, 192, LEFT);
+    assert_eq!(w.lines().len(), before + 1);
+    w.time += 1.2;
+    assert!(w.has_text("Beatmap saved"), "fading");
+    w.time += 1.0;
+    w.frame(vec![]);
+    assert!(!w.has_text("Beatmap saved"));
+    assert!(w.app.banner.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
