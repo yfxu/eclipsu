@@ -2053,6 +2053,8 @@ fn the_open_dialog_works_with_the_keyboard() {
     // A permanent tab stays.
     w.app.tabs.list[tabs - 1].preview = false;
     w.key(Modifiers::CTRL, Key::O);
+    w.frame(vec![]);
+    w.key(NONE, Key::Tab);
     w.frame(vec![Event::Text("c.o".into())]);
     w.frame(vec![]);
     w.key(NONE, Key::Enter);
@@ -2196,63 +2198,81 @@ fn saving_shows_a_banner_for_a_moment() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The folder that the open dialog shows.
+fn open_folder(w: &Window) -> &Path {
+    let Dialog::Open(dialog) = &w.app.dialog else { panic!("not open") };
+    dialog.folder()
+}
+
 #[test]
-fn tab_and_arrows_move_the_same_mark_in_the_open_dialog() {
-    let dir = temporary("open-tab");
-    std::fs::create_dir_all(&dir).unwrap();
-    for name in ["a.osu", "b.osu", "c.osu", "d.osu"] {
+fn the_open_dialog_has_two_sections() {
+    let dir = temporary("open-sections");
+    for folder in ["one", "two", "two/inner"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    for name in ["two/a.osu", "two/b.osu"] {
         std::fs::write(dir.join(name), MAP).unwrap();
     }
     let mut w = Window::new();
     let ctx = w.ctx.clone();
-    w.app.open_file(&dir.join("a.osu"), false, &ctx);
+    w.app.open_file(&dir.join("two/a.osu"), false, &ctx);
+    let keys = |w: &mut Window, keys: &[Key]| {
+        for key in keys {
+            w.key(NONE, *key);
+            w.frame(vec![]);
+        }
+    };
     w.key(Modifiers::CTRL, Key::O);
     w.frame(vec![]);
-    let focus = ctx.memory(|m| m.focused());
-    assert!(focus.is_some());
-    for (modifiers, key) in [
-        (NONE, Key::Tab),
-        (NONE, Key::ArrowDown),
-        (NONE, Key::Tab),
-        (Modifiers::SHIFT, Key::Tab),
-        (NONE, Key::ArrowUp),
-        (NONE, Key::Tab),
-    ] {
-        w.key(modifiers, key);
-        w.frame(vec![]);
-        assert_eq!(ctx.memory(|m| m.focused()), focus, "{key:?} leaves the filter");
-    }
-    w.key(NONE, Key::Enter);
-    assert_eq!(w.editor().path(), dir.join("c.osu"));
+    let list = ctx.memory(|m| m.focused());
+    // Right does nothing on a file.
+    keys(&mut w, &[Key::ArrowRight]);
+    assert_eq!(open_folder(&w), dir.join("two"));
+    // Going out marks the folder that it came from, so going in returns to it.
+    keys(&mut w, &[Key::ArrowLeft]);
+    assert_eq!(open_folder(&w), dir);
+    keys(&mut w, &[Key::ArrowRight]);
+    assert_eq!(open_folder(&w), dir.join("two"));
+    keys(&mut w, &[Key::ArrowLeft, Key::ArrowUp, Key::ArrowRight]);
+    assert_eq!(open_folder(&w), dir.join("one"));
+    keys(&mut w, &[Key::ArrowLeft]);
+    assert_eq!(ctx.memory(|m| m.focused()), list);
 
-    // Typing still filters after Tab.
-    w.key(Modifiers::CTRL, Key::O);
+    // In the search, the arrows move the cursor: "tw" becomes "two" after Left and Right.
+    keys(&mut w, &[Key::Tab]);
+    let search = ctx.memory(|m| m.focused());
+    assert_ne!(search, list);
+    w.frame(vec![Event::Text("wo".into())]);
+    keys(&mut w, &[Key::ArrowLeft, Key::ArrowLeft]);
+    w.frame(vec![Event::Text("t".into())]);
+    keys(&mut w, &[Key::ArrowDown, Key::ArrowUp, Key::ArrowRight]);
+    assert_eq!(open_folder(&w), dir, "the arrows do not leave the folder");
+    assert_eq!(ctx.memory(|m| m.focused()), search);
+    assert!(w.has_text("two/") && !w.has_text("one/"));
+    // Shift+Tab switches too, and what was typed stays.
+    w.key(Modifiers::SHIFT, Key::Tab);
     w.frame(vec![]);
-    w.key(NONE, Key::Tab);
-    w.frame(vec![Event::Text("b.o".into())]);
-    w.frame(vec![]);
-    w.key(NONE, Key::Enter);
-    assert_eq!(w.editor().path(), dir.join("b.osu"));
+    assert_eq!(ctx.memory(|m| m.focused()), list);
+    assert!(!w.has_text("one/"));
+    keys(&mut w, &[Key::Tab, Key::Enter]);
+    assert_eq!(open_folder(&w), dir.join("two"));
+    assert_eq!(ctx.memory(|m| m.focused()), list, "then the arrows choose a file");
+    keys(&mut w, &[Key::ArrowDown, Key::ArrowDown, Key::Enter]);
+    assert_eq!(w.editor().path(), dir.join("two/b.osu"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
-fn ctrl_l_opens_the_songs_folder() {
-    let dir = temporary("open-songs");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("a.osu"), MAP).unwrap();
+fn ctrl_k_searches_the_songs_folder() {
     let mut w = Window::new();
-    let ctx = w.ctx.clone();
-    w.app.open_file(&dir.join("a.osu"), false, &ctx);
-    for (key, folder) in [(Key::O, dir.clone()), (Key::L, songs_folder())] {
-        w.key(Modifiers::CTRL, key);
-        let Dialog::Open(dialog) = &w.app.dialog else { panic!("{key:?} opens nothing") };
-        assert_eq!(dialog.folder(), folder);
-        w.key(NONE, Key::Escape);
-        assert!(matches!(w.app.dialog, Dialog::None));
-    }
-    // Without Ctrl it is still for the notes.
-    w.key(NONE, Key::L);
+    w.key(Modifiers::CTRL, Key::L);
     assert!(matches!(w.app.dialog, Dialog::None));
-    std::fs::remove_dir_all(&dir).unwrap();
+    w.key(Modifiers::CTRL, Key::K);
+    w.frame(vec![]);
+    assert_eq!(open_folder(&w), songs_folder());
+    w.frame(vec![Event::Text("no such song".into())]);
+    w.frame(vec![]);
+    assert!(w.has_text("no such song"));
+    w.key(NONE, Key::Escape);
+    assert!(matches!(w.app.dialog, Dialog::None));
 }

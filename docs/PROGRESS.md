@@ -31,7 +31,7 @@ These were never part of V2:
 
 1. Commands to resnap all notes, move all notes in time, and recalculate slider lengths.
 2. Follow points, snaking sliders and hit animations.
-3. Reverting to the saved map (`Ctrl+L` in stable, but taken here) and `Ctrl+N` (clear all notes).
+3. `Ctrl+L` (revert to saved) and `Ctrl+N` (clear all notes).
 4. The points below.
 
 ## Open points

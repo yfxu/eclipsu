@@ -13,13 +13,21 @@ pub enum Kind {
     Image,
 }
 
+/// The two parts of the dialog. Tab switches between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Search,
+    List,
+}
+
 pub struct OpenDialog {
     pub kind: Kind,
+    /// The one that gets the keys.
+    section: Section,
     folder: PathBuf,
     filter: String,
     entries: Vec<Entry>,
-    /// The marked one among those that are shown. The arrow keys and Tab move it, and Enter opens it.
-    /// The keyboard focus stays in the filter, so that nothing else can look chosen.
+    /// The marked one among those that are shown. Enter opens it, from both sections.
     marked: usize,
     /// Whether the marked one has to be scrolled into view.
     reveal: bool,
@@ -54,6 +62,36 @@ pub fn is_image(path: &Path) -> bool {
     path.extension().is_some_and(|e| ["jpg", "jpeg", "png"].iter().any(|s| e.eq_ignore_ascii_case(s)))
 }
 
+/// What the pressed keys do in the dialog.
+struct Keys {
+    up: usize,
+    down: usize,
+    /// Leaves the folder.
+    out: bool,
+    /// Goes into the marked folder.
+    into: bool,
+    open: bool,
+}
+
+impl Keys {
+    /// The search keeps all keys of a text field.
+    fn take(input: &mut egui::InputState, section: &mut Section) -> Self {
+        use egui::{Key, Modifiers};
+        let tabs = input.count_and_consume_key(Modifiers::SHIFT, Key::Tab)
+            + input.count_and_consume_key(Modifiers::NONE, Key::Tab);
+        if tabs % 2 == 1 {
+            *section = if *section == Section::List { Section::Search } else { Section::List };
+        }
+        let in_list = *section == Section::List;
+        let mut count = |key| if in_list { input.count_and_consume_key(Modifiers::NONE, key) } else { 0 };
+        let (up, down) = (count(Key::ArrowUp), count(Key::ArrowDown));
+        let out = count(Key::ArrowLeft) + count(Key::Backspace) > 0;
+        let into = count(Key::ArrowRight) > 0;
+        let open = input.count_and_consume_key(Modifiers::NONE, Key::Enter) > 0;
+        Self { up, down, out, into, open }
+    }
+}
+
 impl OpenDialog {
     /// Starts in the folder of the open map, or in the songs folder.
     pub fn new(current: Option<&Path>) -> Self {
@@ -65,9 +103,10 @@ impl OpenDialog {
         dialog
     }
 
-    /// Starts in the songs folder, with the folder of the open map marked.
+    /// Searches the songs folder. The folder of the open map is marked at first.
     pub fn in_songs(current: Option<&Path>) -> Self {
         let mut dialog = Self::at(Kind::Beatmap, songs_folder());
+        dialog.section = Section::Search;
         if let Some(folder) = current.and_then(Path::parent) {
             dialog.mark(folder);
         }
@@ -93,8 +132,16 @@ impl OpenDialog {
     }
 
     fn at(kind: Kind, folder: PathBuf) -> Self {
-        let (filter, entries) = (String::new(), vec![]);
-        let mut dialog = Self { kind, folder, filter, entries, marked: 0, reveal: true, error: None };
+        let mut dialog = Self {
+            kind,
+            section: Section::List,
+            folder,
+            filter: String::new(),
+            entries: vec![],
+            marked: 0,
+            reveal: true,
+            error: None,
+        };
         dialog.refresh();
         dialog
     }
@@ -158,32 +205,30 @@ impl OpenDialog {
             }
             ui.add(egui::Label::new(self.folder.to_string_lossy()).truncate());
         });
-        // Before the text field, which would use them to move its cursor.
-        let is_empty = self.filter.is_empty();
-        let (up, down, open, back) = ui.input_mut(|i| {
-            // First, because the one without Shift would match it too.
-            let back_tab = i.count_and_consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
-            let mut count = |key| i.count_and_consume_key(egui::Modifiers::NONE, key);
-            let up = count(egui::Key::ArrowUp) + back_tab;
-            let down = count(egui::Key::ArrowDown) + count(egui::Key::Tab);
-            let open = count(egui::Key::Enter) > 0;
-            (up, down, open, is_empty && count(egui::Key::Backspace) > 0)
-        });
-        if back {
+        // Before the text field, which would use some of them.
+        let keys = ui.input_mut(|i| Keys::take(i, &mut self.section));
+        if keys.out {
             enter = self.folder.parent().map(Path::to_path_buf);
+        }
+        let (search_id, list_id) = (ui.scope_id().with("search"), ui.scope_id().with("list"));
+        let focus = if self.section == Section::Search { search_id } else { list_id };
+        // Nothing else in the dialog can have it, so that it is always clear where the keys go.
+        if !ui.memory(|m| m.has_focus(focus)) {
+            ui.memory_mut(|m| m.request_focus(focus));
         }
         let filter = ui.add(
             egui::TextEdit::singleline(&mut self.filter)
-                .hint_text("Filter")
+                .id(search_id)
+                .hint_text("Search")
                 .desired_width(f32::INFINITY)
-                // Tab does not leave it.
+                // Tab is handled above.
                 .lock_focus(true),
         );
+        if filter.is_pointer_button_down_on() {
+            self.section = Section::Search;
+        }
         if filter.changed() {
             (self.marked, self.reveal) = (0, true);
-        }
-        if !filter.has_focus() {
-            filter.request_focus();
         }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -199,16 +244,30 @@ impl OpenDialog {
             });
         }
         let last = shown.len().saturating_sub(1);
-        self.reveal |= up + down > 0;
-        self.marked = (self.marked + down).min(last).saturating_sub(up);
-        if let Some(entry) = shown.get(self.marked).filter(|_| open) {
+        self.reveal |= keys.up + keys.down > 0;
+        self.marked = (self.marked + keys.down).min(last).saturating_sub(keys.up);
+        if let Some(entry) = shown.get(self.marked).filter(|e| keys.open || keys.into && e.is_folder) {
             let target = Some(entry.path.clone());
-            if entry.is_folder { enter = target } else { chosen = target }
+            if entry.is_folder {
+                enter = target
+            } else {
+                chosen = target
+            }
+            // After a search, the arrow keys choose among what is in the folder.
+            self.section = Section::List;
         }
         let (marked, reveal) = (self.marked, std::mem::take(&mut self.reveal));
-        let height = (ui.ctx().content_rect().height() * 0.6).max(120.0);
+        let height = (ui.ctx().content_rect().height() * 0.6).max(120.0).min(ui.available_height());
         let row = ui.text_style_height(&egui::TextStyle::Button);
-        egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show_rows(
+        let area = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+        // It has the focus of the whole list. The rows are in front of it.
+        if ui.interact(area, list_id, egui::Sense::click()).clicked() {
+            self.section = Section::List;
+        }
+        let all =
+            egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false };
+        ui.memory_mut(|m| m.set_focus_lock_filter(list_id, all));
+        let list = egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show_rows(
             ui,
             row,
             shown.len(),
@@ -225,11 +284,20 @@ impl OpenDialog {
                     if ui.add(egui::Button::selectable(rows.start + i == marked, label).truncate()).clicked()
                     {
                         let target = Some(entry.path.clone());
-                        if entry.is_folder { enter = target } else { chosen = target }
+                        if entry.is_folder {
+                            enter = target
+                        } else {
+                            chosen = target
+                        }
+                        self.section = Section::List;
                     }
                 }
             },
         );
+        if self.section == Section::List {
+            let stroke = ui.visuals().selection.stroke;
+            ui.painter().rect_stroke(list.inner_rect.expand(2.0), 4.0, stroke, egui::StrokeKind::Outside);
+        }
         if let Some(folder) = enter {
             self.enter(folder);
         }

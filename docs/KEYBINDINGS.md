@@ -10,7 +10,7 @@ They are defined in `src/input.rs`.
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
-| `Ctrl+L` | Open, starting in the songs folder instead of the open map's |
+| `Ctrl+K` | Search the songs folder. It is the same dialog as with `Ctrl+O` |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
 | `Ctrl+Shift+E` | Show or hide the explorer |
@@ -70,10 +70,12 @@ Editing a map in the preview tab keeps the tab.
 
 | Keys | Action |
 | :-- | :-- |
-| `Up` / `Down`, `Shift+Tab` / `Tab` | Mark another file or folder. The open map is marked at first |
+| `Tab` | Switch between the search and the list. `Ctrl+O` starts in the list, `Ctrl+K` in the search |
+| `Up` / `Down` in the list | Mark another file or folder. The open map is marked at first |
+| `Left` or `Backspace` in the list | Leave the folder. It is marked in the one above |
+| `Right` in the list | Go into the marked folder |
 | `Enter` | Open what is marked. A map replaces the active tab if that is the preview tab |
-| `Backspace` with an empty filter | Go to the folder above |
-| Letters | Filter the list |
+| Letters in the search | Filter the list. The arrow keys move the text cursor |
 
 ### Distance snap
 
@@ -175,7 +177,6 @@ and the timeline selects single ones. Wheel down seeks forward, `Up` goes to the
   clears the selection, in this order. Each press does one of them.
 - **`Ctrl+D`.** The wiki says "1 measure after last selected object", but stable was seen to add one more tick.
   Whether it counts from the start or the end of that object is unknown. Here it is the end.
-- **`Ctrl+L`** reverts to the saved map in stable. Here it opens the songs folder, as the user asked.
 - **`Ctrl+Up` / `Ctrl+Down`** change the speed in stable and also nudge the selection. Here the selection wins.
 
 ## Not implemented yet
@@ -183,4 +184,4 @@ and the timeline selects single ones. Wheel down seeks forward, `Up` goes to the
 | Shortcut | Phase |
 | :-- | :-- |
 | `F3` (timing tab) | 6 |
-| `Ctrl+N`, double click | 6 |
+| `Ctrl+L`, `Ctrl+N`, double click | 6 |
