@@ -155,10 +155,10 @@ impl Editor {
     /// The edges of the active slider that are at a playfield position.
     pub fn edges_at(&self, at: Vec2) -> Option<Edges> {
         let (o, d) = self.active_slider()?;
-        let at = at - Vec2::new(d.stack_offset, d.stack_offset);
+        let at = at - d.shown_offset;
         let to_head = at.distance(Vec2::from(o.pos));
         let to_tail = at.distance(d.path.as_ref()?.end());
-        if to_head.min(to_tail) > self.difficulty.radius() {
+        if to_head.min(to_tail) > self.shown.radius() {
             return None;
         }
         let edges = if to_tail < to_head { Edges::AtTail } else { Edges::AtHead };

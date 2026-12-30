@@ -291,13 +291,13 @@ impl Skin {
     }
 
     /// Draws a spinner. `scale` is in points per osu! pixel, `left` is how much of the time is
-    /// left, and `time` the milliseconds since the start. Returns `false` if the skin has none.
+    /// left, or `None` to not show it, and `time` the milliseconds since the start. Returns `false` if the skin has none.
     pub fn paint_spinner(
         &self,
         painter: &Painter,
         at: Pos2,
         scale: f32,
-        left: f32,
+        left: Option<f32>,
         time: f32,
         opacity: f32,
     ) -> bool {
@@ -325,9 +325,11 @@ impl Skin {
         for (part, speed) in &parts {
             part.paint(painter, at, scale * size, angle * speed, white);
         }
-        let approach = look("spinner-approachcircle");
-        let tint = colour(self.ini.spinner).gamma_multiply(opacity);
-        approach.paint(painter, at, scale * SPINNER_SCALE * (0.1 + 1.76 * left), 0.0, tint);
+        if let Some(left) = left {
+            let approach = look("spinner-approachcircle");
+            let tint = colour(self.ini.spinner).gamma_multiply(opacity);
+            approach.paint(painter, at, scale * SPINNER_SCALE * (0.1 + 1.76 * left), 0.0, tint);
+        }
         true
     }
 }

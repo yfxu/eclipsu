@@ -10,6 +10,7 @@ mod distance;
 mod file;
 mod generate;
 mod hitsounds;
+mod mods;
 mod new_map;
 mod placement;
 mod points;
@@ -25,6 +26,7 @@ pub use distance::{SPACING_RANGE, is_outside};
 pub use file::{SaveError, Saved, find_file, safe_name, write_safely};
 pub use generate::{Generate, NewCircle};
 pub use hitsounds::{Addition, Edges, Hitsound, Part};
+pub use mods::{Mod, Mods};
 pub use new_map::{NewMap, is_romanised};
 pub use placement::curve_for;
 pub use points::{BPM_RANGE, ObjectOptions, PointChange, TimingDraft, VELOCITY_RANGE, VOLUME_RANGE};
@@ -61,6 +63,8 @@ pub struct Derived {
     pub combo: Combo,
     /// Stack offset in osu! pixels, applied to both axes.
     pub stack_offset: f32,
+    /// How far the object is seen from its place. The same offset, but with mods.
+    pub shown_offset: Vec2,
     pub end_time: f64,
     pub path: Option<Arc<SliderPath>>,
 }
@@ -84,6 +88,10 @@ pub struct Editor {
     /// Changes with every edit.
     revision: u64,
     difficulty: Difficulty,
+    /// Only for what is seen on the playfield.
+    mods: Mods,
+    /// The difficulty with these mods.
+    shown: Difficulty,
     colours: Vec<Rgb>,
     /// Whether the map chooses its combo colours.
     has_own_colours: bool,
@@ -121,6 +129,8 @@ impl Editor {
         let time = map.objects.first().map_or(0.0, |o| f64::from(o.time));
         let mut editor = Self {
             difficulty: map.difficulty(),
+            mods: Mods::default(),
+            shown: map.difficulty(),
             colours: map.combo_colours(),
             has_own_colours: map.custom_colours().is_some(),
             skin_colours: vec![],
@@ -228,12 +238,28 @@ impl Editor {
             let start = f64::from(o.time);
             let tail = if returns { head } else { path_end };
             bodies.push(Body { start, end: end_time, head, tail, path_end });
-            self.derived.push(Derived { id: o.id, combo, stack_offset: 0.0, end_time, path });
+            self.derived.push(Derived {
+                id: o.id,
+                combo,
+                stack_offset: 0.0,
+                shown_offset: Vec2::default(),
+                end_time,
+                path,
+            });
         }
-        let window = self.difficulty.preempt() * f64::from(map.stack_leniency());
-        let heights = stacking::stack_heights(&map.objects, &bodies, window, map.version);
-        for (d, height) in self.derived.iter_mut().zip(heights) {
-            d.stack_offset = height as f32 * self.difficulty.scale() * -6.4;
+        let offsets = |difficulty: &Difficulty| -> Vec<f32> {
+            let window = difficulty.preempt() * f64::from(map.stack_leniency());
+            let heights = stacking::stack_heights(&map.objects, &bodies, window, map.version);
+            heights.into_iter().map(|h| h as f32 * difficulty.scale() * -6.4).collect()
+        };
+        self.shown = self.mods.apply(self.difficulty);
+        let own = offsets(&self.difficulty);
+        let shown = if self.shown == self.difficulty { own.clone() } else { offsets(&self.shown) };
+        // On the screen, stacks always lean up and to the left.
+        let down = if self.mods.hard_rock { -1.0 } else { 1.0 };
+        for (d, (own, shown)) in self.derived.iter_mut().zip(own.into_iter().zip(shown)) {
+            d.stack_offset = own;
+            d.shown_offset = Vec2::new(shown, shown * down);
         }
     }
 
@@ -263,10 +289,11 @@ impl Editor {
 
     // --- Visibility and picking ---
 
-    /// Opacity of an object at the current time, or `None` when it is not shown.
+    /// Opacity of an object at the current time, or `None` when it is not shown. Leaves out
+    /// Hidden, with which objects could not be edited at their own time.
     pub fn opacity(&self, o: &HitObject, d: &Derived) -> Option<f32> {
         const FADE_IN: f64 = 400.0;
-        let appears = f64::from(o.time) - self.difficulty.preempt();
+        let appears = f64::from(o.time) - self.shown.preempt();
         // Object times are cut to whole milliseconds, so the beat tick of an object can
         // be up to 1 ms later. The object has to be visible there without any fade.
         let since_end = (self.time - d.end_time - 1.0).max(0.0);
@@ -280,12 +307,12 @@ impl Editor {
 
     /// The topmost visible object at a playfield position.
     pub fn pick(&self, at: Vec2) -> Option<ObjectId> {
-        let radius = self.difficulty.radius();
+        let radius = self.shown.radius();
         // Earlier objects are drawn on top, so the first match is the topmost.
         self.objects()
             .filter(|(o, d)| self.opacity(o, d).is_some())
             .find(|(o, d)| {
-                let p = at - Vec2::new(d.stack_offset, d.stack_offset);
+                let p = at - d.shown_offset;
                 match &d.path {
                     Some(path) => path.distance_to(p) <= radius,
                     None => p.distance(Vec2::from(o.pos)) <= radius,
@@ -330,7 +357,7 @@ impl Editor {
             .objects()
             .filter(|(o, d)| self.opacity(o, d).is_some())
             .filter(|(o, d)| {
-                let p = Vec2::from(o.pos) + Vec2::new(d.stack_offset, d.stack_offset);
+                let p = Vec2::from(o.pos) + d.shown_offset;
                 (min.x..=max.x).contains(&p.x) && (min.y..=max.y).contains(&p.y)
             })
             .map(|(o, _)| o.id)
@@ -626,7 +653,7 @@ impl Editor {
         let shown = self.objects().filter(|(o, d)| !o.is_spinner() && self.opacity(o, d).is_some());
         shown.flat_map(|(o, d)| {
             let end = d.path.as_ref().map(|p| p.end());
-            let offset = Vec2::new(d.stack_offset, d.stack_offset);
+            let offset = d.shown_offset;
             [Some(Vec2::from(o.pos)), end].into_iter().flatten().map(move |p| (o, p, p + offset))
         })
     }

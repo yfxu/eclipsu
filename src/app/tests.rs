@@ -419,6 +419,40 @@ fn combo_colours_are_chosen_beside_the_playfield() {
 }
 
 #[test]
+fn hard_rock_turns_the_playfield_over_but_not_the_map() {
+    let mut w = Window::new();
+    let before = w.lines();
+    let click = |w: &mut Window, name: &str| {
+        let at = w.text_position(name);
+        w.button(at, LEFT, true);
+        w.button(at, LEFT, false);
+        w.frame(vec![]);
+    };
+    click(&mut w, "HR");
+    assert!(w.editor().is_flipped());
+    assert_eq!(w.lines(), before);
+    // These places are on the screen, so 100 from the top is 100 from the bottom of the map.
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Num2);
+    w.click(100, 100, LEFT);
+    assert_eq!(w.lines()[2], "100,284,2000,1,0,0:0:0:0:");
+    w.key(NONE, Key::Num1);
+    w.drag_field((100, 100), (100, 60));
+    assert_eq!(w.lines()[2], "100,324,2000,1,0,0:0:0:0:");
+    w.key(Modifiers::CTRL, Key::ArrowUp);
+    assert_eq!(w.lines()[2], "100,325,2000,1,0,0:0:0:0:");
+    // Easy replaces it, and the circle is where the file says.
+    click(&mut w, "EZ");
+    click(&mut w, "HD");
+    let mods = w.editor().mods();
+    assert!(mods.easy && mods.hidden && !mods.hard_rock);
+    w.key(NONE, Key::Escape);
+    w.click(100, 325, LEFT);
+    assert_eq!(w.editor().selection().len(), 1, "also with Hidden, which does not show it now");
+    assert_eq!(w.lines()[2], "100,325,2000,1,0,0:0:0:0:");
+}
+
+#[test]
 fn the_timeline_has_no_empty_edges() {
     let mut w = Window::new();
     w.frame(vec![]);

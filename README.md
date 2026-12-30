@@ -29,6 +29,7 @@ Version 2 works more like an IDE:
 - Objects that are pasted into a map with another timing keep their beats.
 - The playfield can look like one of your osu! skins.
 - The window can be dark or light.
+- The playfield can be shown as with Easy, Hard Rock or Hidden, also while editing.
 - Clicked `osu://edit` timestamps jump in the open map, if this is turned on in the settings.
 
 **Settings** in the menu bar holds settings that stable does not have, in sections. They are saved in

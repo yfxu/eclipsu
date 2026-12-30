@@ -42,6 +42,8 @@ impl Editor {
             Transform::Rotate { degrees, origin } => {
                 // Quarter turns have to be exact, or halves would round either way.
                 let exact = |v: f64| if (v - v.round()).abs() < 1e-12 { v.round() } else { v };
+                // Clockwise on the screen is the other way in a map that is shown upside down.
+                let degrees = if self.is_flipped() { -degrees } else { degrees };
                 let (sin, cos) = degrees.to_radians().sin_cos();
                 (origin, [exact(cos), -exact(sin), exact(sin), exact(cos)])
             }

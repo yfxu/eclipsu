@@ -3,7 +3,7 @@
 use crate::input::{Action, FAST, Tool, quarter_turn};
 use crate::ui::{generate_window, transform_window};
 use egui::{Key, Modifiers};
-use osu_core::editor::{Addition, GRID_SIZES, Part, SampleSet, Transform};
+use osu_core::editor::{Addition, GRID_SIZES, Mod, Part, SampleSet, Transform};
 use std::sync::LazyLock;
 
 /// A key with the modifiers that are held.
@@ -249,6 +249,9 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 ("previous_point", "Previous timing point", A::SeekTimingPoint(-1), "Down"),
                 ("faster", "Playback speed +5%", A::ChangeSpeed(5), "Ctrl+Shift+Up"),
                 ("slower", "Playback speed -5%", A::ChangeSpeed(-5), "Ctrl+Shift+Down"),
+                ("mod_easy", "Show with Easy", A::Mod(Mod::Easy), ""),
+                ("mod_hard_rock", "Show with Hard Rock", A::Mod(Mod::HardRock), ""),
+                ("mod_hidden", "Show with Hidden", A::Mod(Mod::Hidden), ""),
                 ("louder", "Volume +5%", A::ChangeVolume(5), "Alt+Up"),
                 ("quieter", "Volume -5%", A::ChangeVolume(-5), "Alt+Down"),
             ],

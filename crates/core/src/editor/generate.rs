@@ -104,6 +104,8 @@ impl Editor {
         let corners = corners.clamp(2, MAX_CIRCLES);
         let turn = std::f64::consts::TAU / f64::from(corners);
         let radius = tick * spacing / 2.0 / (turn / 2.0).sin();
+        // The first one is at the top of the screen.
+        let up = if self.is_flipped() { 1.0 } else { -1.0 };
         let mut time = start;
         let mut circles = vec![];
         for i in 0..corners {
@@ -112,7 +114,7 @@ impl Editor {
                 (f64::from(centre) / 2.0 + v * radius).round().clamp(f64::from(-FAR), f64::from(FAR))
             };
             circles.push(NewCircle {
-                pos: Point::new(axis(PLAYFIELD.x, sin) as i32, axis(PLAYFIELD.y, -cos) as i32),
+                pos: Point::new(axis(PLAYFIELD.x, sin) as i32, axis(PLAYFIELD.y, up * cos) as i32),
                 time: timing::to_object_time(time),
                 hitsound: self.next_hitsound,
                 sample: SampleInfo::default(),

@@ -174,8 +174,8 @@ pub struct Body {
     pub alpha: f32,
     /// Screen position of the playfield origin, in points.
     pub origin: egui::Pos2,
-    /// Points per osu! pixel.
-    pub scale: f32,
+    /// Points per osu! pixel. Negative for an axis that is turned over.
+    pub scale: egui::Vec2,
     pub glass: Option<Blur>,
     /// How bright glass shows what is behind it. 1 is normal.
     pub brightness: f32,
@@ -323,7 +323,7 @@ impl Inner {
         };
         let glass = copy.and_then(|c| Some((c, &self.glass.as_ref()?.look)));
 
-        let scale = [2.0 * body.scale / area.width(), -2.0 * body.scale / area.height()];
+        let scale = [2.0 * body.scale.x / area.width(), -2.0 * body.scale.y / area.height()];
         let offset = [
             2.0 * (body.origin.x - area.left()) / area.width() - 1.0,
             1.0 - 2.0 * (body.origin.y - area.top()) / area.height(),
@@ -377,21 +377,22 @@ impl Inner {
 /// The part of the screen that a body covers and its blur reads.
 fn part_behind(
     [least, most]: [Vec2; 2],
-    (origin, scale): (egui::Pos2, f32),
+    (origin, scale): (egui::Pos2, egui::Vec2),
     area: Rect,
     pixels_per_point: f32,
     blur: f32,
 ) -> Part {
     // The blur reads up to 2.5 times its strength. The rest is for rounding.
     let margin = blur * 2.5 + 4.0;
-    let x = |v: f32| origin.x + v * scale - area.left();
-    let y = |v: f32| area.bottom() - (origin.y + v * scale);
+    let x = |v: f32| origin.x + v * scale.x - area.left();
+    let y = |v: f32| area.bottom() - (origin.y + v * scale.y);
+    let (bottom, top) = (y(least.y).min(y(most.y)), y(least.y).max(y(most.y)));
     let pixels = |v: f32| (v * pixels_per_point).round() as i32;
     Part {
         left: pixels(x(least.x) - margin),
-        bottom: pixels(y(most.y) - margin),
+        bottom: pixels(bottom - margin),
         right: pixels(x(most.x) + margin),
-        top: pixels(y(least.y) + margin),
+        top: pixels(top + margin),
     }
 }
 
@@ -495,8 +496,12 @@ mod tests {
         assert_eq!(bounds, [Vec2::new(90.0, 40.0), Vec2::new(210.0, 90.0)]);
         let area = Rect::from_min_max(egui::pos2(10.0, 10.0), egui::pos2(810.0, 610.0));
         // 14 points of margin, two pixels for each point, and up from the lower end.
-        let part = part_behind(bounds, (egui::pos2(30.0, 20.0), 2.0), area, 2.0, 4.0);
+        let part = part_behind(bounds, (egui::pos2(30.0, 20.0), egui::vec2(2.0, 2.0)), area, 2.0, 4.0);
         assert_eq!((part.left, part.right), (2 * (200 - 14), 2 * (440 + 14)));
         assert_eq!((part.bottom, part.top), (2 * (410 - 14), 2 * (510 + 14)));
+        // Upside down, from 180 points above the origin to 80 points above it.
+        let flipped = (egui::pos2(30.0, 420.0), egui::vec2(2.0, -2.0));
+        let part = part_behind(bounds, flipped, area, 2.0, 4.0);
+        assert_eq!((part.bottom, part.top), (2 * (270 - 14), 2 * (370 + 14)));
     }
 }

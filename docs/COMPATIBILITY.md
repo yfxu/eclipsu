@@ -121,6 +121,9 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Every save is kept in the version history, in `~/.local/share/osu-stable-editor/history`.
 - Clicked `osu://edit` links can go to this editor instead of osu!. This is off by default.
 - `Shift` + click selects a range of objects.
+- The playfield can be shown with Easy, Hard Rock and Hidden. Sizes, times and the flip are those of the osu! wiki, and
+  the fading of Hidden is that of osu!(lazer). Hidden has no approach circles, not even on the first object. Stacks are
+  computed again. HP and OD are left out, because nothing shows them. AiMod and breaks always use the map's own values.
 - A slider that is reversed alone keeps its hitsounds at their times. The settings can turn this off.
 - Combo colours are chosen with the dots under **New combo**, and not in a menu. A colour goes to the whole combo of a
   selected object, which starts no new combo there. Later combos shift, as confirmed by a stable user.

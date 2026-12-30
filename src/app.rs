@@ -36,8 +36,9 @@ use osu_audio::Player;
 use osu_core::beatmap::path::{SliderPath, Vec2};
 use osu_core::beatmap::{HitObject, ObjectId, Point, timing};
 use osu_core::editor::{
-    Addition, Break, Copied, DIVISORS, Edges, Editor, GRID_SIZES, Generate, NewMap, Part, Previews,
-    SPACING_RANGE, SampleSet, SaveError, Saved, Timestamp, Transform, curve_for, is_outside, timestamp,
+    Addition, Break, Copied, DIVISORS, Edges, Editor, GRID_SIZES, Generate, Mod, Mods, NewMap, Part,
+    Previews, SPACING_RANGE, SampleSet, SaveError, Saved, Timestamp, Transform, curve_for, is_outside,
+    timestamp,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -173,6 +174,8 @@ pub struct App {
     quick: Option<status::Quick>,
     /// Playback speed in percent.
     speed: i32,
+    /// The mods that maps are shown with, in all tabs. Never saved.
+    mods: Mods,
     /// The editor's time as last set by the player. If it differs, something else
     /// moved the time and the player has to follow.
     heard: f64,
@@ -266,6 +269,7 @@ impl App {
             sounds_revision: None,
             quick: None,
             speed: 100,
+            mods: Mods::default(),
             heard: 0.0,
             next_frame: None,
             grid_snap: true,
@@ -625,6 +629,13 @@ impl App {
                 self.dialog = Dialog::Open(OpenDialog::package());
                 return;
             }
+            Action::Mod(which) => {
+                self.mods.toggle(*which);
+                // It started at a place that may be somewhere else now.
+                self.tab.drag = Drag::None;
+                ctx.request_repaint();
+                return;
+            }
             Action::Explorer => return self.toggle_explorer(),
             Action::SearchSongs => return self.search_songs(ctx),
             Action::AiMod => return self.toggle_panel(false),
@@ -690,6 +701,7 @@ impl App {
             | Action::Save
             | Action::SwitchTab(_)
             | Action::CloseTab
+            | Action::Mod(_)
             | Action::Explorer
             | Action::AiMod
             | Action::History
@@ -899,7 +911,8 @@ impl App {
                         self.set_speed(self.speed - y * 25);
                     }
                 } else if !self.locked {
-                    editor.move_selection(x, y);
+                    // Up is up on the screen.
+                    editor.move_selection(x, if self.mods.hard_rock { -y } else { y });
                 }
             }
             Action::TogglePlay => {
@@ -1143,7 +1156,8 @@ impl App {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.playfield_area = area;
         let Some(editor) = &mut self.tab.editor else { return };
-        let view = View::fit(area);
+        editor.set_mods(self.mods);
+        let view = View::fit(area).flipped(editor.is_flipped());
         let (pointer, modifiers) = ui.input(|i| (i.pointer.clone(), i.modifiers));
         let hover = response.contains_pointer().then(|| pointer.latest_pos()).flatten();
         let to_grid = self.grid_snap != modifiers.shift;

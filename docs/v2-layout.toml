@@ -62,7 +62,7 @@ id = "seek"
 dock = "bottom"
 size = 34
 items = ["time, a click copies it", "play", "seek bar"]
-right = ["speed, as a handle on a line", "speed in percent, a click types", "Volume"]
+right = ["mods to show the map with: EZ, HR, HD", "speed, as a handle on a line", "speed in percent, a click types", "Volume"]
 
 [[region]]
 id = "panel"

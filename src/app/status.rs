@@ -395,7 +395,7 @@ impl App {
         let message = layout_text(&self.notice.text, strong, area.width());
         if let Some(editor) = &self.tab.editor {
             let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|p| self.playfield_area.contains(*p));
-            let at = pointer.map(|p| View::fit(self.playfield_area).to_osu(p));
+            let at = pointer.map(|p| View::fit(self.playfield_area).flipped(self.mods.hard_rock).to_osu(p));
             let at = at.map_or(String::new(), |p| format!("{:.0}, {:.0}", p.x, p.y));
             let (selection, tint) = self.selection_text(editor);
             // A message is more important than the values.

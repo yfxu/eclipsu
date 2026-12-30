@@ -603,7 +603,7 @@ impl App {
 
     fn bottom(&mut self, ui: &mut egui::Ui) {
         let mut action = None;
-        let mut speed = self.speed;
+        let (mut speed, mods) = (self.speed, self.mods);
         let mut volume = Ok(false);
         let playing = self.is_playing();
         let keys = &self.settings.keys;
@@ -612,6 +612,16 @@ impl App {
         let (play, symbol) = if playing { ("Pause", Icon::Pause) } else { ("Play", Icon::Play) };
         let play_hint = keys.hint(play, &Action::TogglePlay);
         let volume_hint = keys.hint_all("Volume", &[Action::ChangeVolume(5), Action::ChangeVolume(-5)]);
+        // From right to left.
+        let mod_buttons = [
+            (Mod::Hidden, "HD", "Hidden: objects fade out before their time"),
+            (Mod::HardRock, "HR", "Hard Rock: CS x1.3, AR x1.4 and upside down"),
+            (Mod::Easy, "EZ", "Easy: half of CS and AR"),
+        ]
+        .map(|(which, name, hint)| {
+            let hint = keys.hint(hint, &Action::Mod(which));
+            (which, name, format!("{hint}\nOnly changes how maps are shown, not the file."))
+        });
         let Some(editor) = &mut self.tab.editor else { return };
         ui.horizontal_centered(|ui| {
             // Everything here has a constant width, so that the seek bar does not change its size.
@@ -642,6 +652,16 @@ impl App {
                 response.on_hover_text(volume_hint);
                 volume = shown.map_or(Ok(false), |s| s.inner);
                 speed = speed_bar::show(ui, speed, &speed_hint).unwrap_or(speed);
+                ui.add_space(2.0);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (which, name, hint) in mod_buttons {
+                    let text = RichText::new(name).size(11.5);
+                    let button = egui::Button::selectable(mods.has(which), text);
+                    if ui.add(button.min_size(egui::vec2(27.0, 22.0))).on_hover_text(hint).clicked() {
+                        action = Some(Action::Mod(which));
+                    }
+                }
+                ui.spacing_mut().item_spacing.x = 4.0;
                 ui.add_space(4.0);
                 self.seek_area = seek_bar::show(ui, editor);
             });

@@ -62,7 +62,7 @@ fn group(points: &[Point], index: usize) -> Range<usize> {
 
 /// The control point of an object that is the closest to a position, if it is within `reach`.
 fn point_at(o: &HitObject, d: &Derived, at: Vec2, reach: f32) -> Option<usize> {
-    let at = at - Vec2::new(d.stack_offset, d.stack_offset);
+    let at = at - d.shown_offset;
     let points = all_points(o);
     let distances = points.iter().map(|&p| at.distance(Vec2::from(p))).enumerate();
     let (i, distance) = distances.min_by(|(_, a), (_, b)| a.total_cmp(b))?;
@@ -100,8 +100,8 @@ impl Editor {
             return None;
         }
         let near = |points: &[Point]| {
-            let radius = self.difficulty.radius();
-            let (x, y) = (at.x - d.stack_offset, at.y - d.stack_offset);
+            let radius = self.shown.radius();
+            let (x, y) = (at.x - d.shown_offset.x, at.y - d.shown_offset.y);
             let within = |v: f32, all: &dyn Fn(&Point) -> i32| {
                 let (low, high) = (points.iter().map(all).min(), points.iter().map(all).max());
                 low.is_some_and(|l| v >= l as f32 - radius) && high.is_some_and(|h| v <= h as f32 + radius)
@@ -178,7 +178,7 @@ impl Editor {
     /// Returns its index.
     pub fn add_anchor(&mut self, at: Vec2, to_grid: bool) -> Option<usize> {
         let (o, d) = self.active_slider()?;
-        let at = at - Vec2::new(d.stack_offset, d.stack_offset);
+        let at = at - d.shown_offset;
         let points = all_points(o);
         let distance = |w: &[Point]| segment_distance(at, w[0].into(), w[1].into()).0;
         let (before, _) =

@@ -4,7 +4,7 @@
 use crate::keymap::{Keymap, Shortcut};
 use crate::ui::{generate_window, transform_window};
 use egui::{Event, Key, MouseWheelUnit};
-use osu_core::editor::{Addition, Origin, Part, SampleSet, Transform};
+use osu_core::editor::{Addition, Mod, Origin, Part, SampleSet, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -88,6 +88,8 @@ pub enum Action {
     /// Removes the bookmark nearest to the current time.
     RemoveBookmark,
     TogglePlay,
+    /// Shows the map as with one of the game's mods, or no longer.
+    Mod(Mod),
     PlayFromStart,
     /// Changes the playback speed, in percent.
     ChangeSpeed(i32),
@@ -195,6 +197,7 @@ fn may_repeat(action: &Action) -> bool {
             | AiMod
             | History
             | TogglePlay
+            | Mod(_)
             | NewCombo
             | Addition(_)
             | GridSnap

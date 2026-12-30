@@ -169,6 +169,16 @@ whole slider.
 
 These changes apply at once, as one undo step. They are refused while the timing window has staged changes.
 
+### Mods
+
+**EZ**, **HR** and **HD** beside the speed show the map as with Easy, Hard Rock and Hidden, during playback and while
+paused. They apply to all tabs, are off at every start, and never change the file. They have no keys at first, but can
+get some in **Settings → Keybinds**.
+
+The map can be edited meanwhile. Hard Rock shows it upside down, so everything goes the other way in the file: what is
+moved up on the screen moves down there. The position in the status bar is that of the file. With Hidden, objects can
+be clicked even when they have faded out.
+
 ### Playback speed
 
 Drag the handle beside the seek bar. It snaps to steps of 25%, with `Shift` to 5%. A double click goes back to 100%. A
