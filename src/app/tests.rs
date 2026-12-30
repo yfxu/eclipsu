@@ -2120,3 +2120,51 @@ fn the_word_in_breaks_moves_with_the_timeline() {
     assert!(before.len() > 2);
     assert!((before[1].x - after[1].x - 30.0).abs() < 1.0, "{before:?} {after:?}");
 }
+
+#[test]
+fn dragged_objects_snap_to_those_nearby() {
+    let mut w = Window::new();
+    w.editor().fade_out = 1000.0;
+    w.editor().time = 1200.0;
+    // To 7 pixels beside the first circle.
+    w.drag_field((200, 200), (106, 104));
+    assert!(w.lines()[1].starts_with("100,100,1200,"), "{:?}", w.lines());
+    // Further away, the grid counts.
+    w.drag_field((100, 100), (100, 113));
+    assert!(!w.lines().iter().all(|l| l.starts_with("100,100,")), "{:?}", w.lines());
+    w.editor().undo();
+    w.editor().undo();
+    w.editor().snap_reach = 0.0;
+    w.drag_field((200, 200), (106, 104));
+    assert!(!w.lines()[1].starts_with("100,100,"), "turned off: {:?}", w.lines());
+}
+
+#[test]
+fn selected_objects_are_outlined_at_any_time() {
+    let mut w = Window::new();
+    w.editor().place_slider(Point::new(100, 300), &[Point::new(200, 300)], 2000, false);
+    w.editor().time = 30_000.0;
+    // Eight-sided rings: 16 corners each.
+    let rings = |w: &mut Window| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), w.size)),
+            time: Some(w.time),
+            ..Default::default()
+        };
+        let app = &mut w.app;
+        let mut output = w.ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let shapes = output.shapes.iter();
+        let corners = |s: &egui::epaint::ClippedShape| match &s.shape {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => m.vertices.len(),
+            _ => 0,
+        };
+        shapes.map(corners).sum::<usize>() / 16
+    };
+    w.editor().select_in_time(0.0, 1.0, false);
+    assert_eq!(rings(&mut w), 0);
+    w.key(Modifiers::CTRL, Key::A);
+    assert_eq!(rings(&mut w), 4, "two circles, and the head and end of the slider");
+    w.editor().time = 1000.0;
+    assert_eq!(rings(&mut w), 2, "visible ones have their own outline");
+}

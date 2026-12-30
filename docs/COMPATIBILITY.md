@@ -28,7 +28,8 @@ Measured by `crates/core/tests/corpus.rs` on local stable-saved maps.
 | A break starts 200 ms after the object before it ends, and ends when the next object appears | 141 and 142 of the 159 breaks in local maps, within 1 ms. The others were probably moved by hand |
 | Stable's exports are called `Artist - Title.osz` in the `Exports` folder next to `Songs` | The 2 local exports |
 | A newly placed or pasted object replaces one that starts at the same time | Reported by a stable user |
-| A new object is put exactly on a visible circle, slider head or slider end that is close to it | Reported by a stable user. The distance, 6.4 osu! pixels, is that of osu!(lazer) |
+| A new object is put exactly on a visible circle, slider head or slider end that is close to it | Reported by a stable user, for placed and dragged objects. The distance is a setting, 9 osu! pixels at first |
+| Selected objects are shown at any time, so that `Ctrl+A` shows the whole map | Reported by a stable user |
 | Distance snap measures from the end of a slider, not from its head | Distances after sliders are multiples of a tenth of the spacing in 5,827 of 22,102 pairs from the end and 3,818 from the head. Chance gives 3,804 |
 | Green lines change the distance of distance snap, although the osu! wiki says that only the base slider velocity counts | 3,967 of 17,926 pairs fit with green lines (chance: 2,721), and 3,295 without (chance: 3,190) |
 | If the slider velocity changes between two objects, distance snap uses the one at the new or dragged object | Confirmed by a stable user |
@@ -111,8 +112,8 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - An export contains every file in the map's folder, except hidden ones and packages. Unsaved changes have to be
   saved first. It replaces an older export of the same name.
 - The skin for hitsounds is chosen in the editor settings and is `User` at first. It does not follow stable's setting.
-- The look of the playfield comes from a skin chosen in the editor settings, `User` at first. Animations, the skin's
-  slider ball and `hitcircleselect` are not used, and the timeline keeps this editor's look.
+- The look of the playfield comes from a skin chosen in the editor settings, `User` at first. Of its animations only
+  the slider ball's is used. `hitcircleselect` is not, and the timeline keeps this editor's look.
 - Objects pasted into a map with other red lines keep their beats instead of milliseconds.
 - `Ctrl+W` closes a tab. In stable it is the normal sample set for additions, which is `Ctrl+Shift+W` here.
 - `Ctrl+Tab` switches tabs. In stable it is live mapping mode, which this editor does not have.

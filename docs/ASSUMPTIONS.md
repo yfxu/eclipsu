@@ -5,9 +5,8 @@ be looked at later. The ones most worth a look come first.
 
 ## Worth a look first
 
-1. **New objects snap to others less than 6.4 osu! pixels away**, as in osu!(lazer). Stable's distance is not known. It
-   applies to circles and the heads of sliders that are placed, not to objects that are dragged, and it wins over grid
-   snap but not over distance snap.
+1. **Snapping to objects nearby** wins over grid snap but not over distance snap. The user chose 9 osu! pixels, and that
+   dragged objects snap too. When several are dragged, the closest pair of a dragged and another object counts.
 2. **The playfield uses the skin `User` at first**, so it looks different from V1 right after the update. **Default**
    in the editor settings brings the look of V1 back.
 3. **HP and OD suggestions of AiMod are left out**, although V2.md lists them. As far as known, stable shows them only
@@ -40,6 +39,10 @@ be looked at later. The ones most worth a look come first.
 
 - The status bar shows position, combo and other details of the selection as well, because V1 had them in the panel
   that is gone. Messages are in its middle.
+- Selected objects that are not visible at the current time are outlined, behind the visible ones. More than 100 outlines
+  get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be clicked, and
+  spinners are left out.
+- Objects fade in from nothing and out to nothing. Before, they appeared and vanished at 15%.
 - The percentage of the song is only in the tooltip of the time.
 - The wheel over any window or open menu never moves the song, even if there is nothing to scroll in it.
 - A click on the time copies it as `00:01:000 - `, like `Ctrl+C` with nothing selected.
@@ -104,7 +107,8 @@ be looked at later. The ones most worth a look come first.
 - Combo numbers are drawn at 0.8 of their size.
 - A spinner is drawn in the old style if the skin has a `spinner-background`, even an empty one. It turns at 477 turns
   per minute, as with auto. Its sizes are from memory of stable.
-- The slider ball stays the one of this editor, and `hitcircleselect` is not used.
+- The slider ball turns in the direction in which it moves, and its animation is as fast as in osu!(lazer). The follow
+  circle around it and `hitcircleselect` are not used.
 - Slider ticks are drawn only with a skin, because V1 had none.
 - A skin's combo colours are also used on the timeline. They are never written into the map.
 - Changed images are read after the skin is chosen again or the editor is restarted.

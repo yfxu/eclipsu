@@ -1119,7 +1119,7 @@ impl App {
                 if *delta != (0, 0) || moved.length() * view.scale > CLICK_DISTANCE {
                     let snapped = if by_distance { editor.snap_drag(moved) } else { None };
                     snaps_outside = snapped.is_some_and(|(x, y)| editor.moves_outside(x, y));
-                    let (x, y) = snapped.unwrap_or_else(|| {
+                    let (x, y) = snapped.or_else(|| editor.snap_drag_to_object(moved)).unwrap_or_else(|| {
                         let target = editor.snap_position(Vec2::from(*anchor) + moved, to_grid);
                         (target.x - anchor.x, target.y - anchor.y)
                     });

@@ -6,7 +6,7 @@ use super::sliders::{Body, SliderRenderer};
 use super::{EDGE, SELECTED, colour};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use osu_core::beatmap::path::{SliderPath, Vec2};
-use osu_core::beatmap::{HitObject, Kind, Point};
+use osu_core::beatmap::{HitObject, Kind, ObjectId, Point};
 use osu_core::editor::{Derived, Edges, Editor, PLAYFIELD, Previews};
 use std::sync::Arc;
 
@@ -74,6 +74,7 @@ impl Scene<'_> {
             .objects_with(self.previews)
             .filter_map(|(o, d)| Some((o, d, self.editor.opacity(o, d)?)))
             .collect();
+        self.paint_outlines(painter);
         for (o, d, opacity) in visible.iter().rev() {
             self.paint_object(painter, o, d, *opacity);
         }
@@ -160,7 +161,7 @@ impl Scene<'_> {
     fn paint_body(
         &self,
         painter: &Painter,
-        id: Option<osu_core::beatmap::ObjectId>,
+        id: Option<ObjectId>,
         path: &Arc<SliderPath>,
         view: View,
         tint: Color32,
@@ -325,6 +326,18 @@ impl Scene<'_> {
         let within = (progress % 2.0) as f32;
         let along = if within > 1.0 { 2.0 - within } else { within };
         let at = view.to_screen(path.position_at(path.length() * along));
+        if let Some(skin) = self.skin {
+            // The direction in which it moves, also on the way back.
+            let ahead = |by: f32| path.position_at((path.length() * along + by).clamp(0.0, path.length()));
+            let (before, after) = (ahead(-1.0), ahead(1.0));
+            let direction = vec2(after.x - before.x, after.y - before.y);
+            let direction = if within > 1.0 { -direction } else { direction };
+            let velocity = f64::from(path.length()) * f64::from(slides.max(1)) / (d.end_time - start);
+            let scale = self.skin_scale(view);
+            if skin.paint_ball(painter, at, scale, direction.angle(), now - start, velocity, tint) {
+                return;
+            }
+        }
         let radius = self.editor.difficulty().visible_radius() * view.scale;
         // Mostly transparent, so the combo number stays readable at the start.
         painter.circle(at, radius * 0.8, tint.gamma_multiply(0.25), Stroke::new(2.0, Color32::WHITE));
@@ -348,10 +361,58 @@ impl Scene<'_> {
         painter.circle_stroke(centre, full * left, Stroke::new(2.0, SELECTED.gamma_multiply(opacity)));
     }
 
+    /// Outlines the selected objects that are not visible at the current time: circles, and heads
+    /// and ends of sliders. They are one mesh, because there can be thousands.
+    fn paint_outlines(&self, painter: &Painter) {
+        let radius = self.editor.difficulty().visible_radius() * self.view.scale;
+        let mut places = vec![];
+        for (o, d) in self.editor.objects_with(self.previews) {
+            if self.is_selected(o) && !o.is_spinner() && self.editor.opacity(o, d).is_none() {
+                let view = self.view_of(o, d);
+                let ends = d.path.as_ref().map(|p| p.end());
+                for p in std::iter::once(Vec2::from(o.pos)).chain(ends) {
+                    let at = view.to_screen(p);
+                    // Those in the same place look like one.
+                    places.push(((at.x * 2.0).round() as i32, (at.y * 2.0).round() as i32));
+                }
+            }
+        }
+        if places.is_empty() {
+            return;
+        }
+        places.sort_unstable();
+        places.dedup();
+        // A whole map would be one yellow area. Fainter ones show where most of its objects are.
+        const FULL: f32 = 100.0;
+        let tint = SELECTED.gamma_multiply((FULL / places.len() as f32).clamp(0.06, 1.0));
+        let (texture, half) = outline_texture(painter, radius);
+        let mut mesh = egui::Mesh::with_texture(texture.id());
+        // Eight-sided rings instead of squares leave out most of the empty middle.
+        const SIDES: u32 = 8;
+        let outer = (radius + OUTLINE + 1.0) / (std::f32::consts::PI / SIDES as f32).cos();
+        let corners: Vec<egui::Vec2> = (0..SIDES)
+            .map(|i| egui::Vec2::angled((i as f32 + 0.5) * std::f32::consts::TAU / SIDES as f32))
+            .flat_map(|v| [v * (radius - 1.0), v * outer])
+            .collect();
+        for (x, y) in places {
+            let (at, first) = (pos2(x as f32 / 2.0, y as f32 / 2.0), mesh.vertices.len() as u32);
+            mesh.vertices.extend(corners.iter().map(|&v| egui::epaint::Vertex {
+                pos: at + v,
+                uv: pos2(0.5, 0.5) + v / (2.0 * half),
+                color: tint,
+            }));
+            for i in 0..SIDES {
+                let [a, b] = [i * 2, (i + 1) % SIDES * 2].map(|n| first + n);
+                mesh.indices.extend([a, a + 1, b, a + 1, b + 1, b]);
+            }
+        }
+        painter.add(mesh);
+    }
+
     fn paint_selection(&self, painter: &Painter, o: &HitObject, d: &Derived) {
         let view = self.view_of(o, d);
         let radius = self.editor.difficulty().visible_radius() * view.scale;
-        let stroke = Stroke::new(3.0, SELECTED);
+        let stroke = Stroke::new(OUTLINE, SELECTED);
         let head = view.to_screen(Vec2::from(o.pos));
         painter.circle_stroke(head, radius, stroke);
         if let Some(path) = &d.path {
@@ -382,6 +443,31 @@ impl Scene<'_> {
             paint_control_points(painter, self.view, ghost.head, &ghost.points);
         }
     }
+}
+
+/// Width of the outline of selected objects, in points. It is outside of their radius.
+const OUTLINE: f32 = 3.0;
+
+/// An image of the outline, and half of its width in points. It is kept until the size changes.
+fn outline_texture(painter: &Painter, radius: f32) -> (egui::TextureHandle, f32) {
+    let scale = painter.pixels_per_point();
+    let half = ((radius + OUTLINE) * scale).ceil() + 2.0;
+    let id = egui::Id::unique("outline of selected objects");
+    let kept = painter.ctx().data(|d| d.get_temp::<(f32, f32, egui::TextureHandle)>(id));
+    if let Some((_, _, texture)) = kept.filter(|k| (k.0, k.1) == (radius, scale)) {
+        return (texture, half / scale);
+    }
+    let side = half as usize * 2;
+    let pixel = |i: usize| {
+        let at = vec2((i % side) as f32 + 0.5 - half, (i / side) as f32 + 0.5 - half);
+        let distance = at.length();
+        let inside = (distance - radius * scale + 0.5).min((radius + OUTLINE) * scale - distance + 0.5);
+        Color32::WHITE.gamma_multiply(inside.clamp(0.0, 1.0))
+    };
+    let image = egui::ColorImage::new([side, side], (0..side * side).map(pixel).collect());
+    let texture = painter.ctx().load_texture("outline", image, egui::TextureOptions::LINEAR);
+    painter.ctx().data_mut(|d| d.insert_temp(id, (radius, scale, texture.clone())));
+    (texture, half / scale)
 }
 
 /// Control points and the lines between them. Repeated points are red.

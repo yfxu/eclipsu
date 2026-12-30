@@ -379,6 +379,7 @@ fn objects_fade_out_as_long_as_configured() {
     assert_eq!(at(0.0, 1000.9), Some(1.0), "the beat tick of the object");
     assert_eq!(at(0.0, 1002.0), None);
     assert_eq!(at(200.0, 1101.0), Some(0.5));
+    assert!(at(200.0, 1200.9).unwrap() < 0.01, "it does not vanish before it has faded");
     assert_eq!(at(200.0, 1202.0), None);
     assert!(at(2000.0, 2500.0).is_some());
 }

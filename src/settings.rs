@@ -1,7 +1,7 @@
 //! Settings of this editor that stable does not have. They are kept in
 //! `~/.config/osu-stable-editor/settings.conf`, one `name = value` per line.
 
-use osu_core::editor::FADE_OUT;
+use osu_core::editor::{FADE_OUT, SNAP_REACH};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,7 @@ pub const MEASURED_OFFSET: i32 = 23;
 const OFFSET_RANGE: RangeInclusive<i32> = -500..=500;
 const BRIGHTNESS_RANGE: RangeInclusive<i32> = 5..=100;
 const FADE_RANGE: RangeInclusive<i32> = 0..=5000;
+const REACH_RANGE: RangeInclusive<i32> = 0..=50;
 
 pub struct Settings {
     /// How far the song runs ahead of the editor's time, in milliseconds.
@@ -21,6 +22,8 @@ pub struct Settings {
     pub clamp_to_playfield: bool,
     /// Whether distance snap uses the slider velocity at the object before.
     pub spacing_from_previous: bool,
+    /// How close to another object one has to be to snap to it, in osu! pixels.
+    pub snap_reach: i32,
     pub show_background: bool,
     /// How bright the background image is, in percent.
     pub background_brightness: i32,
@@ -60,6 +63,7 @@ impl Default for Settings {
             fade_out: FADE_OUT as i32,
             clamp_to_playfield: true,
             spacing_from_previous: false,
+            snap_reach: SNAP_REACH as i32,
             show_background: true,
             background_brightness: 40,
             slow_playback: false,
@@ -111,6 +115,7 @@ impl Settings {
                 "fade_out_ms" => settings.fade_out = within(FADE_RANGE),
                 "clamp_to_playfield" => settings.clamp_to_playfield = value != 0,
                 "spacing_from_previous" => settings.spacing_from_previous = value != 0,
+                "snap_reach" => settings.snap_reach = within(REACH_RANGE),
                 "show_background" => settings.show_background = value != 0,
                 "background_brightness" => settings.background_brightness = within(BRIGHTNESS_RANGE),
                 "slow_playback" => settings.slow_playback = value != 0,
@@ -135,11 +140,12 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
             i32::from(self.spacing_from_previous),
+            self.snap_reach,
             i32::from(self.show_background),
             self.background_brightness,
             i32::from(self.slow_playback),
@@ -170,6 +176,7 @@ impl Settings {
         editor.fade_out = f64::from(self.fade_out);
         editor.clamp_to_playfield = self.clamp_to_playfield;
         editor.spacing_from_previous = self.spacing_from_previous;
+        editor.snap_reach = self.snap_reach as f32;
     }
 
     pub fn volume(&self) -> osu_audio::Volume {
@@ -210,9 +217,9 @@ impl Settings {
     /// Shows the settings and saves them after a change. Returns whether one changed,
     /// or why it was not saved.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Result<bool, String> {
-        let offset = milliseconds(
+        let offset = number_field(
             ui,
-            "Song offset",
+            ("Song offset", " ms"),
             &mut self.song_offset,
             OFFSET_RANGE,
             0.2,
@@ -223,9 +230,9 @@ impl Settings {
             ),
         );
         ui.separator();
-        let fade = milliseconds(
+        let fade = number_field(
             ui,
-            "Object fade out",
+            ("Object fade out", " ms"),
             &mut self.fade_out,
             FADE_RANGE,
             5.0,
@@ -247,6 +254,16 @@ impl Settings {
                     the object that is placed or dragged.";
         ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
         ui.separator();
+        let reach = number_field(
+            ui,
+            ("Snap to objects within", " px"),
+            &mut self.snap_reach,
+            REACH_RANGE,
+            0.1,
+            "Puts a new or dragged object exactly on a circle or slider end this close to it, in osu! pixels. \
+             0 turns it off. Distance snap comes first.",
+        );
+        ui.separator();
         let shown = ui.checkbox(&mut self.show_background, "Show the background image").changed();
         let slider = egui::Slider::new(&mut self.background_brightness, BRIGHTNESS_RANGE).suffix("%");
         let brightness = ui.add_enabled(self.show_background, slider.text("Brightness"));
@@ -258,11 +275,21 @@ impl Settings {
         let note = "Shows 30 frames per second instead of 60 while the song plays. It looks less smooth, but \
                     needs less of the processor and graphics chip. Sound and input stay as they are.";
         ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-        if offset.finished || fade.finished || clamp || spacing || shown || bright || slow || skin {
+        if offset.finished
+            || fade.finished
+            || reach.finished
+            || clamp
+            || spacing
+            || shown
+            || bright
+            || slow
+            || skin
+        {
             self.save_or_explain()?;
         }
         Ok(offset.changed
             || fade.changed
+            || reach.changed
             || clamp
             || spacing
             || shown
@@ -337,9 +364,9 @@ struct Change {
 }
 
 /// A number field with an explanation below it.
-fn milliseconds(
+fn number_field(
     ui: &mut egui::Ui,
-    name: &str,
+    (name, unit): (&str, &str),
     value: &mut i32,
     range: RangeInclusive<i32>,
     speed: f64,
@@ -350,7 +377,7 @@ fn milliseconds(
         .horizontal(|ui| {
             ui.label(name);
             // Otherwise typing 23 would first apply 2.
-            let field = egui::DragValue::new(&mut *value).range(range).suffix(" ms").speed(speed);
+            let field = egui::DragValue::new(&mut *value).range(range).suffix(unit).speed(speed);
             ui.add(field.update_while_editing(false))
         })
         .inner;
@@ -377,6 +404,7 @@ mod tests {
         (settings.skin, settings.skins_folder) = ("A B".into(), folder.to_string_lossy().into());
         std::fs::create_dir_all(folder.join("A B")).unwrap();
         settings.fade_out = 0;
+        settings.snap_reach = 12;
         assert!(settings.clamp_to_playfield);
         settings.clamp_to_playfield = false;
         assert!(!settings.spacing_from_previous);
@@ -390,6 +418,7 @@ mod tests {
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
         assert_eq!((settings.fade_out, loaded.fade_out), (0, 0));
+        assert_eq!(loaded.snap_reach, 12);
         assert_eq!((loaded.show_background, loaded.background_brightness), (false, 70));
         assert_eq!(loaded.creator, "a = b");
         assert_eq!((loaded.explorer_open, loaded.panel_size), (false, 222));

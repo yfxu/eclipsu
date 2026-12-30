@@ -37,6 +37,9 @@ struct Ini {
     border: Option<Rgb>,
     track: Option<Rgb>,
     spinner: Rgb,
+    ball: Rgb,
+    /// Whether the slider ball takes the combo colour.
+    tints_ball: bool,
     combos: Vec<Rgb>,
     number_prefix: String,
     number_overlap: f32,
@@ -71,6 +74,8 @@ impl Ini {
             border: None,
             track: None,
             spinner: [77, 139, 217],
+            ball: [255; 3],
+            tints_ball: false,
             combos: vec![],
             number_prefix: "default".into(),
             number_overlap: -2.0,
@@ -93,6 +98,8 @@ impl Ini {
                 ("general", "HitCircleOverlayAboveNumber" | "HitCircleOverlayAboveNumer") => {
                     ini.overlay_above_number = value != "0";
                 }
+                ("general", "AllowSliderBallTint") => ini.tints_ball = value == "1",
+                ("colours", "SliderBall") => ini.ball = rgb(value).unwrap_or(ini.ball),
                 ("colours", "SliderBorder") => ini.border = rgb(value),
                 ("colours", "SliderTrackOverride") => ini.track = rgb(value),
                 ("colours", "SpinnerApproachCircle") => ini.spinner = rgb(value).unwrap_or(ini.spinner),
@@ -206,6 +213,46 @@ impl Skin {
         true
     }
 
+    /// Draws the slider ball, rolling in the direction of `angle`. `scale` is in points per skin
+    /// pixel, `time` the milliseconds since the start, and `velocity` osu! pixels per millisecond.
+    /// Returns `false` if the skin has none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_ball(
+        &self,
+        painter: &Painter,
+        at: Pos2,
+        scale: f32,
+        angle: f32,
+        time: f64,
+        velocity: f64,
+        combo: Color32,
+    ) -> bool {
+        /// As in osu!(lazer), larger ones are shown smaller.
+        const LARGEST: f32 = CIRCLE * 3.0;
+        const FRAME: f64 = 1000.0 / 60.0;
+        let look = |name: &str| self.look(painter.ctx(), name);
+        let frames = (0..).map(|n| look(&format!("sliderb{n}"))).take_while(|l| !l.is_missing()).count();
+        let ball = if frames > 0 {
+            // Faster sliders have a faster animation.
+            let length = (0.15 / velocity.max(0.001) * FRAME).max(FRAME);
+            look(&format!("sliderb{}", (time.max(0.0) / length) as usize % frames))
+        } else {
+            look("sliderb")
+        };
+        if ball.is_missing() {
+            return false;
+        }
+        let paint = |look: &Look, angle, tint| {
+            let size = if let Look::Image { size, .. } = look { size.max_elem() } else { 0.0 };
+            look.paint(painter, at, scale * (LARGEST / size.max(1.0)).min(1.0), angle, tint);
+        };
+        // These two do not turn. The second one only adds light.
+        paint(&look("sliderb-nd"), 0.0, Color32::from_gray(5));
+        paint(&ball, angle, if self.ini.tints_ball { combo } else { colour(self.ini.ball) });
+        paint(&look("sliderb-spec"), 0.0, Color32::from_rgba_premultiplied(255, 255, 255, 0));
+        true
+    }
+
     /// Draws a spinner. `scale` is in points per osu! pixel, `left` is how much of the time is
     /// left, and `time` the milliseconds since the start. Returns `false` if the skin has none.
     pub fn paint_spinner(
@@ -291,7 +338,7 @@ mod tests {
         assert_eq!(ini.combos, [[245, 223, 127], [1, 2, 3]]);
         assert_eq!((ini.border, ini.track), (Some([255, 239, 191]), None));
         assert_eq!((ini.number_prefix.as_str(), ini.number_overlap), ("a\\b", 8.0));
-        assert!(!ini.overlay_above_number);
+        assert!(!ini.overlay_above_number && !ini.tints_ball);
         let default = Ini::parse("");
         assert_eq!((default.number_prefix.as_str(), default.number_overlap), ("default", -2.0));
         assert!(default.overlay_above_number && default.combos.is_empty());
@@ -333,6 +380,10 @@ mod tests {
 
         let painter = Painter::new(ctx, egui::LayerId::background(), Rect::EVERYTHING);
         assert!(skin.paint_number(&painter, Pos2::ZERO, 11, 1.0, Color32::WHITE));
+        assert!(!skin.paint_ball(&painter, Pos2::ZERO, 1.0, 0.0, 0.0, 1.0, Color32::RED));
+        save("sliderb0.png", 118, 255);
+        let again = Skin::open(&folder).unwrap();
+        assert!(again.paint_ball(&painter, Pos2::ZERO, 1.0, 0.0, 5000.0, 1.0, Color32::RED));
         assert!(!skin.paint_number(&painter, Pos2::ZERO, 12, 1.0, Color32::WHITE), "there is no 2");
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(Skin::open(&folder).is_none());

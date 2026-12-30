@@ -251,7 +251,10 @@ impl App {
         let has_map = self.tab.editor.is_some();
         egui::MenuBar::new().ui(ui, |ui| {
             let mut item = |ui: &mut egui::Ui, text: &str, shortcut: &str, value: Action| {
-                if ui.add(egui::Button::new(text).shortcut_text(shortcut)).clicked() {
+                // Even an empty shortcut would take some room.
+                let button = egui::Button::new(text);
+                let button = if shortcut.is_empty() { button } else { button.shortcut_text(shortcut) };
+                if ui.add(button).clicked() {
                     action = Some(value);
                     ui.close();
                 }

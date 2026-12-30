@@ -48,6 +48,8 @@ pub const DIVISORS: [u32; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 24, 32];
 pub const GRID_SIZES: [i32; 4] = [4, 8, 16, 32];
 /// How far from the playfield's corner anything can be placed, in osu! pixels.
 const FAR: f32 = 10_000.0;
+/// Default for [`Editor::snap_reach`].
+pub const SNAP_REACH: f32 = 9.0;
 /// Default for [`Editor::fade_out`].
 pub const FADE_OUT: f64 = 700.0;
 
@@ -97,6 +99,8 @@ pub struct Editor {
     /// Whether distance snap uses the slider velocity at the object before, and not the one
     /// at the new object as in stable.
     pub spacing_from_previous: bool,
+    /// How close to another object one has to be to snap to it, in osu! pixels. 0 turns it off.
+    pub snap_reach: f32,
     /// How long objects stay visible after they end, in milliseconds.
     pub fade_out: f64,
 }
@@ -131,6 +135,7 @@ impl Editor {
             spacing,
             clamp_to_playfield: true,
             spacing_from_previous: false,
+            snap_reach: SNAP_REACH,
             fade_out: FADE_OUT,
         };
         editor.derive(&[]);
@@ -258,8 +263,7 @@ impl Editor {
         }
         let fade_in = (self.time - appears) / FADE_IN;
         let fade_out = if since_end > 0.0 { 1.0 - since_end / self.fade_out } else { 1.0 };
-        // Hit objects stay faintly visible for as long as they can be clicked.
-        Some(fade_in.min(fade_out).clamp(0.15, 1.0) as f32)
+        Some(fade_in.min(fade_out).clamp(0.0, 1.0) as f32)
     }
 
     /// The topmost visible object at a playfield position.
@@ -604,19 +608,36 @@ impl Editor {
         self.divisor = DIVISORS[(i + direction).clamp(0, DIVISORS.len() as i32 - 1) as usize];
     }
 
+    /// Heads and slider ends of the visible objects, each with its place on the screen, which
+    /// differs in a stack.
+    fn snap_places(&self) -> impl Iterator<Item = (&HitObject, Vec2, Vec2)> {
+        let shown = self.objects().filter(|(o, d)| !o.is_spinner() && self.opacity(o, d).is_some());
+        shown.flat_map(|(o, d)| {
+            let end = d.path.as_ref().map(|p| p.end());
+            let offset = Vec2::new(d.stack_offset, d.stack_offset);
+            [Some(Vec2::from(o.pos)), end].into_iter().flatten().map(move |p| (o, p, p + offset))
+        })
+    }
+
     /// The place of a visible circle, slider head or slider end that `at` almost touches, so
     /// that a new object can be put exactly there. Of a stack, it is the place without offset.
     pub fn snap_to_object(&self, at: Vec2) -> Option<Point> {
-        /// As in osu!(lazer): a tenth of the standard radius.
-        const REACH: f32 = 6.4;
-        let shown = self.objects().filter(|(o, d)| !o.is_spinner() && self.opacity(o, d).is_some());
-        let places = shown.flat_map(|(o, d)| {
-            let end = d.path.as_ref().map(|p| p.end());
-            let offset = Vec2::new(d.stack_offset, d.stack_offset);
-            [Some(Vec2::from(o.pos)), end].into_iter().flatten().map(move |p| (p, (p + offset).distance(at)))
-        });
-        let (place, _) = places.filter(|p| p.1 < REACH).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let near = self.snap_places().map(|(_, place, shown)| (place, shown.distance(at)));
+        let (place, _) = near.filter(|p| p.1 < self.snap_reach).min_by(|a, b| a.1.total_cmp(&b.1))?;
         Some(self.clamp_position(Point::new(place.x.round() as i32, place.y.round() as i32)))
+    }
+
+    /// Where to move the selection instead of by `moved`, if that puts one of its heads or
+    /// slider ends close to one of another object.
+    pub fn snap_drag_to_object(&self, moved: Vec2) -> Option<(i32, i32)> {
+        let is_selected = |o: &HitObject| self.selection.contains(&o.id);
+        let targets: Vec<Vec2> =
+            self.snap_places().filter(|(o, ..)| !is_selected(o)).map(|(_, place, _)| place).collect();
+        let dragged = self.snap_places().filter(|(o, ..)| is_selected(o)).map(|(_, place, _)| place);
+        let pairs =
+            dragged.flat_map(|from| targets.iter().map(move |&to| (to - from, (from + moved).distance(to))));
+        let (by, _) = pairs.filter(|p| p.1 < self.snap_reach).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some((by.x.round() as i32, by.y.round() as i32))
     }
 
     /// Converts a cursor position to a playfield point, optionally on the grid.
