@@ -4,7 +4,7 @@
 use crate::layout::DIM;
 use crate::settings::Settings;
 use crate::ui::icons::Icon;
-use egui::{Color32, RichText, Sense, Ui, pos2, vec2};
+use egui::{Color32, Sense, Ui, pos2, vec2};
 use osu_core::beatmap::Beatmap;
 use osu_core::editor::aimod::{Check, Facts, Message, Tab, named_files};
 use osu_core::editor::{Editor, find_file};
@@ -240,10 +240,9 @@ fn show_message(ui: &mut Ui, message: &Message) -> egui::Response {
     if message.time.is_some() { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
-/// The button that opens the panel, with the number of messages.
-pub fn button_text((count, error): (usize, bool), ui: &Ui) -> RichText {
-    let text = RichText::new(if count > 0 { format!("AiMod {count}") } else { "AiMod".into() });
-    if error { text.color(ui.visuals().error_fg_color) } else { text }
+/// The name of the panel, with the number of messages.
+pub fn title(count: usize) -> String {
+    if count > 0 { format!("AiMod ({count})") } else { "AiMod".into() }
 }
 
 fn read(wanted: &Wanted) -> Facts {

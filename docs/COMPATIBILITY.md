@@ -121,6 +121,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Every save is kept in the version history, in `~/.local/share/osu-stable-editor/history`.
 - Clicked `osu://edit` links can go to this editor instead of osu!. This is off by default.
 - `Shift` + click selects a range of objects.
+- While the song plays, the wheel goes back twice as far as forward.
 - Playback can show 30 frames per second to save power. This is off by default.
 - A map for a new song gets the folder `Artist - Title`, with a copy of the song called `audio.mp3` (or `.ogg`,
   `.wav`). It is created only after the names were entered. It has no timing, and the settings that are assumed to be

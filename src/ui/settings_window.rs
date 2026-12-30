@@ -2,8 +2,8 @@
 
 use crate::links;
 use crate::settings::{
-    BLUR_RANGE, BRIGHTNESS_RANGE, FADE_RANGE, MEASURED_OFFSET, OFFSET_RANGE, REACH_RANGE, Settings,
-    SliderLook,
+    BLUR_RANGE, BRIGHTNESS_RANGE, FADE_RANGE, MEASURED_OFFSET, NODE_RANGE, OFFSET_RANGE, REACH_RANGE,
+    Settings, SliderLook,
 };
 use egui::{Ui, vec2};
 use osu_core::editor::FADE_OUT;
@@ -215,6 +215,9 @@ fn appearance(ui: &mut Ui, s: &mut Settings) -> Change {
         "Glass blurs the background image and the grid. With objects behind, it also shows other objects \
          under a slider, but needs more of the graphics chip.",
     );
+    let slider = egui::Slider::new(&mut s.node_size, NODE_RANGE).suffix(" px");
+    let node = ui.add(slider.text("Size of slider nodes"));
+    change |= Change::of(&node, node.changed());
     ui.separator();
     let folder = Skins::new(s);
     change |= folder.choose(ui, "Look from skin", "Default", &mut s.skin);

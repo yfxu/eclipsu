@@ -70,8 +70,8 @@ impl Editor {
         (o.is_slider() && self.opacity(o, d).is_some()).then_some((o, d))
     }
 
-    /// The control point of the active slider within `reach` of a position. The head
-    /// is never returned, because dragging it moves the whole slider.
+    /// The control point of the active slider within `reach` of a position. The one
+    /// at the head is number 0.
     pub fn pick_anchor(&self, at: Vec2, reach: f32) -> Option<usize> {
         let (o, d) = self.active_slider()?;
         let at = at - Vec2::new(d.stack_offset, d.stack_offset);
@@ -81,7 +81,7 @@ impl Editor {
             .map(|&p| at.distance(Vec2::from(p)))
             .enumerate()
             .min_by(|(_, a), (_, b)| a.total_cmp(b))?;
-        (distance <= reach && group(&points, i).start > 0).then_some(i)
+        (distance <= reach).then_some(i)
     }
 
     /// The position of a control point of the active slider.
@@ -90,10 +90,12 @@ impl Editor {
     }
 
     /// The active slider with one control point moved. Both halves of a red point move.
+    /// The head has to stay where objects may be.
     pub fn move_anchor(&self, index: usize, to: Point) -> Option<Preview> {
         self.change_points(|points| {
             let group = group(points, index);
-            if group.start == 0 {
+            let to = if group.start == 0 { self.clamp_position(to) } else { to };
+            if points[index] == to {
                 return false;
             }
             points[group].fill(to);
@@ -174,6 +176,8 @@ impl Editor {
             return None;
         }
         let mut object = o.clone();
+        let head = points[0];
+        object.pos = head;
         let Kind::Slider(s) = &mut object.kind else { return None };
         let old = s.points.len();
         s.points = points.split_off(1);
@@ -183,9 +187,9 @@ impl Editor {
             CurveType::Linear if old > 1 => CurveType::Linear,
             // Old maps have Bezier curves that would be a perfect curve today.
             CurveType::Bezier if s.points.len() == old => CurveType::Bezier,
-            _ => curve_for(o.pos, &s.points),
+            _ => curve_for(head, &s.points),
         };
-        let natural = SliderPath::unfitted(o.pos, s.curve, &s.points, self.map.version).natural_length;
+        let natural = SliderPath::unfitted(head, s.curve, &s.points, self.map.version).natural_length;
         s.length = self
             .snapped_length(natural, o.time)
             .or_else(|| self.length_of_ticks(1, o.time))

@@ -17,6 +17,9 @@ pub enum TabRequest {
     Close(TabId),
     /// Makes a preview tab permanent.
     Keep(TabId),
+    /// Opens a map in the editor, or with `true` as text.
+    Open(PathBuf, bool),
+    ShowFolder(PathBuf),
 }
 
 /// Everything that belongs to one open map.
@@ -597,6 +600,8 @@ impl App {
                 }
             }
             TabRequest::Close(id) => self.request(Next::CloseTab(id), ctx),
+            TabRequest::Open(path, as_text) => self.open(&path, true, as_text, ctx),
+            TabRequest::ShowFolder(path) => self.show_folder(&path),
             TabRequest::Keep(id) => {
                 if let Some(i) = self.tabs.index(id) {
                     self.tabs.list[i].preview = false;
@@ -772,13 +777,36 @@ fn show_tab(ui: &mut egui::Ui, tab: &Tab, active: bool, dirty: bool, size: egui:
             painter.line_segment([centre + egui::vec2(-3.0, -y), centre + egui::vec2(3.0, y)], stroke);
         }
     }
-    // Another tab became active, or the row got another width, as with the count of AiMod.
+    // Another tab became active, or the row got another width.
     let shown = (tab.id, ui.clip_rect().width().round() as i32);
     if active && ui.ctx().data(|d| d.get_temp(shown_id())) != Some(shown) {
         ui.ctx().data_mut(|d| d.insert_temp(shown_id(), shown));
         response.scroll_to_me(None);
     }
-    if close.clicked() || response.middle_clicked() {
+    let mut chosen = None;
+    response.context_menu(|ui| {
+        let mut item = |text: &str, hint: &str, request: TabRequest| {
+            let button = ui.button(text);
+            let button = if hint.is_empty() { button } else { button.on_hover_text(hint) };
+            if button.clicked() {
+                chosen = Some(request);
+                ui.close();
+            }
+        };
+        if is_map(&tab.path) {
+            if tab.as_text {
+                item("Open in the editor", "", TabRequest::Open(tab.path.clone(), false));
+            } else {
+                let hint = if dirty { "Shows the saved file, without the latest changes" } else { "" };
+                item("Open as text", hint, TabRequest::Open(tab.path.clone(), true));
+            }
+        }
+        item("Show in file manager", "", TabRequest::ShowFolder(tab.path.clone()));
+        item("Close", "", TabRequest::Close(tab.id));
+    });
+    if chosen.is_some() {
+        chosen
+    } else if close.clicked() || response.middle_clicked() {
         Some(TabRequest::Close(tab.id))
     } else if response.double_clicked() {
         Some(TabRequest::Keep(tab.id))

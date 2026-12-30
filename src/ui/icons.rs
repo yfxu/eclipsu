@@ -20,6 +20,16 @@ pub enum Icon {
     File,
     Warning,
     Error,
+    /// A list with a tick, for AiMod.
+    Check,
+    /// An arrow out of a box.
+    Export,
+    Folder,
+    Volume,
+    Star,
+    Grid,
+    /// Two circles with a distance between them.
+    Spacing,
 }
 
 impl Icon {
@@ -78,6 +88,60 @@ impl Icon {
                 painter.add(fill(vec![at(0.0, -5.0), at(5.5, 4.5), at(-5.5, 4.5)]));
                 painter.line_segment([at(0.0, -1.5), at(0.0, 1.5)], Stroke::new(1.4, Color32::BLACK));
                 painter.circle_filled(at(0.0, 3.2), 0.8, Color32::BLACK);
+            }
+            Self::Check => {
+                let frame = Rect::from_center_size(centre, vec2(11.0, 13.0));
+                painter.rect_stroke(frame, 1.5, thin, StrokeKind::Inside);
+                painter.rect_filled(Rect::from_center_size(at(0.0, -6.0), vec2(5.0, 3.0)), 1.0, colour);
+                painter.line(vec![at(-2.8, 0.8), at(-0.8, 3.0), at(3.0, -2.0)], Stroke::new(1.5, colour));
+            }
+            Self::Export => {
+                painter.line(vec![at(-3.0, -1.5), at(-6.0, -1.5), at(-6.0, 6.0), at(6.0, 6.0)], thin);
+                painter.line(vec![at(6.0, 6.0), at(6.0, -1.5), at(3.0, -1.5)], thin);
+                painter.line_segment([at(0.0, 2.5), at(0.0, -6.0)], Stroke::new(1.4, colour));
+                painter.line(vec![at(-2.8, -3.6), at(0.0, -6.6), at(2.8, -3.6)], Stroke::new(1.4, colour));
+            }
+            Self::Folder => {
+                let outline =
+                    [(-6.5, 5.0), (-6.5, -4.5), (-2.0, -4.5), (-0.5, -2.8), (6.5, -2.8), (6.5, 5.0)];
+                let outline = outline.iter().map(|&(x, y)| at(x, y)).collect();
+                painter.add(Shape::closed_line(outline, thin));
+            }
+            Self::Volume => {
+                painter.rect_filled(Rect::from_min_max(at(-6.0, -2.0), at(-3.0, 2.0)), 0.0, colour);
+                painter.add(fill(vec![at(-3.5, -2.0), at(0.0, -5.0), at(0.0, 5.0), at(-3.5, 2.0)]));
+                for radius in [3.0_f32, 5.8] {
+                    let arc = (-4..=4).map(|i| i as f32 * 0.2);
+                    let arc = arc.map(|a| at(radius * a.cos(), radius * a.sin())).collect();
+                    painter.line(arc, thin);
+                }
+            }
+            Self::Star => {
+                let tip = |i: i32, radius: f32| {
+                    let angle = (i as f32 * 36.0 - 90.0).to_radians();
+                    at(radius * angle.cos(), radius * angle.sin() + 0.5)
+                };
+                // A star is not convex, so it is made of five kites.
+                for i in (0..10).step_by(2) {
+                    painter.add(fill(vec![
+                        centre + vec2(0.0, 0.5),
+                        tip(i - 1, 3.0),
+                        tip(i, 6.5),
+                        tip(i + 1, 3.0),
+                    ]));
+                }
+            }
+            Self::Grid => {
+                for i in [-5.0, 0.0, 5.0] {
+                    painter.vline(centre.x + i, centre.y - 5.0..=centre.y + 5.0, thin);
+                    painter.hline(centre.x - 5.0..=centre.x + 5.0, centre.y + i, thin);
+                }
+            }
+            Self::Spacing => {
+                for x in [-5.0, 5.0] {
+                    painter.circle_stroke(at(x, 0.0), 2.6, thin);
+                }
+                painter.hline(centre.x - 1.5..=centre.x + 1.5, centre.y, thin);
             }
             Self::Error => drop(painter.circle_filled(centre, 4.5, colour)),
         }

@@ -14,6 +14,7 @@ pub const FADE_RANGE: RangeInclusive<i32> = 0..=5000;
 pub const REACH_RANGE: RangeInclusive<i32> = 0..=50;
 
 pub const BLUR_RANGE: RangeInclusive<i32> = 1..=20;
+pub const NODE_RANGE: RangeInclusive<i32> = 4..=20;
 
 /// What the bodies of sliders look like.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub struct Settings {
     pub slider_look: SliderLook,
     /// How strongly frosted glass blurs, in osu! pixels.
     pub slider_blur: i32,
+    /// Width of a slider's control points, in points.
+    pub node_size: i32,
     /// Whether playback shows only 30 frames per second.
     pub slow_playback: bool,
     /// Volumes in percent.
@@ -97,6 +100,7 @@ impl Default for Settings {
             background_brightness: 40,
             slider_look: SliderLook::Solid,
             slider_blur: 6,
+            node_size: 8,
             slow_playback: false,
             master: 100,
             music: 60,
@@ -154,6 +158,7 @@ impl Settings {
                     settings.slider_look = look.copied().unwrap_or_default();
                 }
                 "slider_blur" => settings.slider_blur = within(BLUR_RANGE),
+                "node_size" => settings.node_size = within(NODE_RANGE),
                 "slow_playback" => settings.slow_playback = value != 0,
                 "explorer_open" => settings.explorer_open = value != 0,
                 "explorer_size" => settings.explorer_size = value,
@@ -176,7 +181,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nnode_size = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
@@ -186,6 +191,7 @@ impl Settings {
             self.background_brightness,
             self.slider_look as i32,
             self.slider_blur,
+            self.node_size,
             i32::from(self.slow_playback),
             self.master,
             self.music,
@@ -293,11 +299,13 @@ mod tests {
         assert!(!settings.slow_playback);
         settings.slow_playback = true;
         (settings.slider_look, settings.slider_blur) = (SliderLook::DeepGlass, 11);
+        settings.node_size = 13;
         (settings.explorer_open, settings.panel_size) = (false, 222);
         settings.hidden_checks = vec!["a".into(), "b_c".into()];
         settings.save().unwrap();
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
+        assert_eq!(loaded.node_size, 13);
         assert_eq!((settings.fade_out, loaded.fade_out), (0, 0));
         assert_eq!(loaded.snap_reach, 12);
         assert_eq!((loaded.show_background, loaded.background_brightness), (false, 70));

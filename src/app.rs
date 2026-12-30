@@ -26,6 +26,7 @@ use crate::ui::{
     seek_bar,
     settings_window::SettingsWindow,
     setup_window::{self, SetupWindow},
+    speed_bar,
     timing_window::{Request, TimingWindow},
     transform_window::{self, TransformWindow},
 };
@@ -43,6 +44,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 mod panels;
+mod status;
 mod tabs;
 use tabs::{MapTab, TabId, TabRequest, Tabs, difficulty_names};
 
@@ -163,6 +165,8 @@ pub struct App {
     sounds: Option<SoundLibrary>,
     /// The `Editor::revision` whose hitsounds the player has.
     sounds_revision: Option<u64>,
+    /// The open popup of a value in the status bar.
+    quick: Option<status::Quick>,
     /// Playback speed in percent.
     speed: i32,
     /// The editor's time as last set by the player. If it differs, something else
@@ -251,6 +255,7 @@ impl App {
             song: None,
             sounds: None,
             sounds_revision: None,
+            quick: None,
             speed: 100,
             heard: 0.0,
             next_frame: None,
@@ -952,7 +957,7 @@ impl App {
     }
 
     fn set_speed(&mut self, percent: i32) {
-        self.speed = percent.clamp(25, 200);
+        self.speed = percent.clamp(*speed_bar::RANGE.start(), *speed_bar::RANGE.end());
         if self.is_playing() {
             self.play();
         }
@@ -1055,17 +1060,18 @@ impl App {
         let cursor = pointer.latest_pos().map(|p| view.to_osu(p));
 
         if self.tab.tool == Tool::Select {
-            const ANCHOR_REACH: f32 = 8.0;
-            let anchor_at = |editor: &Editor, at| editor.pick_anchor(at, ANCHOR_REACH / view.scale);
+            // A little around the square counts too, so that small ones can be hit.
+            let reach = self.settings.node_size as f32 / 2.0 + 4.0;
+            let anchor_at = |editor: &Editor, at| editor.pick_anchor(at, reach / view.scale);
             let pressed_anchor = pressed.and_then(|at| anchor_at(editor, at));
             if pressed.is_some() {
                 self.tab.anchor_presses =
                     if pressed_anchor.is_some() { self.tab.anchor_presses + 1 } else { 0 };
                 self.tab.preview = None;
             }
-            // The end of a slider usually has a control point in its middle.
+            // The head and usually the end of a slider have a control point in their middle.
             let on_slider = |e: &Editor, o: &HitObject, at| match pressed_anchor {
-                Some(index) => o.slider().is_some_and(|s| index == s.points.len()),
+                Some(index) => o.slider().is_some_and(|s| index == 0 || index == s.points.len()),
                 None => e.pick(at) == Some(o.id),
             };
             if let Some(at) = pressed
@@ -1187,7 +1193,8 @@ impl App {
             }
             if let Some(at) = right_pressed {
                 self.tab.drag = Drag::None;
-                let anchor = anchor_at(editor, at);
+                // The head has no point of its own that could be removed.
+                let anchor = anchor_at(editor, at).filter(|&i| i > 0);
                 // Removing the only point besides the head deletes the slider.
                 let handled = anchor.is_some_and(|i| self.locked || editor.remove_anchor(i));
                 if let Some(id) = editor.pick(at).filter(|_| !handled) {
@@ -1252,6 +1259,7 @@ impl App {
             skin,
             slider_look,
             blur,
+            node_size: self.settings.node_size as f32,
         };
         scene.paint(&painter, &ghosts);
         if let (Drag::Box { from }, Some(to)) = (self.tab.drag, cursor) {
@@ -1450,11 +1458,12 @@ impl App {
             return;
         }
         let steps = self.wheel.steps(ctx);
+        let is_playing = self.is_playing();
         let Some(editor) = self.tab.editor.as_mut().filter(|_| steps != 0) else { return };
         if modifiers.ctrl {
             editor.step_divisor(-steps);
         } else {
-            editor.seek_ticks(steps * if modifiers.shift { input::FAST } else { 1 });
+            editor.seek_ticks(input::wheel_ticks(steps, modifiers.shift, is_playing));
         }
     }
 

@@ -15,15 +15,17 @@ id = "menu"
 dock = "top"
 size = 26
 items = ["File", "Edit", "View", "Song setup", "Timing", "Editor settings"]
-right = ["artist - title [difficulty]"]
+centre = ["artist - title [difficulty]"]
+right = ["AiMod icon, with a badge for the count", "Export .osz icon", "Open folder icon"]
 
 [[region]]
 id = "status"
 dock = "bottom"
-size = 22
-items = ["cursor position", "grid size", "distance spacing", "selection count or details of the object"]
+size = 26
+items = ["beat snap", "grid size", "distance spacing", "cursor position", "selection count or details of the object"]
 centre = ["message"]
-right = ["slider velocity", "BPM", "beat snap"]
+right = ["slider velocity", "BPM", "meter", "sample set", "volume", "kiai star"]
+click = "− and + step a value on the left, a click on it types or chooses; those on the right open a popup"
 
 [[region]]
 id = "explorer"
@@ -43,7 +45,6 @@ id = "tabs"
 dock = "top"
 size = 32
 items = ["show explorer button, if hidden", "tabs"]
-right = ["AiMod, with count", "Export .osz", "Open folder"]
 tab = ["difficulty or file name", "song title, dimmed", "close button, or dot if unsaved"]
 preview_tab = "italic name; double click makes it permanent"
 
@@ -62,7 +63,7 @@ id = "seek"
 dock = "bottom"
 size = 34
 items = ["time, a click copies it", "play", "seek bar"]
-right = ["another speed, if chosen", "25%", "50%", "75%", "100%", "Volume"]
+right = ["speed, as a handle on a line", "speed in percent, a click types", "Volume"]
 
 [[region]]
 id = "panel"
@@ -71,7 +72,7 @@ size = 148
 resizable = [80, 400]        # proposed; the user asked for the explorer only
 hideable = true
 open = false                 # at first; it takes height, which limits the playfield
-tabs = ["AiMod", "History"]
+tabs = ["AiMod, with count", "History"]
 aimod = ["filter by kind", "messages: severity, timestamp link, text", "count of hidden kinds"]
 
 [[region]]

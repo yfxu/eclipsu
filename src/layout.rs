@@ -24,7 +24,7 @@ const fn region(id: &'static str, dock: Dock, size: f32) -> Region {
 }
 
 pub const MENU: Region = region("menu", Dock::Top, 26.0);
-pub const STATUS: Region = region("status", Dock::Bottom, 22.0);
+pub const STATUS: Region = region("status", Dock::Bottom, 26.0);
 pub const EXPLORER: Region =
     Region { resizable: Some((160.0, 480.0)), ..region("explorer", Dock::Left, 232.0) };
 pub const TABS: Region = region("tabs", Dock::Top, 32.0);

@@ -198,7 +198,10 @@ impl TimingDraft {
     /// Adds a point at the editor's time and selects it. It copies what is in effect
     /// there, so that a new green line changes nothing at first.
     pub fn add(&mut self, editor: &mut Editor, uninherited: bool) -> Result<(), &'static str> {
-        let time = f64::from(timing::to_object_time(editor.time));
+        self.add_at(editor, f64::from(timing::to_object_time(editor.time)), uninherited)
+    }
+
+    fn add_at(&mut self, editor: &mut Editor, time: f64, uninherited: bool) -> Result<(), &'static str> {
         let points = &self.points;
         if let Some(p) = points.iter().find(|p| p.time == time && p.uninherited == uninherited) {
             self.selection = BTreeSet::from([p.id]);
@@ -353,6 +356,48 @@ impl Editor {
         true
     }
 
+    /// The line that decides what `change` changes at a time. For the velocity it is a green
+    /// one, for the BPM and meter a red one. `None` if there is none.
+    pub fn line_for(&self, change: PointChange, time: f64) -> Option<&TimingPoint> {
+        let points = &self.map.timing_points;
+        let reached = &points[..points.partition_point(|p| p.time <= time)];
+        let last = reached.last();
+        match change {
+            PointChange::Velocity(_) => {
+                let same_time = |p: &&TimingPoint| last.is_some_and(|l| l.time == p.time);
+                reached.iter().rev().take_while(same_time).find(|p| !p.uninherited)
+            }
+            PointChange::Bpm(_) | PointChange::Meter(_) => {
+                let mut reds = points.iter().filter(|p| p.is_usable_red());
+                reached.iter().rfind(|p| p.is_usable_red()).or(reds.next())
+            }
+            _ => last.or(points.first()),
+        }
+    }
+
+    /// Changes the line in effect at a time, or with `new` adds a green line there first, all
+    /// as one undo step. Without a `change` the new line only repeats what is in effect.
+    pub fn change_line(
+        &mut self,
+        kind: PointChange,
+        change: Option<PointChange>,
+        time: f64,
+        new: bool,
+    ) -> Result<(), &'static str> {
+        let mut draft = TimingDraft::new(self);
+        if new {
+            draft.add_at(self, time, false)?;
+        } else {
+            let line = self.line_for(kind, time).ok_or("There is no such line at this time yet.")?;
+            draft.select([line.id]);
+        }
+        if let Some(change) = change {
+            draft.change(change);
+        }
+        self.apply_timing(&draft, ObjectOptions::default());
+        Ok(())
+    }
+
     /// Deletes the point in effect at the current time.
     pub fn delete_current_point(&mut self) -> Result<(), &'static str> {
         let mut draft = TimingDraft::new(self);
@@ -412,6 +457,30 @@ mod tests {
         let mut d = TimingDraft::new(e);
         d.select(selected.iter().map(|&i| e.map().timing_points[i].id));
         d
+    }
+
+    #[test]
+    fn one_value_is_changed_in_the_line_in_effect_or_in_a_new_one() {
+        let mut e = editor("0,500,4,2,1,60,1,1\n1000,-50,4,2,1,60,0,1\n2000,400,3,2,1,60,1,0", "");
+        let velocity = PointChange::Velocity(1.5);
+        let time = |e: &Editor, change, at| e.line_for(change, at).map(|p| p.time);
+        assert_eq!(time(&e, velocity, 1500.0), Some(1000.0));
+        assert_eq!(time(&e, velocity, 500.0), None, "red lines have no velocity");
+        assert_eq!(time(&e, velocity, 2000.0), None, "a red line ends the green one");
+        assert_eq!(time(&e, PointChange::Bpm(1.0), 1500.0), Some(0.0));
+        assert_eq!(time(&e, PointChange::Volume(1), -5.0), Some(0.0));
+
+        assert!(e.change_line(velocity, Some(velocity), 500.0, false).is_err());
+        e.change_line(velocity, Some(PointChange::Velocity(4.0)), 1500.0, false).unwrap();
+        assert_eq!(points(&e)[1], "1000,-25,4,2,1,60,0,1");
+        e.change_line(velocity, Some(velocity), 1500.0, true).unwrap();
+        assert_eq!(points(&e)[2], "1500,-66.6666666666667,4,2,1,60,0,1", "the rest is copied");
+        assert!(e.change_line(velocity, Some(velocity), 1500.0, true).is_err(), "there is one already");
+        assert!(e.undo(), "one step for adding and changing it");
+        assert_eq!(points(&e).len(), 3);
+        let volume = PointChange::Volume(30);
+        e.change_line(volume, Some(volume), 2500.0, false).unwrap();
+        assert_eq!(points(&e)[2], "2000,400,3,2,1,30,1,0");
     }
 
     /// Changes one point and applies that.

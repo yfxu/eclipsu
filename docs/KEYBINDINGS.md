@@ -50,7 +50,7 @@ They are defined in `src/input.rs`.
 | `Alt+Up` / `Alt+Down` | Master volume by 5% |
 | `Z` / `V` | First / last object. Again: start / end of the song |
 | `Shift+1`–`9` | Beat snap divisor |
-| Wheel, with `Shift` | Seek one tick, four ticks |
+| Wheel, with `Shift` | Seek one tick, four ticks. Twice as far backward while the song plays |
 | `Ctrl+wheel` / `Alt+wheel` on the timeline | Beat snap divisor / timeline zoom |
 | Right click | Delete (select tool), toggle new combo (other tools), finish a slider or spinner |
 
@@ -116,10 +116,10 @@ Select a single slider to see its control points.
 
 | Mouse | Action |
 | :-- | :-- |
-| Drag a control point | Move it. The head moves the whole slider |
+| Drag a control point | Move it, also the first one. Beside the control points, the head, body and end move the whole slider |
 | `Ctrl` + click the body | Add a control point, which can be dragged right away |
 | Double click or `Ctrl` + click a control point | Switch it between white and red |
-| Right click a control point | Remove it, or turn a red one white |
+| Right click a control point | Remove it, or turn a red one white. On the first one it deletes the slider |
 | Drag the end on the timeline, where the cursor changes | Add or remove repeats, or change a spinner's end |
 | `Shift` + drag the end on the timeline | Change the length in beat snap ticks (not in stable) |
 
@@ -132,6 +132,24 @@ To change one edge of a slider, select the slider, then click its head, a repeat
 Clicking its head or tail on the playfield selects every edge in that place, so with repeats it can be
 several. Selected edges get a blue outline. Click them again, or click the slider's body, to go back to the
 whole slider.
+
+### Status bar
+
+| Mouse and keys | Action |
+| :-- | :-- |
+| `−` / `+` | Step the beat snap, grid size or distance spacing. The spacing changes by 0.1x, with `Shift` by 0.01x |
+| Click the beat snap or grid size | Choose one from a list |
+| Click the spacing | Type it. `Enter` takes it, `Esc` keeps the old one |
+| Click SV, BPM, meter, sample set, volume or the kiai star | Change it in a popup |
+| `Enter` in the popup | Change the timing line that is in effect. Without a green line, SV gets a new one |
+| `Shift+Enter` in the popup | Save it as a new green line at the current time. Not for BPM and meter |
+
+These changes apply at once, as one undo step. They are refused while the timing window has staged changes.
+
+### Playback speed
+
+Drag the handle beside the seek bar. It snaps to steps of 25%, with `Shift` to 5%. A double click goes back to 100%. A
+click on the number lets you type any whole percentage from 25 to 200.
 
 ### Timing window
 

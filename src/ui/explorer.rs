@@ -279,13 +279,7 @@ impl Explorer {
 
     /// Lets the next keys go to the filter. What is in it is selected, so that typing replaces it.
     pub fn focus_filter(&self, ctx: &egui::Context) {
-        use egui::text::{CCursor, CCursorRange};
-        let id = egui::Id::unique(FILTER);
-        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        let all = CCursorRange::two(CCursor::new(0), CCursor::new(self.filter.chars().count()));
-        state.cursor.set_char_range(Some(all));
-        state.store(ctx, id);
-        ctx.memory_mut(|m| m.request_focus(id));
+        super::entry::focus(ctx, egui::Id::unique(FILTER), &self.filter);
     }
 
     /// Tab switches between the filter and the list. Returns whether the list has the keys, and

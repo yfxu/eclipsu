@@ -89,7 +89,7 @@ struct Resolved {
 
 impl Editor {
     /// The set of timing points that do not name one.
-    pub(super) fn default_sample_set(&self) -> SampleSet {
+    pub fn default_sample_set(&self) -> SampleSet {
         match self.map.get("General", "SampleSet") {
             Some("Soft") => SampleSet::Soft,
             Some("Drum") => SampleSet::Drum,

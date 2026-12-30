@@ -2,7 +2,8 @@
 
 use super::new_map_dialog::is_song;
 use super::open_dialog::is_image;
-use crate::layout::{ACCENT, DIM, SUNKEN};
+use super::syntax::{self, Section};
+use crate::layout::{ACCENT, DIM, SUNKEN, TEXT};
 use crate::rendering::background::Background;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osu_audio::waveform::{self, Waveform};
@@ -112,6 +113,8 @@ pub struct TextView {
     lines: Vec<Range<usize>>,
     /// Characters in the longest line.
     longest: usize,
+    /// The lines at which sections start, if this kind of file is coloured.
+    sections: Option<Vec<(usize, Section)>>,
 }
 
 impl TextView {
@@ -135,7 +138,13 @@ impl TextView {
             start += line.len();
         }
         let longest = lines.iter().map(|l| text[l.clone()].chars().count()).max().unwrap_or(0);
-        Ok(Self { file: path.into(), modified: about.modified().ok(), text, lines, longest })
+        let extension = path.extension().unwrap_or_default();
+        let is_coloured = ["osu", "osb"].iter().any(|e| extension.eq_ignore_ascii_case(e));
+        let sections = is_coloured.then(|| {
+            let starts = lines.iter().map(|l| Section::starting(&text[l.clone()]));
+            starts.enumerate().filter_map(|(i, s)| Some((i, s?))).collect()
+        });
+        Ok(Self { file: path.into(), modified: about.modified().ok(), text, lines, longest, sections })
     }
 
     /// Reads the file again if it changed. If that fails, the old text stays.
@@ -163,11 +172,26 @@ impl TextView {
                     ui.set_min_height(row);
                     let number = egui::RichText::new(format!(" {:>digits$}", i + 1)).font(font.clone());
                     ui.add(egui::Label::new(number.color(DIM)).selectable(false));
-                    let line = egui::RichText::new(&self.text[self.lines[i].clone()]).font(font.clone());
-                    ui.add(egui::Label::new(line).extend());
+                    ui.add(egui::Label::new(self.job(i, &font)).extend());
                 });
             }
         });
+    }
+
+    /// A line with its colours.
+    fn job(&self, i: usize, font: &FontId) -> egui::text::LayoutJob {
+        let line = &self.text[self.lines[i].clone()];
+        let format = |colour| egui::TextFormat::simple(font.clone(), colour);
+        let Some(sections) = &self.sections else {
+            return egui::text::LayoutJob::single_section(line.into(), format(TEXT));
+        };
+        let before = sections.partition_point(|s| s.0 <= i);
+        let section = before.checked_sub(1).map_or(Section::Start, |s| sections[s].1);
+        let mut job = egui::text::LayoutJob::default();
+        for (range, colour) in syntax::colours(section, line) {
+            job.append(&line[range], 0.0, format(colour));
+        }
+        job
     }
 
     #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Windows and controls.
 
+pub mod entry;
 pub mod explorer;
 pub mod field;
 pub mod file_view;
@@ -10,6 +11,8 @@ pub mod open_dialog;
 pub mod seek_bar;
 pub mod settings_window;
 pub mod setup_window;
+pub mod speed_bar;
+pub mod syntax;
 pub mod timing_window;
 pub mod transform_window;
 

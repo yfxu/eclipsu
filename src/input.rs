@@ -297,6 +297,13 @@ fn is_digit_action(action: &Action) -> bool {
     matches!(action, Action::SetDivisor(_) | Action::SetGrid(_) | Action::Tool(_))
 }
 
+/// How many ticks the wheel moves the song.
+pub fn wheel_ticks(steps: i32, fast: bool, is_playing: bool) -> i32 {
+    // The song keeps running forward, which would make going back feel slow.
+    let rewind = if is_playing && steps < 0 { 2 } else { 1 };
+    steps * rewind * if fast { FAST } else { 1 }
+}
+
 /// Turns wheel and touchpad movement into whole steps.
 #[derive(Default)]
 pub struct Wheel {
@@ -335,6 +342,12 @@ impl Wheel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wheel_goes_back_further_during_playback() {
+        assert_eq!((wheel_ticks(-1, false, false), wheel_ticks(-1, false, true)), (-1, -2));
+        assert_eq!((wheel_ticks(1, false, true), wheel_ticks(-1, true, true)), (1, -8));
+    }
 
     #[test]
     fn context_and_modifiers_select_the_action() {

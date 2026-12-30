@@ -229,12 +229,28 @@ fn edits_control_points_with_the_mouse() {
 }
 
 #[test]
-fn dragging_the_head_or_body_moves_the_whole_slider() {
+fn dragging_beside_the_first_node_moves_the_whole_slider() {
     let mut w = window_with_slider();
-    w.drag_field((100, 300), (140, 300));
+    // Still on the circle of the head.
+    w.drag_field((80, 300), (120, 300));
     w.drag_field((180, 300), (140, 300));
     assert_eq!(w.slider(), "100,300,1000,2,0,L|200:300,1,100");
     assert!(w.editor().undo() && w.editor().undo());
+}
+
+#[test]
+fn dragging_the_first_node_moves_only_the_head() {
+    let mut w = window_with_slider();
+    w.drag_field((100, 300), (148, 300));
+    let line = w.lines().into_iter().find(|l| l.contains("L|")).unwrap();
+    assert_eq!(line, "148,300,1000,2,0,L|200:300,1,50");
+    assert!(w.editor().undo());
+    // Clicking it still selects the edges there.
+    w.click(100, 300, LEFT);
+    assert_eq!(w.editor().selected_edges(), Some(osu_core::editor::Edges::One(0)));
+    // It cannot be removed, so this deletes the slider as before.
+    w.click(100, 300, RIGHT);
+    assert_eq!(w.slider(), "");
 }
 
 #[test]
@@ -1752,9 +1768,15 @@ fn the_window_follows_the_layout_file() {
             assert!(apart < 1.0, "{id} at {size}: {rect} and not {expected}");
         }
         // What the file lists is there.
-        for text in ["File", "Edit", "View", "Song setup", "Timing", "Editor settings", "Export", "Folder"] {
+        for text in ["File", "Edit", "View", "Song setup", "Timing", "Editor settings"] {
             w.text_position(text);
         }
+        let status = w.app.drawn.get("status").unwrap();
+        for text in ["1/4", "4", "1.00x", "SV 1.00x", "150 BPM", "4/4", "Soft", "60%"] {
+            assert!(w.text_positions(text).iter().any(|at| status.contains(*at)), "{text} at {size}");
+        }
+        let title = w.text_position(" -  []");
+        assert!((title.x - size.x / 2.0).abs() < 3.0, "{title} at {size}");
         for item in definition.regions.iter().find(|r| r.id == "toggles").unwrap().items.iter() {
             if item != "|" {
                 // Without the shortcut, which is one letter.
@@ -1823,6 +1845,18 @@ fn the_explorer_opens_files_and_its_wheel_does_not_move_the_song() {
     w.key(Modifiers::CTRL, Key::F4);
     w.frame(vec![]);
     assert_eq!(tab_names(&w).len(), 3);
+    // The menu of a tab opens the text too.
+    let tab = w.text_position("One");
+    let tabs = w.app.drawn.get("tabs").unwrap();
+    let tab = w.text_positions("One").into_iter().find(|at| tabs.contains(*at)).unwrap_or(tab);
+    w.button(tab, RIGHT, true);
+    w.button(tab, RIGHT, false);
+    w.frame(vec![]);
+    click_text(&mut w, "Open as text");
+    w.frame(vec![]);
+    assert_eq!(w.app.tabs.active().unwrap().name, "One (text)");
+    w.key(Modifiers::CTRL, Key::F4);
+    w.frame(vec![]);
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::E);
     w.frame(vec![]);
     assert!(w.app.drawn.get("explorer").is_none());
@@ -1862,6 +1896,11 @@ fn aimod_finds_problems_and_goes_to_them() {
 
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::A);
     w.frame(vec![]);
+    let (count, _) = w.app.aimod.count(&w.app.settings);
+    w.text_position(&format!("AiMod ({count})"));
+    // The badge in the bar at the top.
+    let badges = w.text_positions(&count.to_string());
+    assert!(badges.iter().any(|at| w.app.drawn.get("menu").unwrap().contains(*at)));
     click_text(&mut w, "Object isn't snapped!");
     assert_eq!((w.editor().time, w.editor().selection().len()), (1213.0, 1));
     // A kind of message can be hidden.
@@ -2481,4 +2520,143 @@ fn the_settings_are_in_sections() {
     w.frame(vec![]);
     w.frame(vec![]);
     assert!(w.has_text("Save power during playback"));
+}
+
+/// Where a text is shown in one of the regions.
+fn text_in(w: &mut Window, region: &str, text: &str) -> Pos2 {
+    let area = w.app.drawn.get(region).unwrap();
+    let found = w.text_positions(text);
+    found.into_iter().find(|at| area.contains(*at)).unwrap_or_else(|| panic!("{text} not in {region}"))
+}
+
+fn click_at(w: &mut Window, at: Pos2) {
+    w.button(at, LEFT, true);
+    w.button(at, LEFT, false);
+    w.frame(vec![]);
+    w.time += 1.0;
+}
+
+#[test]
+fn the_speed_is_dragged_or_typed() {
+    let mut w = Window::new();
+    let number = text_in(&mut w, "seek", "100%");
+    // The line ends just left of the number.
+    let line = |percent: f32| {
+        let right = number.x - 21.0 - 4.0 - 7.0;
+        pos2(right - 98.0 * (200.0 - percent) / 175.0, number.y)
+    };
+    w.drag(line(100.0), line(58.0));
+    assert_eq!(w.app.speed, 50, "it snaps");
+    w.time += 1.0;
+    w.modifiers = Modifiers::SHIFT;
+    w.drag(line(50.0), line(141.0));
+    w.modifiers = NONE;
+    assert_eq!(w.app.speed, 140);
+    w.time += 1.0;
+    click_at(&mut w, line(500.0) - egui::vec2(180.0, 0.0));
+    enter(&mut w, number, "33");
+    assert_eq!(w.app.speed, 33);
+
+    // Something that is not allowed is explained, and the field stays open.
+    enter(&mut w, number, "300");
+    assert_eq!(w.app.speed, 33);
+    w.text_position("Enter a whole number from 25 to 200.");
+    w.key(NONE, Key::Escape);
+    w.frame(vec![]);
+    text_in(&mut w, "seek", "33%");
+    click_at(&mut w, number);
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Text("90".into())]);
+    w.key(NONE, Key::Escape);
+    w.frame(vec![]);
+    assert_eq!(w.app.speed, 33, "Esc keeps the old one");
+}
+
+#[test]
+fn the_status_bar_changes_the_editor() {
+    let mut w = Window::new();
+    let step = |at: Pos2, by: f32| at + egui::vec2(by, 0.0);
+    let snap = text_in(&mut w, "status", "1/4");
+    click_at(&mut w, step(snap, 25.0));
+    assert_eq!(w.editor().divisor, 5);
+    click_at(&mut w, step(snap, -25.0));
+    click_at(&mut w, snap);
+    click_text(&mut w, "1/16");
+    assert_eq!(w.editor().divisor, 16);
+
+    let grid = text_in(&mut w, "status", "4");
+    click_at(&mut w, step(grid, 21.0));
+    assert_eq!(w.editor().grid_size, 8);
+
+    let spacing = text_in(&mut w, "status", "1.00x");
+    click_at(&mut w, step(spacing, 31.0));
+    assert_eq!(w.editor().spacing(), 1.1);
+    enter(&mut w, spacing, "1.35x");
+    assert_eq!(w.editor().spacing(), 1.35);
+    enter(&mut w, spacing, "fast");
+    w.text_position("Enter a number from 0.1 to 6.");
+    assert_eq!(w.editor().spacing(), 1.35);
+    assert_eq!(w.lines().len(), 2, "typing is no shortcut");
+}
+
+#[test]
+fn the_status_bar_changes_timing_lines() {
+    let mut w = Window::new();
+    let velocity = text_in(&mut w, "status", "SV 1.00x");
+    let type_text = |w: &mut Window, text: &str| {
+        // As reported by a real keyboard.
+        w.key(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+        w.frame(vec![Event::Text(text.into())]);
+    };
+    w.editor().seek(1000.0);
+    // Only a red line is there, so the velocity needs a new one.
+    click_at(&mut w, velocity);
+    w.text_position("No green line is in effect here");
+    type_text(&mut w, "20");
+    w.key(NONE, Key::Enter);
+    w.text_position("Enter a number from 0.1 to 10.");
+    assert_eq!(timing_lines(&mut w), [START]);
+    type_text(&mut w, "2");
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    assert_eq!(timing_lines(&mut w), [START, "1000,-50,4,2,1,60,0,0"]);
+    assert!(!w.has_text("Slider velocity"), "it is closed");
+
+    // Later, Enter changes that line and Shift+Enter adds another one.
+    w.editor().seek(1400.0);
+    w.frame(vec![]);
+    click_at(&mut w, velocity);
+    type_text(&mut w, "1.25");
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    assert_eq!(timing_lines(&mut w)[1], "1000,-80,4,2,1,60,0,0");
+    w.time += 1.0;
+    let volume = text_in(&mut w, "status", "60%");
+    click_at(&mut w, volume);
+    type_text(&mut w, "30");
+    w.key(Modifiers::SHIFT, Key::Enter);
+    w.frame(vec![]);
+    assert_eq!(timing_lines(&mut w)[1..], ["1000,-80,4,2,1,60,0,0", "1400,-80,4,2,1,30,0,0"]);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(timing_lines(&mut w).len(), 2, "one step");
+
+    let set = text_in(&mut w, "status", "Soft");
+    click_at(&mut w, set);
+    click_text(&mut w, "Drum");
+    click_text(&mut w, "Change this line");
+    assert_eq!(timing_lines(&mut w)[1], "1000,-80,4,3,1,60,0,0");
+}
+
+#[test]
+fn staged_timing_is_safe_from_the_status_bar() {
+    let mut w = window_with_staged_line();
+    let before = timing_lines(&mut w);
+    let volume = text_in(&mut w, "status", "60%");
+    click_at(&mut w, volume);
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Text("30".into())]);
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    assert_eq!(timing_lines(&mut w), before);
+    assert!(w.app.message.starts_with("Apply or close"), "{}", w.app.message);
 }

@@ -243,6 +243,16 @@ fn moving_an_anchor_fits_the_length_again() {
 }
 
 #[test]
+fn moving_the_head_keeps_the_other_anchors() {
+    let mut e = slider_editor("L|100:0");
+    drag_anchor(&mut e, 0, 50, 0);
+    assert_eq!((e.map.objects[0].pos, shape(&e).as_str()), (Point::new(50, 0), "L|100:0 50"));
+    assert!(e.move_anchor(0, Point::new(50, -20)).is_none(), "it stays inside the playfield");
+    e.undo();
+    assert_eq!((e.map.objects[0].pos, shape(&e).as_str()), (Point::new(0, 0), "L|100:0 100"));
+}
+
+#[test]
 fn anchors_change_the_curve_type() {
     let mut e = slider_editor("L|200:0");
     assert_eq!(e.add_anchor(Vec2::new(100.0, 3.0), false), Some(1));
@@ -261,7 +271,7 @@ fn anchors_change_the_curve_type() {
     assert_eq!(shape(&e), "L|200:0 200");
     assert!(!e.remove_anchor(1), "a slider keeps at least two points");
     assert!(!e.toggle_red_anchor(1), "the end cannot be red");
-    assert!(e.move_anchor(0, Point::new(5, 5)).is_none(), "the head is not an anchor");
+    assert!(!e.toggle_red_anchor(0) && !e.remove_anchor(0), "nor the head");
 }
 
 #[test]
@@ -278,7 +288,7 @@ fn anchors_are_picked_only_on_the_active_slider() {
     let mut e = slider_editor("B|50:80|50:80|100:0");
     assert_eq!(e.pick_anchor(Vec2::new(52.0, 80.0), 5.0), Some(1));
     assert_eq!(e.pick_anchor(Vec2::new(60.0, 80.0), 5.0), None);
-    assert_eq!(e.pick_anchor(Vec2::new(0.0, 0.0), 5.0), None, "head");
+    assert_eq!(e.pick_anchor(Vec2::new(0.0, 0.0), 5.0), Some(0), "head");
     e.time = 5000.0;
     assert_eq!(e.pick_anchor(Vec2::new(52.0, 80.0), 5.0), None, "not visible");
     e.time = 400.0;

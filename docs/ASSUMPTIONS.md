@@ -55,7 +55,12 @@ be looked at later. The ones most worth a look come first.
 - The percentage of the song is only in the tooltip of the time.
 - The wheel over any window or open menu never moves the song, even if there is nothing to scroll in it.
 - A click on the time copies it as `00:01:000 - `, like `Ctrl+C` with nothing selected.
-- Playback speeds other than the four buttons are shown to the right of the seek bar.
+- The speed goes from 25% to 200%. Its handle snaps to steps of 25%, and other speeds can be typed.
+- Values in the status bar change the map at once and not staged, because they are meant to be quick. A new green line
+  copies everything else that is in effect. If the song plays, it goes to the beat snap tick nearest to where the popup
+  was opened. Existing sliders keep their length, as with the timing window.
+- The status bar adds no red lines, because these start a new beat. BPM and meter only change the red line in effect.
+- The badge of AiMod is red if there is an error among the messages, and yellow otherwise.
 - Selected objects are yellow, as the layout file says. A selected slider edge is therefore blue now. In V1 it was
   yellow.
 - `Ctrl+Shift+E` shows the explorer and `Ctrl+Shift+H` the history, as in VS Code or close to it.
@@ -104,6 +109,8 @@ be looked at later. The ones most worth a look come first.
 
 ## Other files
 
+- `.osu` and `.osb` files have colours by meaning, after the osu! wiki: times, positions, types, sounds, and red or green
+  for timing lines. Combo colours are shown in their own colour, made lighter if it could not be read.
 - Text can only be read, up to 64 MB. The text of an open map is the one on disk, without unsaved changes.
 - The waveform shows the loudest points of 2048 to 4096 parts of the song.
 - Playing an audio file pauses nothing else, because only the active tab can play.
@@ -118,6 +125,9 @@ be looked at later. The ones most worth a look come first.
 - Combo numbers are drawn at 0.8 of their size.
 - A spinner is drawn in the old style if the skin has a `spinner-background`, even an empty one. It turns at 477 turns
   per minute, as with auto. Its sizes are from memory of stable.
+- A grey slider ball no larger than a circle, such as osu!'s own, takes the combo colour and lies on a black disc, as a
+  stable user described. A skin's own `sliderb-nd` replaces the disc. Larger grey ones are a glow and stay as they are,
+  unless the skin asks for the combo colour.
 - The slider ball turns in the direction in which it moves, and its animation is as fast as in osu!(lazer). The follow
   circle around it and `hitcircleselect` are not used.
 - Slider ticks are drawn only with a skin, because V1 had none.

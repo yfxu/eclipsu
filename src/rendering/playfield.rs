@@ -60,6 +60,8 @@ pub struct Scene<'a> {
     pub slider_look: SliderLook,
     /// How strongly glass blurs, in osu! pixels.
     pub blur: f32,
+    /// Width of the squares that show control points, in points.
+    pub node_size: f32,
 }
 
 impl Scene<'_> {
@@ -439,7 +441,7 @@ impl Scene<'_> {
         if let Some(slider) = o.slider()
             && self.editor.selection().len() == 1
         {
-            paint_control_points(painter, view, o.pos, &slider.points);
+            paint_control_points(painter, view, self.node_size, o.pos, &slider.points);
         }
     }
 
@@ -452,7 +454,7 @@ impl Scene<'_> {
         let fill = Color32::from_white_alpha(25);
         painter.circle(head, radius - 2.0, fill, Stroke::new(2.0, Color32::from_white_alpha(140)));
         if !ghost.points.is_empty() {
-            paint_control_points(painter, self.view, ghost.head, &ghost.points);
+            paint_control_points(painter, self.view, self.node_size, ghost.head, &ghost.points);
         }
     }
 }
@@ -483,14 +485,14 @@ fn outline_texture(painter: &Painter, radius: f32) -> (egui::TextureHandle, f32)
 }
 
 /// Control points and the lines between them. Repeated points are red.
-fn paint_control_points(painter: &Painter, view: View, head: Point, points: &[Point]) {
+fn paint_control_points(painter: &Painter, view: View, size: f32, head: Point, points: &[Point]) {
     let all: Vec<Point> = std::iter::once(head).chain(points.iter().copied()).collect();
     let screen: Vec<Pos2> = all.iter().map(|&p| view.to_screen(Vec2::from(p))).collect();
     painter.line(screen.clone(), Stroke::new(1.0, Color32::from_white_alpha(150)));
     for (i, at) in screen.iter().enumerate() {
         let red = (i > 0 && all[i - 1] == all[i]) || all.get(i + 1) == Some(&all[i]);
         let fill = if red { Color32::from_rgb(230, 60, 60) } else { Color32::from_gray(230) };
-        let rect = Rect::from_center_size(pos2(at.x, at.y), vec2(8.0, 8.0));
+        let rect = Rect::from_center_size(pos2(at.x, at.y), vec2(size, size));
         painter.rect(rect, 0.0, fill, Stroke::new(1.0, Color32::BLACK), StrokeKind::Outside);
     }
 }

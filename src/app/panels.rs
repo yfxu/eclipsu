@@ -155,36 +155,8 @@ impl App {
     }
 
     fn tab_row(&mut self, ui: &mut egui::Ui) {
-        let has_map = self.tab.editor.is_some();
-        let found = self.aimod.count(&self.settings);
         let mut action = None;
-        let area = ui.max_rect();
-        let mut right = area.right();
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.add_space(6.0);
-                if self.tabs.active().is_some()
-                    && ui.button("Folder").on_hover_text("Open the folder in the file manager").clicked()
-                {
-                    action = Some(Action::ShowFolder);
-                }
-                if has_map {
-                    if ui.button("Export").on_hover_text("Export as .osz").clicked() {
-                        action = Some(Action::Export);
-                    }
-                    let open = self.settings.panel_open && !self.settings.panel_history;
-                    let button = egui::Button::selectable(open, crate::aimod::button_text(found, ui));
-                    if ui.add(button).on_hover_text("Find common mistakes (Ctrl+Shift+A)").clicked() {
-                        action = Some(Action::AiMod);
-                    }
-                }
-                ui.add_space(4.0);
-                right = ui.available_rect_before_wrap().right();
-            },
-        );
-        let tabs = area.with_max_x(right);
+        let tabs = ui.max_rect();
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(tabs).layout(Layout::left_to_right(Align::Min)),
             |ui| {
@@ -223,7 +195,8 @@ impl App {
         let mut action = None;
         ui.horizontal(|ui| {
             let history = self.settings.panel_history;
-            if ui.selectable_label(!history, "AiMod").clicked() && history {
+            let (count, _) = self.aimod.count(&self.settings);
+            if ui.selectable_label(!history, crate::aimod::title(count)).clicked() && history {
                 action = Some(Action::AiMod);
             }
             if ui.selectable_label(history, "History").clicked() && !history {
@@ -260,7 +233,7 @@ impl App {
         let mut action = None;
         let mut paste = false;
         let mut zoom = 0;
-        let has_map = self.tab.editor.is_some();
+        let mut menus_end = 0.0;
         egui::MenuBar::new().ui(ui, |ui| {
             let mut item = |ui: &mut egui::Ui, text: &str, shortcut: &str, value: Action| {
                 // Even an empty shortcut would take some room.
@@ -345,14 +318,16 @@ impl App {
             if ui.selectable_label(self.settings_window.open, "Editor settings").clicked() {
                 self.settings_window.open = !self.settings_window.open;
             }
-            if let Some(editor) = self.tab.editor.as_ref().filter(|_| has_map) {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let get = |key| editor.map().get("Metadata", key).unwrap_or("");
-                    let name = format!("{} - {} [{}]", get("Artist"), get("Title"), get("Version"));
-                    ui.add(egui::Label::new(RichText::new(name).weak()).truncate());
-                });
-            }
+            menus_end = ui.cursor().left();
         });
+        let area = ui.max_rect();
+        let layout = Layout::right_to_left(Align::Center);
+        let buttons = ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(layout), |ui| {
+            let chosen = self.title_buttons(ui);
+            action = chosen.or(action.take());
+            ui.min_rect().left()
+        });
+        self.title(ui, menus_end + 16.0, buttons.inner - 16.0);
         self.zoom_timeline(zoom);
         if paste {
             self.keys.request_paste(ui.ctx());
@@ -362,8 +337,68 @@ impl App {
         }
     }
 
+    /// The song and difficulty, in the middle of the window if there is room.
+    fn title(&self, ui: &mut egui::Ui, left: f32, right: f32) {
+        let Some(editor) = &self.tab.editor else { return };
+        let get = |key| editor.map().get("Metadata", key).unwrap_or("");
+        let name = format!("{} - {} [{}]", get("Artist"), get("Title"), get("Version"));
+        let font = egui::FontId::proportional(13.0);
+        let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), font, layout::TEXT);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((right - left).max(1.0));
+        let galley = ui.painter().layout_job(job);
+        let (area, size) = (ui.max_rect(), galley.size());
+        let x = (area.center().x - size.x / 2.0).min(right - size.x).max(left);
+        let at = egui::pos2(x, area.center().y - size.y / 2.0);
+        if galley.elided {
+            let rect = Rect::from_min_size(at, size);
+            ui.interact(rect, egui::Id::unique("title"), Sense::hover()).on_hover_text(name);
+        }
+        ui.painter().galley(at, galley, layout::TEXT);
+    }
+
+    /// AiMod, export and folder, from right to left.
+    fn title_buttons(&self, ui: &mut egui::Ui) -> Option<Action> {
+        let (has_map, has_tab) = (self.tab.editor.is_some(), self.tabs.active().is_some());
+        let (count, has_error) = if has_map { self.aimod.count(&self.settings) } else { (0, false) };
+        let is_open = has_map && self.settings.panel_open && !self.settings.panel_history;
+        let aimod = format!("{}: find common mistakes (Ctrl+Shift+A)", crate::aimod::title(count));
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let mut action = None;
+        for (icon, hint, value, enabled, on) in [
+            (Icon::Folder, "Open the folder in the file manager", Action::ShowFolder, has_tab, false),
+            (Icon::Export, "Export as .osz", Action::Export, has_map, false),
+            (Icon::Check, aimod.as_str(), Action::AiMod, has_map, is_open),
+        ] {
+            let (rect, _) = ui.allocate_exact_size(TITLE_BUTTON, Sense::hover());
+            let sense = if enabled { Sense::click() } else { Sense::hover() };
+            let response = ui.interact(rect, egui::Id::unique(("title button", icon as u8)), sense);
+            let painter = ui.painter();
+            if on {
+                painter.rect_filled(rect, 3.0, layout::ACTIVE);
+            } else if enabled && response.hovered() {
+                painter.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+            let colour = match (enabled, on || response.hovered()) {
+                (false, _) => layout::DIM.gamma_multiply(0.5),
+                (true, true) => Color32::WHITE,
+                (true, false) => layout::TEXT,
+            };
+            let is_aimod = icon == Icon::Check;
+            // To the left, where the badge leaves room.
+            let centre = rect.center() - egui::vec2(if is_aimod { 5.0 } else { 0.0 }, 0.0);
+            icon.paint(painter, centre, colour);
+            if is_aimod && count > 0 {
+                badge(painter, centre + egui::vec2(9.0, -4.0), count, has_error);
+            }
+            if response.on_hover_text(hint).clicked() {
+                action = Some(value);
+            }
+        }
+        action
+    }
+
     /// What the status bar says about the selection, with the colour of the combo.
-    fn selection_text(&self, editor: &Editor) -> (String, Option<Color32>) {
+    pub(super) fn selection_text(&self, editor: &Editor) -> (String, Option<Color32>) {
         let mut selected = editor.selected_objects();
         let (Some(o), None) = (selected.next(), selected.next()) else {
             let count = editor.selection().len();
@@ -388,64 +423,6 @@ impl App {
             }
         }
         (text, tint)
-    }
-
-    fn status(&mut self, ui: &mut egui::Ui) {
-        let area = ui.max_rect();
-        let painter = ui.painter().clone();
-        let font = egui::FontId::proportional(12.5);
-        let layout_text = |text: &str, colour: Color32, width: f32| {
-            let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font.clone(), colour);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
-            painter.layout_job(job)
-        };
-        let draw = |galley: Arc<egui::Galley>, x: f32| {
-            let at = egui::pos2(x, area.center().y - galley.size().y / 2.0);
-            painter.galley(at, galley, layout::TEXT);
-        };
-        let (mut left, mut right) = (area.left(), area.right());
-        let strong = ui.visuals().strong_text_color();
-        let message = layout_text(&self.message, strong, area.width() * 0.6);
-        if let Some(editor) = &self.tab.editor {
-            let points = &editor.map().timing_points;
-            let velocity = 1.0 / timing::velocity_divisor(points, editor.time).max(0.001);
-            let bpm = timing::grid_at(points, editor.time).map_or(0.0, |g| 60_000.0 / g.beat_length);
-            let text =
-                format!("SV {velocity:.2}x    {} BPM    1/{}", (bpm * 100.0).round() / 100.0, editor.divisor);
-            let galley = layout_text(&text, layout::TEXT, area.width());
-            right -= galley.size().x;
-            draw(galley, right);
-            right -= 16.0;
-
-            let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|p| self.playfield_area.contains(*p));
-            let at = pointer.map(|p| View::fit(self.playfield_area).to_osu(p));
-            let at = at.map_or(String::new(), |p| format!("{:.0}, {:.0}", p.x, p.y));
-            let (selection, tint) = self.selection_text(editor);
-            let spacing = format!("Spacing {:.2}x", editor.spacing());
-            let grid = format!("Grid {}", editor.grid_size);
-            // A message is more important than the values.
-            let reserved = if self.message.is_empty() { 0.0 } else { message.size().x + 16.0 };
-            let end = right - reserved;
-            // The position changes all the time, so its room is constant.
-            for (text, colour, width) in [
-                (&at, layout::TEXT, 62.0),
-                (&grid, layout::TEXT, 0.0),
-                (&spacing, layout::TEXT, 0.0),
-                (&selection, tint.unwrap_or(layout::TEXT), 0.0),
-            ] {
-                if end - left < 20.0 {
-                    break;
-                }
-                let galley = layout_text(text, colour, end - left);
-                let used = galley.size().x.max(width);
-                draw(galley, left);
-                left += used + 14.0;
-            }
-        }
-        // In the middle of the window if there is room.
-        let width = message.size().x;
-        let at = (area.center().x - width / 2.0).min(right - width).max(left);
-        draw(message, at);
     }
 
     // --- Around the playfield ---
@@ -609,14 +586,8 @@ impl App {
                 let (response, shown) = button.ui(ui, |ui| self.settings.show_volume(ui));
                 response.on_hover_text("Alt+Up / Alt+Down");
                 volume = shown.map_or(Ok(false), |s| s.inner);
-                for percent in [100, 75, 50, 25] {
-                    if ui.selectable_label(speed == percent, format!("{percent}%")).clicked() {
-                        speed = percent;
-                    }
-                }
-                let is_other = speed % 25 != 0 || speed > 100;
-                let other = if is_other { format!("{speed}%") } else { String::new() };
-                ui.add_sized([36.0, 20.0], egui::Label::new(other));
+                speed = speed_bar::show(ui, speed).unwrap_or(speed);
+                ui.add_space(4.0);
                 self.seek_area = seek_bar::show(ui, editor);
             });
         });
@@ -628,6 +599,22 @@ impl App {
             self.set_speed(speed);
         }
     }
+}
+
+/// Width and height of the buttons beside the title.
+const TITLE_BUTTON: egui::Vec2 = egui::vec2(34.0, 22.0);
+
+fn badge(painter: &egui::Painter, centre: Pos2, count: usize, has_error: bool) {
+    let text = if count > 99 { "99+".into() } else { count.to_string() };
+    let (fill, colour) = if has_error {
+        (Color32::from_rgb(0xd8, 0x3a, 0x3a), Color32::WHITE)
+    } else {
+        (Color32::from_rgb(0xf0, 0xa8, 0x30), Color32::BLACK)
+    };
+    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(9.0), colour);
+    let size = egui::vec2((galley.size().x + 6.0).max(12.0), 12.0);
+    painter.rect_filled(Rect::from_center_size(centre, size), 6.0, fill);
+    painter.galley(centre - galley.size() / 2.0, galley, colour);
 }
 
 fn divider(ui: &mut egui::Ui) {

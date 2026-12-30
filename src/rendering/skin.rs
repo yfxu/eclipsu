@@ -29,6 +29,8 @@ pub enum Look {
         texture: TextureHandle,
         /// In pixels of a normal image, also for those with `@2x`.
         size: Vec2,
+        /// Whether it has no colours. Only looked at for slider balls.
+        grey: bool,
     },
 }
 
@@ -184,10 +186,11 @@ impl Skin {
             if image.pixels().iter().all(|p| p.a() == 0) {
                 return Look::Hidden;
             }
+            let grey = name.starts_with("sliderb") && image.pixels().iter().all(is_grey);
             let size = image.resolution().map(|s| s as f32 / scale);
             let options = TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
             let texture = ctx.load_texture(name, image, options);
-            return Look::Image { texture, size: size.into() };
+            return Look::Image { texture, size: size.into(), grey };
         }
         Look::Missing
     }
@@ -246,9 +249,20 @@ impl Skin {
             let size = if let Look::Image { size, .. } = look { size.max_elem() } else { 0.0 };
             look.paint(painter, at, scale * (LARGEST / size.max(1.0)).min(1.0), angle, tint);
         };
-        // These two do not turn. The second one only adds light.
-        paint(&look("sliderb-nd"), 0.0, Color32::from_gray(5));
-        paint(&ball, angle, if self.ini.tints_ball { combo } else { colour(self.ini.ball) });
+        // Balls like the one of osu! itself are grey, with gaps. It is shown in the combo's
+        // colour on a black disc. Grey ones that are larger than a circle are a glow around it.
+        let is_plain = matches!(&ball, Look::Image { size, grey: true, .. } if size.max_elem() <= CIRCLE);
+        const BLACK: Color32 = Color32::from_gray(5);
+        // The parts around the ball do not turn. The last one only adds light.
+        match (look("sliderb-nd"), &ball) {
+            (Look::Missing, Look::Image { size, .. }) if is_plain => {
+                // A little smaller, so that it does not show around the edge.
+                painter.circle_filled(at, size.min_elem() / 2.0 * scale * 0.98, BLACK);
+            }
+            (disc, _) => paint(&disc, 0.0, BLACK),
+        }
+        let is_tinted = is_plain || self.ini.tints_ball;
+        paint(&ball, angle, if is_tinted { combo } else { colour(self.ini.ball) });
         paint(&look("sliderb-spec"), 0.0, Color32::from_rgba_premultiplied(255, 255, 255, 0));
         true
     }
@@ -299,7 +313,7 @@ impl Look {
     /// Draws the image around a point. `scale` is in points per skin pixel, and `angle` is
     /// clockwise.
     pub fn paint(&self, painter: &Painter, at: Pos2, scale: f32, angle: f32, tint: Color32) {
-        let Self::Image { texture, size } = self else { return };
+        let Self::Image { texture, size, .. } = self else { return };
         let rect = Rect::from_center_size(at, *size * scale);
         let mut mesh = egui::Mesh::with_texture(texture.id());
         mesh.add_rect_with_uv(rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
@@ -312,6 +326,11 @@ impl Look {
     pub fn is_missing(&self) -> bool {
         matches!(self, Self::Missing)
     }
+}
+
+fn is_grey(p: &Color32) -> bool {
+    let (low, high) = (p.r().min(p.g()).min(p.b()), p.r().max(p.g()).max(p.b()));
+    high - low <= 8
 }
 
 fn read_image(file: &Path) -> Option<egui::ColorImage> {
@@ -364,7 +383,7 @@ mod tests {
         let skin = Skin::open(&folder).unwrap();
         let ctx = Context::default();
         let image = |name: &str| match skin.look(&ctx, name) {
-            Look::Image { texture, size } => (texture.resolution()[0], size.x),
+            Look::Image { texture, size, .. } => (texture.resolution()[0], size.x),
             _ => panic!("{name}"),
         };
         assert_eq!(image("hitcircle"), (128, 128.0));
@@ -385,6 +404,11 @@ mod tests {
         let again = Skin::open(&folder).unwrap();
         assert!(again.paint_ball(&painter, Pos2::ZERO, 1.0, 0.0, 5000.0, 1.0, Color32::RED));
         assert!(!skin.paint_number(&painter, Pos2::ZERO, 12, 1.0, Color32::WHITE), "there is no 2");
+        let is_grey = |s: &Skin| matches!(s.look(painter.ctx(), "sliderb0"), Look::Image { grey: true, .. });
+        assert!(is_grey(&again));
+        let red = image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 9, 9, 255]));
+        red.save(folder.join("sliderb0.png")).unwrap();
+        assert!(!is_grey(&Skin::open(&folder).unwrap()));
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(Skin::open(&folder).is_none());
     }
