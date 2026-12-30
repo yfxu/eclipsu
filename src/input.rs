@@ -128,6 +128,11 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
     let Modifiers { ctrl, shift, alt, .. } = modifiers;
     match (ctrl, shift, alt, sample_set) {
         (false, true, false, Some(set)) => return Some(SampleSet(Part::Normal, set)),
+        // Closes the tab, as in most programs. In stable it is this sample set.
+        (true, false, false, _) if key == Key::W => return Some(CloseTab),
+        (true, true, false, _) if key == Key::W => {
+            return Some(SampleSet(Part::Additions, Some(self::SampleSet::Normal)));
+        }
         (true, false, false, Some(set)) => return Some(SampleSet(Part::Additions, set)),
         _ => {}
     }
@@ -269,6 +274,7 @@ fn may_repeat(action: &Action) -> bool {
     !matches!(
         action,
         Clone
+            | CloseTab
             | TogglePlay
             | NewCombo
             | Addition(_)
@@ -337,6 +343,7 @@ mod tests {
         assert_eq!(action(Modifiers::ALT, Key::Z), None);
         assert_eq!(action(Modifiers::NONE, Key::E), Some(Action::Addition(Addition::Finish)));
         assert_eq!(action(Modifiers::SHIFT, Key::Q), Some(Action::SampleSet(Part::Normal, None)));
+        assert_eq!(action(Modifiers::CTRL, Key::W), Some(Action::CloseTab));
         let soft = Some(SampleSet::Soft);
         assert_eq!(action(Modifiers::CTRL, Key::E), Some(Action::SampleSet(Part::Additions, soft)));
     }

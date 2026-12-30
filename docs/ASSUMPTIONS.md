@@ -5,8 +5,9 @@ be looked at later. The ones most worth a look come first.
 
 ## Worth a look first
 
-1. **`Ctrl+F4` and the middle mouse button close a tab.** `Ctrl+W` would be usual, but it is already the normal sample
-   set for additions, as in stable.
+1. **New objects snap to others less than 6.4 osu! pixels away**, as in osu!(lazer). Stable's distance is not known. It
+   applies to circles and the heads of sliders that are placed, not to objects that are dragged, and it wins over grid
+   snap but not over distance snap.
 2. **The playfield uses the skin `User` at first**, so it looks different from V1 right after the update. **Default**
    in the editor settings brings the look of V1 back.
 3. **HP and OD suggestions of AiMod are left out**, although V2.md lists them. As far as known, stable shows them only
@@ -26,6 +27,9 @@ be looked at later. The ones most worth a look come first.
 - Files of other game modes open as text.
 - Tabs are saved in `~/.local/state/osu-stable-editor/session`.
 
+- `Ctrl+W` closes a tab, as the user asked. In stable it is the normal sample set for additions, which is now on
+  `Ctrl+Shift+W`. `Ctrl+F4` and the middle mouse button close tabs too.
+
 ## Explorer
 
 - It finds the songs folder as the open dialog does. Folders are sorted by artist and title.
@@ -37,6 +41,8 @@ be looked at later. The ones most worth a look come first.
 - The status bar shows position, combo and other details of the selection as well, because V1 had them in the panel
   that is gone. Messages are in its middle.
 - The percentage of the song is only in the tooltip of the time.
+- The wheel over any window or open menu never moves the song, even if there is nothing to scroll in it.
+- A click on the time copies it as `00:01:000 - `, like `Ctrl+C` with nothing selected.
 - Playback speeds other than the four buttons are shown to the right of the seek bar.
 - Selected objects are yellow, as the layout file says. A selected slider edge is therefore blue now. In V1 it was
   yellow.
@@ -94,6 +100,7 @@ be looked at later. The ones most worth a look come first.
 
 - The `@2x` images are used once a circle on screen is larger than 128 pixels, and stay in use from then on. Spinners
   always use the normal ones, because they are large.
+- Slider bodies have the colours and opacity of osu!(lazer)'s copy of stable's sliders, also without a skin.
 - Combo numbers are drawn at 0.8 of their size.
 - A spinner is drawn in the old style if the skin has a `spinner-background`, even an empty one. It turns at 477 turns
   per minute, as with auto. Its sizes are from memory of stable.

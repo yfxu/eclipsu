@@ -140,6 +140,14 @@ impl Window {
         self.app.open_file(path, true, &ctx);
     }
 
+    /// Opens the usual map with more lines at its start.
+    fn load_text(&mut self, lines: &str) {
+        let text = MAP.replace("[Difficulty]", &format!("{lines}\n[Difficulty]"));
+        let map = osu_core::beatmap::Beatmap::parse(text.as_bytes()).unwrap();
+        let (path, ctx) = (Path::new("/nonexistent/other.osu"), self.ctx.clone());
+        self.app.show_map(Editor::new(map, path.into()), path, true, &ctx);
+    }
+
     fn editor(&mut self) -> &mut Editor {
         self.app.tab.editor.as_mut().unwrap()
     }
@@ -582,7 +590,7 @@ fn hitsounds_one_edge_of_a_slider_on_the_timeline() {
 fn sample_set_lists_work_with_shortcuts_afterwards() {
     let mut w = Window::new();
     w.click(100, 100, LEFT);
-    let list = w.text_position("Set");
+    let list = w.text_position("Sample set");
     w.button(list, LEFT, true);
     w.button(list, LEFT, false);
     w.frame(vec![]);
@@ -1746,7 +1754,8 @@ fn the_window_follows_the_layout_file() {
         }
         for item in definition.regions.iter().find(|r| r.id == "toggles").unwrap().items.iter() {
             if item != "|" {
-                let name = item.split(' ').next().unwrap();
+                // Without the shortcut, which is one letter.
+                let name = item.rsplit_once(' ').filter(|p| p.1.len() == 1).map_or(item.as_str(), |p| p.0);
                 let at = w.text_position(name);
                 assert!(w.app.drawn.get("toggles").unwrap().contains(at), "{name} at {size}");
             }
@@ -1977,4 +1986,137 @@ fn objects_keep_their_beats_in_another_map() {
     let times: Vec<i32> = w.editor().map().objects.iter().map(|o| o.time).collect();
     assert_eq!(times, [1000, 1100], "half a beat");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_wheel_over_a_window_does_not_move_the_song() {
+    let mut w = Window::new();
+    let over = w.app.playfield_area.min + egui::vec2(60.0, 200.0);
+    w.frame(vec![Event::PointerMoved(over)]);
+    w.wheel(-1.0);
+    let before = w.editor().time;
+    assert!(before > 0.0);
+    w.app.settings_open = true;
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    w.wheel(-1.0);
+    assert_eq!(w.editor().time, before);
+    let beside = w.app.playfield_area.max - egui::vec2(20.0, 20.0);
+    w.frame(vec![Event::PointerMoved(beside)]);
+    w.wheel(-1.0);
+    assert!(w.editor().time > before, "beside the window it still does");
+}
+
+#[test]
+fn new_objects_snap_to_those_nearby() {
+    let mut w = Window::new();
+    w.editor().place_slider(Point::new(101, 303), &[Point::new(201, 303)], 1000, false);
+    w.editor().time = 1100.0;
+    w.key(NONE, Key::Num2);
+    w.click(204, 299, LEFT);
+    assert!(w.lines().iter().any(|l| l.starts_with("201,303,1100,")), "slider end: {:?}", w.lines());
+    w.key(Modifiers::CTRL, Key::Z);
+    w.click(105, 300, LEFT);
+    assert!(w.lines().iter().any(|l| l.starts_with("101,303,1100,")), "slider head: {:?}", w.lines());
+    w.key(Modifiers::CTRL, Key::Z);
+    w.click(110, 303, LEFT);
+    assert!(
+        w.lines().iter().any(|l| l.starts_with("108,304,1100,") || l.starts_with("112,304,1100,")),
+        "{:?}",
+        w.lines()
+    );
+}
+
+#[test]
+fn the_open_dialog_works_with_the_keyboard() {
+    let dir = temporary("open-keys");
+    std::fs::create_dir_all(dir.join("folder")).unwrap();
+    for name in ["a.osu", "b.osu", "c.osu"] {
+        std::fs::write(dir.join(name), MAP).unwrap();
+    }
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.open_file(&dir.join("a.osu"), false, &ctx);
+    let tabs = w.app.tabs.list.len();
+    w.key(Modifiers::CTRL, Key::O);
+    w.frame(vec![]);
+    w.key(NONE, Key::ArrowDown);
+    w.key(NONE, Key::ArrowDown);
+    w.key(NONE, Key::ArrowDown);
+    w.key(NONE, Key::ArrowUp);
+    w.key(NONE, Key::Enter);
+    assert!(matches!(w.app.dialog, Dialog::None));
+    assert_eq!(w.editor().path(), dir.join("b.osu"), "the open one was marked first");
+    assert_eq!(w.app.tabs.list.len(), tabs, "the preview tab is replaced");
+
+    // A permanent tab stays.
+    w.app.tabs.list[tabs - 1].preview = false;
+    w.key(Modifiers::CTRL, Key::O);
+    w.frame(vec![Event::Text("c.o".into())]);
+    w.frame(vec![]);
+    w.key(NONE, Key::Enter);
+    assert_eq!(w.editor().path(), dir.join("c.osu"));
+    assert_eq!(w.app.tabs.list.len(), tabs + 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn ctrl_w_asks_before_closing_a_tab_with_changes() {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL, Key::A);
+    w.key(NONE, Key::W);
+    w.key(Modifiers::CTRL, Key::W);
+    assert!(matches!(w.app.dialog, Dialog::Unsaved(_)));
+    w.key(NONE, Key::Escape);
+    assert_eq!(w.app.tabs.list.len(), 1);
+    w.editor().undo();
+    w.key(Modifiers::CTRL, Key::W);
+    assert!(w.app.tabs.list.is_empty());
+}
+
+#[test]
+fn the_cursor_shows_where_a_slider_can_be_repeated() {
+    let mut w = window_with_slider();
+    w.editor().select_in_time(0.0, 1.0, false);
+    // Beyond the other objects.
+    w.editor().place_slider(Point::new(100, 300), &[Point::new(200, 300)], 3000, false);
+    w.editor().time = 3000.0;
+    let at = |w: &Window, ms: f32| w.app.timeline_area.center() + egui::vec2(ms * w.app.zoom, 0.0);
+    let (end, middle) = (at(&w, 400.0), at(&w, 200.0));
+    w.frame(vec![Event::PointerMoved(end)]);
+    w.frame(vec![]);
+    assert_eq!(w.cursor, egui::CursorIcon::ResizeHorizontal);
+    w.frame(vec![Event::PointerMoved(middle)]);
+    w.frame(vec![]);
+    assert_eq!(w.cursor, egui::CursorIcon::Default);
+    w.key(NONE, Key::L);
+    w.frame(vec![Event::PointerMoved(end)]);
+    w.frame(vec![]);
+    assert_eq!(w.cursor, egui::CursorIcon::Default, "locked");
+}
+
+#[test]
+fn a_click_on_the_time_copies_it() {
+    let mut w = Window::new();
+    w.editor().time = 1200.0;
+    w.frame(vec![]);
+    // The status bar can show the same time.
+    let at = w.last_text_position("00:01:200");
+    w.button(at, LEFT, true);
+    w.button(at, LEFT, false);
+    assert_eq!(w.app.message, "Copied 00:01:200.");
+}
+
+#[test]
+fn the_word_in_breaks_moves_with_the_timeline() {
+    let mut w = Window::new();
+    w.load_text("[Events]\n2,2000,60000\n");
+    w.app.zoom = 0.3;
+    w.editor().time = 20_000.0;
+    let before = w.text_positions("Break");
+    w.editor().time = 20_100.0;
+    let after = w.text_positions("Break");
+    assert!(before.len() > 2);
+    assert!((before[1].x - after[1].x - 30.0).abs() < 1.0, "{before:?} {after:?}");
 }

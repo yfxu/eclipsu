@@ -36,8 +36,10 @@ void main() {
     float soft = fwidth(edge);
     const float BORDER = 52.0 / 59.0; // as in stable, where the border is 7 of 59 pixels
     float in_border = smoothstep(BORDER - soft, BORDER + soft, edge);
-    vec3 track = mix(body * 0.55, body * 0.2, edge / BORDER);
-    float a = alpha * mix(0.8, 1.0, in_border) * clamp((1.0 - edge) / soft, 0.0, 1.0);
+    // The colours and the opacity are those of osu!(lazer)'s copy of stable's sliders.
+    vec3 middle = min(body * 1.125 + 0.25, 1.0);
+    vec3 track = mix(middle, body / 1.1, min(edge / BORDER, 1.0));
+    float a = alpha * mix(0.7, 1.0, in_border) * clamp((1.0 - edge) / soft, 0.0, 1.0);
     result = vec4(mix(track, border, in_border) * a, a); // premultiplied, like egui
 }";
 

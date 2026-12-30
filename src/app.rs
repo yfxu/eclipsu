@@ -1393,6 +1393,11 @@ impl App {
         if dragged.is_some() || (matches!(self.tab.drag, Drag::None) && hover.is_some_and(on_edge)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
+        let on_end = |at| timeline.pick(at).is_some_and(|id| timeline.is_on_end(id, at));
+        let can_drag = matches!(self.tab.drag, Drag::None) && !self.locked && hover.is_some_and(on_end);
+        if can_drag || matches!(self.tab.drag, Drag::TimelineEnd { .. }) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
         if let (Drag::TimelineBox { from }, Some(to)) = (self.tab.drag, cursor) {
             let (a, b) = (timeline.x(from), timeline.x(to));
             selection_box(&painter, Rect::from_x_y_ranges(a.min(b)..=a.max(b), area.y_range()));
@@ -1408,7 +1413,10 @@ impl App {
 
     fn handle_wheel(&mut self, ctx: &egui::Context) {
         let (modifiers, pointer) = ctx.input(|i| (i.modifiers, i.pointer.latest_pos()));
-        if modifiers.alt || self.is_wheel_taken(pointer) {
+        // Windows and menus scroll what is in them, or nothing.
+        let layer = pointer.and_then(|at| ctx.layer_id_at(at));
+        let is_covered = layer.is_some_and(|l| l.order != egui::Order::Background);
+        if modifiers.alt || is_covered || self.is_wheel_taken(pointer) {
             return;
         }
         let steps = self.wheel.steps(ctx);
@@ -1588,7 +1596,9 @@ impl App {
                     result = Some(match dialog.kind {
                         open_dialog::Kind::Beatmap => Box::new(move |app| {
                             app.dialog = Dialog::None;
-                            app.open_file(&path, true, &ctx);
+                            // A preview tab is replaced, as by a click in the explorer.
+                            let keep = !app.tabs.active().is_some_and(|t| t.preview);
+                            app.open_file(&path, keep, &ctx);
                         }),
                         open_dialog::Kind::Song => Box::new(move |app| app.ask_for_names(&path)),
                         open_dialog::Kind::Image => Box::new(move |app| app.set_background(&path)),
@@ -1872,7 +1882,10 @@ fn placed_at(
     let snaps = by_distance && matches!(draft, Draft::None) && tool != Tool::Spinner;
     match editor.snap_distance(at, editor.placement_time()).filter(|_| snaps) {
         Some(p) => (editor.clamp_position(p), is_outside(p)),
-        None => (editor.snap_position(at, to_grid), false),
+        None => {
+            let near = if tool == Tool::Spinner { None } else { editor.snap_to_object(at) };
+            (near.unwrap_or_else(|| editor.snap_position(at, to_grid)), false)
+        }
     }
 }
 

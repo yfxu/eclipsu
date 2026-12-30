@@ -259,7 +259,7 @@ impl App {
             ui.menu_button("File", |ui| {
                 item(ui, "Open…", "Ctrl+O", Action::Open);
                 item(ui, "Save", "Ctrl+S", Action::Save);
-                item(ui, "Close tab", "Ctrl+F4", Action::CloseTab);
+                item(ui, "Close tab", "Ctrl+W", Action::CloseTab);
                 ui.separator();
                 item(ui, "New beatmap…", "", Action::NewMap);
                 item(ui, "New difficulty…", "", Action::NewDifficulty);
@@ -502,13 +502,13 @@ impl App {
         let hitsounds = self.tab.editor.as_ref().map(Editor::current_hitsounds).unwrap_or_default();
         let all = |a| !hitsounds.is_empty() && hitsounds.iter().all(|h| h.has(a));
         for (on, text, name, key, action) in [
-            (combo, "NC", "New combo", "Q", Action::NewCombo),
-            (all(Addition::Whistle), "Wh", "Whistle", "W", Action::Addition(Addition::Whistle)),
-            (all(Addition::Finish), "Fi", "Finish", "E", Action::Addition(Addition::Finish)),
-            (all(Addition::Clap), "Cl", "Clap", "R", Action::Addition(Addition::Clap)),
-            (self.grid_snap, "Grid", "Grid snap", "T", Action::GridSnap),
-            (self.distance_snap, "Dist", "Distance snap", "Y", Action::DistanceSnap),
-            (self.locked, "Lock", "Lock notes", "L", Action::LockNotes),
+            (combo, "New combo", "New combo", "Q", Action::NewCombo),
+            (all(Addition::Whistle), "Whistle", "Whistle", "W", Action::Addition(Addition::Whistle)),
+            (all(Addition::Finish), "Finish", "Finish", "E", Action::Addition(Addition::Finish)),
+            (all(Addition::Clap), "Clap", "Clap", "R", Action::Addition(Addition::Clap)),
+            (self.grid_snap, "Grid snap", "Grid snap", "T", Action::GridSnap),
+            (self.distance_snap, "Distance", "Distance snap", "Y", Action::DistanceSnap),
+            (self.locked, "Lock notes", "Lock notes", "L", Action::LockNotes),
         ] {
             if action == Action::GridSnap {
                 divider(ui);
@@ -520,8 +520,14 @@ impl App {
             }
         }
         divider(ui);
-        self.sample_set(ui, Part::Normal, "Set", "Sample set (Shift+Q W E R)", height);
-        self.sample_set(ui, Part::Additions, "Add", "Sample set of additions (Ctrl+Q W E R)", height);
+        self.sample_set(ui, Part::Normal, "Sample set", "Sample set (Shift+Q W E R)", height);
+        self.sample_set(
+            ui,
+            Part::Additions,
+            "Additions",
+            "Sample set of additions (Ctrl+Q E R, Ctrl+Shift+W for normal)",
+            height,
+        );
     }
 
     fn sample_set(&mut self, ui: &mut egui::Ui, part: Part, name: &str, hint: &str, height: f32) {
@@ -530,17 +536,17 @@ impl App {
         let first = sets.next().unwrap_or(0);
         let current = sets.all(|s| s == first).then_some(SampleSet::from_number(first));
         let choices = [
-            ("Auto", "Auto", None),
-            ("Normal", "Norm", Some(SampleSet::Normal)),
-            ("Soft", "Soft", Some(SampleSet::Soft)),
-            ("Drum", "Drum", Some(SampleSet::Drum)),
+            ("Auto", None),
+            ("Normal", Some(SampleSet::Normal)),
+            ("Soft", Some(SampleSet::Soft)),
+            ("Drum", Some(SampleSet::Drum)),
         ];
-        let value = choices.iter().find(|c| current == Some(c.2)).map_or("Mix", |c| c.1);
+        let value = choices.iter().find(|c| current == Some(c.1)).map_or("Mixed", |c| c.0);
         let face = Face { on: false, warn: false, icon: None, text: name, key: value };
         let response = face.show(ui, height).on_hover_text(hint);
         let mut chosen = None;
         egui::Popup::menu(&response).show(|ui| {
-            for (text, _, set) in choices {
+            for (text, set) in choices {
                 if ui.selectable_label(current == Some(set), text).clicked() {
                     chosen = Some(set);
                 }
@@ -559,8 +565,16 @@ impl App {
         let Some(editor) = &mut self.tab.editor else { return };
         ui.horizontal_centered(|ui| {
             // Everything here has a constant width, so that the seek bar does not change its size.
-            let time = ui.label(RichText::new(timestamp(editor.time)).monospace().size(15.0));
-            time.on_hover_text(format!("{:.1}%", editor.time / editor.length().max(1.0) * 100.0));
+            let text = RichText::new(timestamp(editor.time)).monospace().size(15.0);
+            let time = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click()));
+            let percent = editor.time / editor.length().max(1.0) * 100.0;
+            let time = time.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if time.on_hover_text(format!("{percent:.1}%. Click to copy the time.")).clicked() {
+                // In the same form as Ctrl+C, but without the selected objects.
+                let text = format!("{} - ", timestamp(editor.time));
+                self.message = format!("Copied {}.", timestamp(editor.time));
+                ui.ctx().copy_text(text);
+            }
             let (icon, hint) =
                 if playing { (Icon::Pause, "Pause (Space or C)") } else { (Icon::Play, "Play (Space or C)") };
             let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
@@ -645,15 +659,21 @@ impl Face<'_> {
         } else {
             (egui::Align2::CENTER_CENTER, egui::Align2::CENTER_CENTER)
         };
+        let mut used = Rect::NOTHING;
         match self.icon {
             Some(icon) => icon.paint(&painter, at, colour),
             None => {
-                let font = egui::FontId::proportional(if is_low { 11.0 } else { 13.0 });
-                painter.text(at, align, self.text, font, colour);
+                let font = egui::FontId::proportional(if is_low { 10.0 } else { 11.5 });
+                used = painter.text(at, align, self.text, font, colour);
             }
         }
         let font = egui::FontId::proportional(if is_low { 9.0 } else { 10.5 });
-        painter.text(key_at, key_align, self.key, font, key_colour);
+        let key = painter.layout_no_wrap(self.key.into(), font, key_colour);
+        // The name matters more if there is no room for both.
+        let place = key_align.anchor_size(key_at, key.size());
+        if !is_low || place.left() > used.right() + 2.0 {
+            painter.galley(place.min, key, key_colour);
+        }
         response
     }
 }

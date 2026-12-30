@@ -18,6 +18,10 @@ pub struct OpenDialog {
     folder: PathBuf,
     filter: String,
     entries: Vec<Entry>,
+    /// The marked one among those that are shown. The arrow keys move it, and Enter opens it.
+    marked: usize,
+    /// Whether the marked one has to be scrolled into view.
+    reveal: bool,
     error: Option<String>,
 }
 
@@ -53,7 +57,11 @@ impl OpenDialog {
     /// Starts in the folder of the open map, or in the songs folder.
     pub fn new(current: Option<&Path>) -> Self {
         let folder = current.and_then(Path::parent).map_or_else(songs_folder, Path::to_path_buf);
-        Self::at(Kind::Beatmap, folder)
+        let mut dialog = Self::at(Kind::Beatmap, folder);
+        if let Some(path) = current {
+            dialog.mark(path);
+        }
+        dialog
     }
 
     /// Chooses a song, starting in the folder for music.
@@ -69,15 +77,24 @@ impl OpenDialog {
     }
 
     fn at(kind: Kind, folder: PathBuf) -> Self {
-        let mut dialog = Self { kind, folder, filter: String::new(), entries: vec![], error: None };
+        let (filter, entries) = (String::new(), vec![]);
+        let mut dialog = Self { kind, folder, filter, entries, marked: 0, reveal: true, error: None };
         dialog.refresh();
         dialog
     }
 
     fn enter(&mut self, folder: PathBuf) {
-        self.folder = folder;
+        let before = std::mem::replace(&mut self.folder, folder);
         self.filter.clear();
         self.refresh();
+        // After going up, this is the folder it came from.
+        self.mark(&before);
+    }
+
+    /// Marks an entry, or the first one. The filter has to be empty.
+    fn mark(&mut self, path: &Path) {
+        self.marked = self.entries.iter().position(|e| e.path == path).unwrap_or(0);
+        self.reveal = true;
     }
 
     fn refresh(&mut self) {
@@ -125,9 +142,23 @@ impl OpenDialog {
             }
             ui.add(egui::Label::new(self.folder.to_string_lossy()).truncate());
         });
+        // Before the text field, which would use them to move its cursor.
+        let is_empty = self.filter.is_empty();
+        let (up, down, open, back) = ui.input_mut(|i| {
+            let mut count = |key| i.count_and_consume_key(egui::Modifiers::NONE, key);
+            let (up, down) = (count(egui::Key::ArrowUp), count(egui::Key::ArrowDown));
+            let open = count(egui::Key::Enter) > 0;
+            (up, down, open, is_empty && count(egui::Key::Backspace) > 0)
+        });
+        if back {
+            enter = self.folder.parent().map(Path::to_path_buf);
+        }
         let filter = ui.add(
             egui::TextEdit::singleline(&mut self.filter).hint_text("Filter").desired_width(f32::INFINITY),
         );
+        if filter.changed() {
+            (self.marked, self.reveal) = (0, true);
+        }
         if ui.memory(|m| m.focused().is_none()) {
             filter.request_focus();
         }
@@ -144,6 +175,14 @@ impl OpenDialog {
                 Kind::Image => "No folders or images (.jpg, .png) here.",
             });
         }
+        let last = shown.len().saturating_sub(1);
+        self.reveal |= up + down > 0;
+        self.marked = (self.marked + down).min(last).saturating_sub(up);
+        if let Some(entry) = shown.get(self.marked).filter(|_| open) {
+            let target = Some(entry.path.clone());
+            if entry.is_folder { enter = target } else { chosen = target }
+        }
+        let (marked, reveal) = (self.marked, std::mem::take(&mut self.reveal));
         let height = (ui.ctx().content_rect().height() * 0.6).max(120.0);
         let row = ui.text_style_height(&egui::TextStyle::Button);
         egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show_rows(
@@ -151,9 +190,17 @@ impl OpenDialog {
             row,
             shown.len(),
             |ui, rows| {
-                for entry in &shown[rows] {
+                if reveal {
+                    // It may be outside the rows that are drawn.
+                    let step = row + ui.spacing().item_spacing.y;
+                    let top = ui.max_rect().top() + (marked as f32 - rows.start as f32) * step;
+                    let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + row);
+                    ui.scroll_to_rect(place, None);
+                }
+                for (i, entry) in shown[rows.clone()].iter().enumerate() {
                     let label = if entry.is_folder { format!("{}/", entry.name) } else { entry.name.clone() };
-                    if ui.add(egui::Button::selectable(false, label).truncate()).clicked() {
+                    if ui.add(egui::Button::selectable(rows.start + i == marked, label).truncate()).clicked()
+                    {
                         let target = Some(entry.path.clone());
                         if entry.is_folder { enter = target } else { chosen = target }
                     }

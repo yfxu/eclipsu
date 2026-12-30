@@ -102,10 +102,21 @@ impl Timeline<'_> {
             for x in [left, right] {
                 painter.vline(x, self.area.y_range(), Stroke::new(3.0, Color32::from_gray(150)));
             }
-            // In the part that is on screen.
-            let middle = rect.intersect(self.area).center();
-            let font = FontId::proportional(13.0);
-            painter.text(middle, Align2::CENTER_CENTER, "Break", font, Color32::from_gray(190));
+            // Repeated at fixed places, so that it moves along with the timeline.
+            const SPACING: f32 = 160.0;
+            const TEXT_WIDTH: f32 = 44.0;
+            if right - left < TEXT_WIDTH {
+                continue;
+            }
+            let count = ((right - left) / SPACING).floor().max(1.0);
+            let step = (right - left) / count;
+            let first = ((self.area.left() - TEXT_WIDTH - left) / step).floor().max(0.0);
+            let places = (first as usize..count as usize).map(|n| left + (n as f32 + 0.5) * step);
+            for x in places.take_while(|x| *x < self.area.right() + TEXT_WIDTH) {
+                let font = FontId::proportional(13.0);
+                let at = pos2(x, self.area.center().y);
+                painter.text(at, Align2::CENTER_CENTER, "Break", font, Color32::from_gray(190));
+            }
         }
     }
 
@@ -183,10 +194,13 @@ impl Timeline<'_> {
         if end > start {
             let body = Rect::from_min_max(pos2(x - r, y - r), pos2(x_end + r, y + r));
             painter.rect(body, r, tint.gamma_multiply(0.6), stroke, StrokeKind::Inside);
-            let slides = o.slider().map_or(1, |s| s.slides.max(1));
-            for i in 1..slides.min(200) {
+            // The end and the repeats, with earlier ones in front as for whole objects.
+            let slides = o.slider().map_or(0, |s| s.slides.clamp(1, 200));
+            for i in (1..=slides).rev() {
                 let at = x + (x_end - x) * i as f32 / slides as f32;
-                painter.circle_filled(pos2(at, y), r * 0.35, Color32::from_white_alpha(200));
+                if at >= self.area.left() - r && at <= self.area.right() + r {
+                    painter.circle(pos2(at, y), r - 1.0, tint, stroke);
+                }
             }
         }
         painter.circle(pos2(x, y), r - 1.0, tint, stroke);

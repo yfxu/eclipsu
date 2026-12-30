@@ -604,6 +604,21 @@ impl Editor {
         self.divisor = DIVISORS[(i + direction).clamp(0, DIVISORS.len() as i32 - 1) as usize];
     }
 
+    /// The place of a visible circle, slider head or slider end that `at` almost touches, so
+    /// that a new object can be put exactly there. Of a stack, it is the place without offset.
+    pub fn snap_to_object(&self, at: Vec2) -> Option<Point> {
+        /// As in osu!(lazer): a tenth of the standard radius.
+        const REACH: f32 = 6.4;
+        let shown = self.objects().filter(|(o, d)| !o.is_spinner() && self.opacity(o, d).is_some());
+        let places = shown.flat_map(|(o, d)| {
+            let end = d.path.as_ref().map(|p| p.end());
+            let offset = Vec2::new(d.stack_offset, d.stack_offset);
+            [Some(Vec2::from(o.pos)), end].into_iter().flatten().map(move |p| (p, (p + offset).distance(at)))
+        });
+        let (place, _) = places.filter(|p| p.1 < REACH).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some(self.clamp_position(Point::new(place.x.round() as i32, place.y.round() as i32)))
+    }
+
     /// Converts a cursor position to a playfield point, optionally on the grid.
     pub fn snap_position(&self, at: Vec2, to_grid: bool) -> Point {
         let grid = if to_grid { self.grid_size as f32 } else { 1.0 };

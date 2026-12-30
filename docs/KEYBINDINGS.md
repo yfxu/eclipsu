@@ -11,7 +11,7 @@ They are defined in `src/input.rs`.
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
-| `Ctrl+F4` | Close the tab. A middle click on the tab does too |
+| `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
 | `Ctrl+Shift+E` | Show or hide the explorer |
 | `Ctrl+Shift+A` | Show or hide AiMod |
 | `Ctrl+Shift+H` | Show or hide the version history |
@@ -24,7 +24,7 @@ They are defined in `src/input.rs`.
 | `Q` | New combo |
 | `W` / `E` / `R` | Whistle / finish / clap |
 | `Shift` + `Q` `W` `E` `R` | Sample set: automatic, normal, soft, drum |
-| `Ctrl` + `Q` `W` `E` `R` | Sample set of the additions: automatic, normal, soft, drum |
+| `Ctrl` + `Q` `E` `R`, `Ctrl+Shift+W` | Sample set of the additions: automatic, soft, drum, and normal |
 | `Ctrl+G` | Reverse the selection |
 | `Ctrl+H` / `Ctrl+J` | Flip the selection horizontally / vertically |
 | `Ctrl+.` / `Ctrl+,` | Rotate the selection by 90° clockwise / anticlockwise |
@@ -65,6 +65,15 @@ They are defined in `src/input.rs`.
 
 Editing a map in the preview tab keeps the tab.
 
+### Open dialog
+
+| Keys | Action |
+| :-- | :-- |
+| `Up` / `Down` | Mark another file or folder. The open map is marked at first |
+| `Enter` | Open what is marked. A map replaces the active tab if that is the preview tab |
+| `Backspace` with an empty filter | Go to the folder above |
+| Letters | Filter the list |
+
 ### Distance snap
 
 While it is on, a new object goes to the distance from the end of the object before it that fits the time between
@@ -98,7 +107,7 @@ Select a single slider to see its control points.
 | `Ctrl` + click the body | Add a control point, which can be dragged right away |
 | Double click or `Ctrl` + click a control point | Switch it between white and red |
 | Right click a control point | Remove it, or turn a red one white |
-| Drag the end on the timeline | Add or remove repeats, or change a spinner's end |
+| Drag the end on the timeline, where the cursor changes | Add or remove repeats, or change a spinner's end |
 | `Shift` + drag the end on the timeline | Change the length in beat snap ticks (not in stable) |
 
 ### Hitsounds
@@ -148,6 +157,10 @@ for example from a modding post, it goes to that time and selects the objects in
 Within a map and between difficulties with the same red lines, pasted objects keep their distances in milliseconds.
 In a map with other red lines they keep their beats. Sliders keep their shape and length in pixels. If that makes them
 last another number of beats there, a message says how many.
+
+### Copying the time
+
+A click on the time in the bottom left corner copies it, such as `01:26:101 - `.
 
 ## Agreed with a stable user from memory
 

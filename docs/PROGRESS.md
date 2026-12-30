@@ -7,9 +7,10 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 227 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 234 tests pass, clippy is clean, and the release build is current.
 
-**V2 is built** in the git branch `v2`, and `master` still has V1. The user has not tried it yet.
+**V2 is built** in the git branch `v2`, and `master` still has V1. The user has tried it, and the first
+round of findings is fixed.
 
 | Phase | Done | Missing |
 | :-- | :-- | :-- |
@@ -23,7 +24,7 @@ Everything below works. All 227 tests pass, clippy is clean, and the release bui
 
 ## Next steps
 
-1. The user tries V2 and goes through [ASSUMPTIONS.md](ASSUMPTIONS.md), which lists what was decided without asking.
+1. The user goes through [ASSUMPTIONS.md](ASSUMPTIONS.md), which lists what was decided without asking.
 2. When the user is happy with it, `v2` is merged into `master`.
 
 These were never part of V2:

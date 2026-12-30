@@ -61,7 +61,7 @@ right = ["beat snap slider"]
 id = "seek"
 dock = "bottom"
 size = 34
-items = ["time", "play", "seek bar"]
+items = ["time, a click copies it", "play", "seek bar"]
 right = ["another speed, if chosen", "25%", "50%", "75%", "100%", "Volume"]
 
 [[region]]
@@ -84,9 +84,9 @@ show = "icon and shortcut; full name in a tooltip"
 [[region]]
 id = "toggles"
 dock = "right"
-size = 46
-items = ["NC Q", "Wh W", "Fi E", "Cl R", "|", "Grid T", "Dist Y", "Lock L", "|", "Set", "Add"]
-show = "short name and shortcut or value; full name in a tooltip"
+size = 70
+items = ["New combo Q", "Whistle W", "Finish E", "Clap R", "|", "Grid snap T", "Distance Y", "Lock notes L", "|", "Sample set", "Additions"]
+show = "full name in small text, and shortcut or value"
 
 [[region]]
 id = "playfield"

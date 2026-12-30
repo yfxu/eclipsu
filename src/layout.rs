@@ -32,7 +32,7 @@ pub const TIMELINE: Region = region("timeline", Dock::Top, 60.0);
 pub const SEEK: Region = region("seek", Dock::Bottom, 34.0);
 pub const PANEL: Region = Region { resizable: Some((80.0, 400.0)), ..region("panel", Dock::Bottom, 148.0) };
 pub const TOOLS: Region = region("tools", Dock::Left, 46.0);
-pub const TOGGLES: Region = region("toggles", Dock::Right, 46.0);
+pub const TOGGLES: Region = region("toggles", Dock::Right, 70.0);
 /// The rest of the window.
 pub const PLAYFIELD: &str = "playfield";
 

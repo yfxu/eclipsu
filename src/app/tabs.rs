@@ -131,7 +131,7 @@ pub struct Tab {
 
 #[derive(Default)]
 pub struct Tabs {
-    list: Vec<Tab>,
+    pub(super) list: Vec<Tab>,
     /// Index of the tab that is shown. Meaningless without tabs.
     active: usize,
     last_id: u64,
