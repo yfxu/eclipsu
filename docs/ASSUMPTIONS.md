@@ -33,6 +33,9 @@ be looked at later. The ones most worth a look come first.
 
 - It finds the songs folder as the open dialog does. Folders are sorted by artist and title.
 - Files next to the difficulties are listed too, down to six folders deep.
+- A filter does not open folders. An open folder shows only the difficulties that fit, unless its own name fits.
+- `Tab` from the filter marks the first result. Without a filter it marks the open file. `Space` and `Enter` open files
+  as in VS Code.
 - It is read again when the window gets the focus and after saving. Nothing watches the disk in between.
 
 ## Layout
@@ -46,7 +49,7 @@ be looked at later. The ones most worth a look come first.
 - The banner after saving is there for 1 second and then fades out in 0.4 seconds. If saving failed or something is
   worth knowing, it says so and stays for 4 seconds. Clicks go through it.
 - The grid is always visible, as the user asked. `T` only turns snapping to it on and off.
-- `Ctrl+K` selects what is already in the filter of the explorer, so typing starts a new search. It also works while
+- `Ctrl+F` and `Ctrl+K` do the same. They select what is already in the filter of the explorer, so typing starts a new search. It also works while
   another text field has the keys, but not in a dialog.
 - After `Enter` on a folder in the search of the open dialog, the list gets the keys.
 - The percentage of the song is only in the tooltip of the time.

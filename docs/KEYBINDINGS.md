@@ -10,7 +10,7 @@ They are defined in `src/input.rs`.
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
-| `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden |
+| `Ctrl+F` or `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
 | `Ctrl+Shift+E` | Show or hide the explorer |
@@ -65,6 +65,16 @@ They are defined in `src/input.rs`.
 | Drag the edge of the explorer or lower panel | Change its size |
 
 Editing a map in the preview tab keeps the tab.
+
+| Keys in the explorer | Action |
+| :-- | :-- |
+| `Tab` or `Shift+Tab` | Switch between the filter and the list |
+| `Up` / `Down` in the list | Mark another file or folder |
+| `Space` or `Enter` on a folder | Open or close it |
+| `Space` on a file | Open it in the preview tab. The list keeps the keys |
+| `Enter` on a file | Open it in a tab of its own, which gets the keys |
+| `Right` / `Left` in the list | Open the folder / close it, or go to the folder around it |
+| `Esc` | Leave the explorer |
 
 ### Open dialog
 

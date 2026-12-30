@@ -178,7 +178,7 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
             Key::Tab => SwitchTab(1),
             Key::F4 => CloseTab,
             Key::O => Open,
-            Key::K => SearchSongs,
+            Key::F | Key::K => SearchSongs,
             Key::S => Save,
             Key::Z => Undo,
             Key::Y => Redo,

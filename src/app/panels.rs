@@ -126,8 +126,10 @@ impl App {
 
     /// Shows the explorer if it is hidden, and lets the next keys go to its filter.
     pub(super) fn search_songs(&mut self, ctx: &egui::Context) {
-        // A text field would delete the rest of its line.
-        ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K));
+        // A text field would use some of them. Ctrl+K deletes the rest of its line.
+        for key in [egui::Key::F, egui::Key::K] {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, key));
+        }
         if !self.settings.explorer_open {
             self.toggle_explorer();
         }
@@ -271,7 +273,7 @@ impl App {
             };
             ui.menu_button("File", |ui| {
                 item(ui, "Open…", "Ctrl+O", Action::Open);
-                item(ui, "Search songs", "Ctrl+K", Action::SearchSongs);
+                item(ui, "Search songs", "Ctrl+F", Action::SearchSongs);
                 item(ui, "Save", "Ctrl+S", Action::Save);
                 item(ui, "Close tab", "Ctrl+W", Action::CloseTab);
                 ui.separator();

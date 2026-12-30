@@ -18,7 +18,7 @@ use crate::settings::Settings;
 use crate::sounds::SoundLibrary;
 use crate::ui::{
     Popup,
-    explorer::Explorer,
+    explorer::{self, Explorer},
     file_view::FileView,
     generate_window::{self, GenerateWindow},
     new_map_dialog::{self, NewMapDialog, is_song},
@@ -1828,7 +1828,12 @@ impl App {
         if let Some((path, keep, as_text)) = self.explorer_request.take()
             && matches!(self.dialog, Dialog::None)
         {
+            // Opening a file takes the keys away from everything, but a look at one keeps them here.
+            let in_list = !keep && explorer::is_list_focused(&ctx);
             self.open(&path, keep, as_text, &ctx);
+            if in_list && matches!(self.dialog, Dialog::None) {
+                explorer::focus_list(&ctx);
+            }
             ctx.request_repaint();
         }
         self.follow_editor();

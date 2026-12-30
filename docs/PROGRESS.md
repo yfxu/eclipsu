@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 240 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 241 tests pass, clippy is clean, and the release build is current.
 
 **V2 is built** in the git branch `v2`, and `master` still has V1. The user has tried it, and the first
 round of findings is fixed.

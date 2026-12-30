@@ -2288,7 +2288,9 @@ fn ctrl_k_goes_to_the_filter_of_the_explorer() {
     // From the playfield, with the explorer open.
     ctx.memory_mut(|m| m.stop_text_input());
     w.frame(vec![]);
-    search(&mut w, "third");
+    w.key(Modifiers::CTRL, Key::F);
+    w.frame(vec![Event::Text("third".into())]);
+    w.frame(vec![]);
     assert_eq!(w.app.explorer.filter(), "third");
     // From a field of a window.
     ctx.memory_mut(|m| m.stop_text_input());
@@ -2347,5 +2349,83 @@ fn the_marked_file_is_always_in_view() {
         w.key(NONE, Key::ArrowDown);
         check(&mut w, i);
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_explorer_works_with_the_keyboard() {
+    let dir = temporary("explorer-keys");
+    for song in ["1 A - Night", "2 B - Night", "3 C - Other"] {
+        let folder = dir.join("Songs").join(song);
+        std::fs::create_dir_all(&folder).unwrap();
+        maps(&folder, &["One", "Two"]);
+    }
+    let mut w = Window::new();
+    w.app.explorer = Explorer::new(Some(dir.join("Songs")));
+    let ctx = w.ctx.clone();
+    let press = |w: &mut Window, key: Key| {
+        w.key(NONE, key);
+        w.frame(vec![]);
+    };
+    let time = w.editor().time;
+    w.key(Modifiers::CTRL, Key::F);
+    w.frame(vec![Event::Text("night".into())]);
+    w.frame(vec![]);
+    let filter = ctx.memory(|m| m.focused());
+    assert_eq!(w.app.explorer.names(), ["A - Night", "B - Night"], "a filter opens no folders");
+    press(&mut w, Key::Tab);
+    let list = ctx.memory(|m| m.focused());
+    assert!(list.is_some() && list != filter);
+    assert_eq!(w.app.explorer.marked(), "A - Night");
+    press(&mut w, Key::ArrowUp);
+    assert_eq!(w.app.explorer.marked(), "A - Night");
+    for _ in 0..3 {
+        press(&mut w, Key::ArrowDown);
+    }
+    assert_eq!(w.app.explorer.marked(), "B - Night", "it stops at the end");
+    // Both keys open and close a folder.
+    for key in [Key::Space, Key::Enter] {
+        press(&mut w, key);
+        assert_eq!(w.app.explorer.names(), ["A - Night", "B - Night", " One", " Two"]);
+        press(&mut w, key);
+        assert_eq!(w.app.explorer.names(), ["A - Night", "B - Night"]);
+    }
+    press(&mut w, Key::ArrowRight);
+    press(&mut w, Key::ArrowDown);
+    assert_eq!(w.app.explorer.marked(), "One");
+    press(&mut w, Key::ArrowLeft);
+    assert_eq!(w.app.explorer.marked(), "B - Night");
+    press(&mut w, Key::ArrowLeft);
+    assert_eq!(w.app.explorer.names(), ["A - Night", "B - Night"]);
+    assert_eq!(ctx.memory(|m| m.focused()), list);
+    assert!(!w.app.is_playing() && w.editor().time == time, "the map gets none of the keys");
+
+    // Back to the filter, where Space is a letter again. What is marked stays.
+    w.key(Modifiers::SHIFT, Key::Tab);
+    w.frame(vec![]);
+    assert_eq!(ctx.memory(|m| m.focused()), filter);
+    assert_eq!(w.app.explorer.filter(), "night");
+    press(&mut w, Key::Tab);
+    assert_eq!(w.app.explorer.marked(), "B - Night");
+
+    // Space only shows a file. Enter keeps it and leaves the list.
+    press(&mut w, Key::Space);
+    press(&mut w, Key::ArrowDown);
+    press(&mut w, Key::Space);
+    assert_eq!(tab_names(&w), ["(no name)", "*One"]);
+    assert_eq!(ctx.memory(|m| m.focused()), list);
+    press(&mut w, Key::ArrowDown);
+    press(&mut w, Key::Enter);
+    assert_eq!(tab_names(&w), ["(no name)", "One", "*Two"]);
+    assert_eq!(ctx.memory(|m| m.focused()), None);
+    assert!(!w.app.tabs.active().unwrap().preview);
+
+    // A click elsewhere takes the keys away from the list.
+    w.key(Modifiers::CTRL, Key::F);
+    w.frame(vec![]);
+    press(&mut w, Key::Tab);
+    assert_eq!(ctx.memory(|m| m.focused()), list);
+    w.click(256, 192, LEFT);
+    assert_eq!(ctx.memory(|m| m.focused()), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }

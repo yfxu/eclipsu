@@ -13,6 +13,7 @@ use std::time::SystemTime;
 const ROW: f32 = 22.0;
 const INDENT: f32 = 16.0;
 const FILTER: &str = "explorer filter";
+const LIST: &str = "explorer list";
 
 /// Folders inside a map deeper than this are not searched.
 const MAX_DEPTH: usize = 6;
@@ -102,6 +103,34 @@ pub struct Explorer {
     scroll_to: Option<usize>,
     /// The rows that were last on screen.
     visible: std::ops::Range<usize>,
+    /// The file or folder that the keys act on, while the list has them.
+    marked: Option<PathBuf>,
+}
+
+/// What the pressed keys do in the list.
+#[derive(Default)]
+struct Keys {
+    up: usize,
+    down: usize,
+    left: bool,
+    right: bool,
+    space: bool,
+    enter: bool,
+}
+
+impl Keys {
+    fn take(input: &mut egui::InputState) -> Self {
+        use egui::Key;
+        let mut count = |key| input.count_and_consume_key(egui::Modifiers::NONE, key);
+        Self {
+            up: count(Key::ArrowUp),
+            down: count(Key::ArrowDown),
+            left: count(Key::ArrowLeft) > 0,
+            right: count(Key::ArrowRight) > 0,
+            space: count(Key::Space) > 0,
+            enter: count(Key::Enter) > 0,
+        }
+    }
 }
 
 impl Explorer {
@@ -209,8 +238,8 @@ impl Explorer {
             if fitting.is_empty() {
                 continue;
             }
-            self.rows.push(row(node, 0, true));
-            for child in fitting {
+            self.rows.push(row(node, 0, node.open));
+            for child in fitting.into_iter().filter(|_| node.open) {
                 add_rows(child, 1, child.open, &mut self.rows);
             }
         }
@@ -259,9 +288,70 @@ impl Explorer {
         ctx.memory_mut(|m| m.request_focus(id));
     }
 
+    /// Tab switches between the filter and the list. Returns whether the list has the keys, and
+    /// whether it just got them.
+    fn switch_focus(&mut self, ui: &Ui) -> (bool, bool) {
+        use egui::{Key, Modifiers};
+        let (filter, list) = (egui::Id::unique(FILTER), egui::Id::unique(LIST));
+        let focused = ui.memory(|m| m.focused());
+        if focused != Some(filter) && focused != Some(list) {
+            return (false, false);
+        }
+        // Before the text field, which would use them.
+        let tabs = ui.input_mut(|i| {
+            i.count_and_consume_key(Modifiers::SHIFT, Key::Tab)
+                + i.count_and_consume_key(Modifiers::NONE, Key::Tab)
+        });
+        let was_list = focused == Some(list);
+        let is_list = was_list != (tabs % 2 == 1);
+        if was_list && !is_list {
+            self.focus_filter(ui.ctx());
+        } else if is_list {
+            focus_list(ui.ctx());
+        }
+        (is_list, is_list && !was_list)
+    }
+
+    /// The row of what is marked. If it is hidden, that is a folder around it or a good start.
+    fn marked_row(&self, active: Option<&Path>) -> usize {
+        let find = |path: &Path| self.rows.iter().position(|r| r.path == path);
+        let marked = self.marked.as_deref().and_then(|m| m.ancestors().find_map(find));
+        // After a search, the first result is the best start.
+        let active = active.filter(|_| self.filter.trim().is_empty());
+        marked.or_else(|| active.and_then(find)).unwrap_or(0)
+    }
+
+    /// Does what the keys say. Returns the path of a folder to open or close.
+    fn use_keys(
+        &mut self,
+        keys: &Keys,
+        active: Option<&Path>,
+        request: &mut Option<Request>,
+    ) -> Option<PathBuf> {
+        let last = self.rows.len().checked_sub(1)?;
+        let mut at = (self.marked_row(active) + keys.down).min(last).saturating_sub(keys.up);
+        let is_folder = self.rows[at].kind == Kind::Folder;
+        let mut toggle = None;
+        if keys.left && !(is_folder && self.rows[at].open) {
+            // To the folder around it.
+            let depth = self.rows[at].depth;
+            at = self.rows[..at].iter().rposition(|r| r.depth < depth).unwrap_or(at);
+        } else if is_folder {
+            let row = &self.rows[at];
+            if keys.space || keys.enter || keys.left || keys.right && !row.open {
+                toggle = Some(row.path.clone());
+            }
+        } else if keys.space || keys.enter {
+            *request = Some(Request::Open { path: self.rows[at].path.clone(), keep: keys.enter });
+        }
+        self.marked = Some(self.rows[at].path.clone());
+        toggle
+    }
+
     pub fn show(&mut self, ui: &mut Ui, active: Option<&Path>) -> Option<Request> {
         self.reveal(active);
         let mut request = None;
+        let (in_list, entered) = self.switch_focus(ui);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             ui.label(egui::RichText::new("SONGS").size(11.0).strong().color(DIM).extra_letter_spacing(1.0));
@@ -278,8 +368,11 @@ impl Explorer {
             let field = egui::TextEdit::singleline(&mut self.filter)
                 .id(egui::Id::unique(FILTER))
                 .hint_text("Filter by artist, title or difficulty")
-                .desired_width(ui.available_width() - 10.0);
+                .desired_width(ui.available_width() - 10.0)
+                // Tab is handled above.
+                .lock_focus(true);
             if ui.add(field).changed() {
+                self.marked = None;
                 self.make_rows();
             }
         });
@@ -295,16 +388,46 @@ impl Explorer {
             });
         }
         ui.spacing_mut().item_spacing.y = 0.0;
+        let list = egui::Id::unique(LIST);
+        let place = ui.available_rect_before_wrap();
+        // It has the focus of the whole list. The rows take the clicks.
+        ui.interact(place, list, Sense::focusable_noninteractive());
+        let mut toggle = None;
+        let mut reveal = None;
+        if in_list {
+            let keys = ui.input_mut(Keys::take);
+            toggle = self.use_keys(&keys, active, &mut request);
+            if entered || keys.up + keys.down > 0 || keys.left {
+                reveal = Some(self.marked_row(active));
+            }
+            let left = ui.input(|i| {
+                i.pointer.any_pressed() && !i.pointer.interact_pos().is_some_and(|at| place.contains(at))
+            });
+            // A file that was opened to stay gets the keys.
+            if left || matches!(request, Some(Request::Open { keep: true, .. })) {
+                ui.memory_mut(|m| m.surrender_focus(list));
+            }
+        }
         let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("explorer");
         if let Some(row) = self.scroll_to.take() {
             area = area.vertical_scroll_offset((row as f32 * ROW - ui.available_height() / 2.0).max(0.0));
         }
-        let mut toggle = None;
         area.show_rows(ui, ROW, self.rows.len(), |ui, rows| {
             // The first and last one can be cut off.
             self.visible = rows.start + 1..rows.end.saturating_sub(2);
+            if let Some(marked) = reveal {
+                // It may be outside the rows that are drawn.
+                let top = ui.max_rect().top() + (marked as f32 - rows.start as f32) * ROW;
+                let place = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + ROW);
+                // At once, to keep up with a key that is held.
+                ui.scroll_to_rect_animation(place, None, egui::style::ScrollAnimation::none());
+            }
             for row in &self.rows[rows] {
-                let response = show_row(ui, row, active == Some(&row.path));
+                let is_marked = in_list && self.marked.as_ref() == Some(&row.path);
+                let response = show_row(ui, row, active == Some(&row.path), is_marked);
+                if response.clicked() {
+                    self.marked = Some(row.path.clone());
+                }
                 if row.kind == Kind::Folder {
                     if response.clicked() {
                         toggle = Some(row.path.clone());
@@ -339,6 +462,12 @@ impl Explorer {
         self.rows.iter().map(|r| format!("{}{}", " ".repeat(r.depth), r.name)).collect()
     }
 
+    /// The name of what is marked.
+    #[cfg(test)]
+    pub fn marked(&self) -> &str {
+        self.rows.iter().find(|r| Some(&r.path) == self.marked.as_ref()).map_or("", |r| &r.name)
+    }
+
     #[cfg(test)]
     pub fn filter(&self) -> &str {
         &self.filter
@@ -349,6 +478,20 @@ impl Explorer {
         self.filter = filter.into();
         self.make_rows();
     }
+}
+
+/// Lets the next keys go to the list, and not move the focus.
+pub fn focus_list(ctx: &egui::Context) {
+    let id = egui::Id::unique(LIST);
+    let all = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false };
+    ctx.memory_mut(|m| {
+        m.request_focus(id);
+        m.set_focus_lock_filter(id, all);
+    });
+}
+
+pub fn is_list_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.has_focus(egui::Id::unique(LIST)))
 }
 
 fn row(node: &Node, depth: usize, open: bool) -> Row {
@@ -371,14 +514,17 @@ fn find<'a>(nodes: &'a mut [Node], path: &Path, depth: usize) -> Option<(&'a mut
     find(node.children.as_mut()?, path, depth + 1)
 }
 
-fn show_row(ui: &mut Ui, row: &Row, active: bool) -> egui::Response {
+fn show_row(ui: &mut Ui, row: &Row, active: bool, marked: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     // No clip area of its own: each one is sent to the graphics chip separately.
     let painter = ui.painter().clone();
     if active {
         painter.rect_filled(rect, 0.0, ACTIVE);
-    } else if response.hovered() {
+    } else if response.hovered() || marked {
         painter.rect_filled(rect, 0.0, Color32::from_gray(0x26));
+    }
+    if marked {
+        painter.rect_stroke(rect, 0.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
     }
     let left = rect.left() + 11.0 + row.depth as f32 * INDENT;
     let quiet = !matches!(row.kind, Kind::Folder | Kind::Difficulty);
@@ -478,14 +624,22 @@ mod tests {
         assert_eq!(e.names().len(), 2);
 
         for (filter, expected) in [
-            ("insane", vec!["2024", " Insane", "Aoi - Night", " Insane"]),
+            ("insane", vec!["2024", "Aoi - Night"]),
             ("KAZE", vec!["2024"]),
-            ("aoi hard", vec!["Aoi - Night", " Hard"]),
+            ("aoi hard", vec!["Aoi - Night"]),
             ("nothing", vec![]),
         ] {
             e.set_filter(filter);
             assert_eq!(e.names(), expected, "{filter}");
         }
+        // Folders open and close as without a filter, but show only what fits.
+        e.set_filter("insane");
+        e.toggle(&folder);
+        assert_eq!(e.names(), ["2024", "Aoi - Night", " Insane"]);
+        e.set_filter("hard");
+        assert_eq!(e.names(), ["Aoi - Night", " Hard"], "it stays open");
+        e.toggle(&folder);
+        assert_eq!(e.names(), ["Aoi - Night"]);
         e.set_filter("");
         e.reveal(Some(&root.join("2024/y.osu")));
         assert_eq!(e.names(), ["2024", " Insane", "Aoi - Night"]);
