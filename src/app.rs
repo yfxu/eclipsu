@@ -1214,7 +1214,6 @@ impl App {
         }
         let drag = if let Drag::Move { delta, .. } = self.tab.drag { delta } else { (0, 0) };
         let painter = ui.painter_at(area);
-        let show_grid = self.grid_snap;
         let file = self.tab.background_file.as_deref().filter(|_| self.settings.show_background);
         if let Err(e) = self.background.update(ui.ctx(), file) {
             self.message = format!("The background image cannot be shown: {e}");
@@ -1225,7 +1224,7 @@ impl App {
         let Some(editor) = &self.tab.editor else { return };
         let sliders = self.sliders.as_ref();
         let skin = self.skin.as_ref();
-        Scene { editor, sliders, area, view, show_grid, background, brightness, drag, previews, skin }
+        Scene { editor, sliders, area, view, background, brightness, drag, previews, skin }
             .paint(&painter, &ghosts);
         if let (Drag::Box { from }, Some(to)) = (self.tab.drag, cursor) {
             selection_box(&painter, Rect::from_two_pos(view.to_screen(from), view.to_screen(to)));

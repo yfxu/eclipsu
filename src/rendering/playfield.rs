@@ -47,7 +47,6 @@ pub struct Scene<'a> {
     pub sliders: Option<&'a SliderRenderer>,
     pub area: Rect,
     pub view: View,
-    pub show_grid: bool,
     pub background: &'a Background,
     /// How bright the background is, from 0 to 1.
     pub brightness: f32,
@@ -98,17 +97,15 @@ impl Scene<'_> {
     fn paint_grid(&self, painter: &Painter) {
         let corner = self.view.to_screen(Vec2::from(PLAYFIELD));
         let field = Rect::from_min_max(self.view.origin, corner);
-        if self.show_grid {
-            let step = self.editor.grid_size;
-            let line = |major: bool| Stroke::new(1.0, Color32::from_white_alpha(if major { 34 } else { 12 }));
-            for x in (step..PLAYFIELD.x).step_by(step as usize) {
-                let at = self.view.origin.x + x as f32 * self.view.scale;
-                painter.vline(at, field.y_range(), line(x == PLAYFIELD.x / 2));
-            }
-            for y in (step..PLAYFIELD.y).step_by(step as usize) {
-                let at = self.view.origin.y + y as f32 * self.view.scale;
-                painter.hline(field.x_range(), at, line(y == PLAYFIELD.y / 2));
-            }
+        let step = self.editor.grid_size;
+        let line = |major: bool| Stroke::new(1.0, Color32::from_white_alpha(if major { 34 } else { 12 }));
+        for x in (step..PLAYFIELD.x).step_by(step as usize) {
+            let at = self.view.origin.x + x as f32 * self.view.scale;
+            painter.vline(at, field.y_range(), line(x == PLAYFIELD.x / 2));
+        }
+        for y in (step..PLAYFIELD.y).step_by(step as usize) {
+            let at = self.view.origin.y + y as f32 * self.view.scale;
+            painter.hline(field.x_range(), at, line(y == PLAYFIELD.y / 2));
         }
         painter.rect_stroke(field, 0.0, Stroke::new(1.0, Color32::from_gray(90)), StrokeKind::Outside);
     }

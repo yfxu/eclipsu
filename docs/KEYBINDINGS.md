@@ -31,7 +31,7 @@ They are defined in `src/input.rs`.
 | `Ctrl+Shift+R` / `Ctrl+Shift+S` | Rotate / scale the selection by any amount. `Enter` applies, `Esc` cancels |
 | `Ctrl+Shift+D` | Create a polygon of circles from the current time. `Enter` applies, `Esc` cancels |
 | `Ctrl+Shift+F` | Convert the selected slider to a stream. `Enter` applies, `Esc` cancels |
-| `T`, hold `Shift` | Grid snap, temporary toggle |
+| `T`, hold `Shift` | Grid snap, temporary toggle. The grid stays visible |
 | `Y`, hold `Alt` | Distance snap, temporary toggle |
 | `Alt+wheel` on the playfield, with `Shift` | Distance spacing by 0.1x, by 0.01x |
 | `G`, `Ctrl+1`–`4` | Cycle grid size, set grid size |

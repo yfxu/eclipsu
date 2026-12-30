@@ -43,6 +43,7 @@ be looked at later. The ones most worth a look come first.
   get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be clicked, and
   spinners are left out.
 - Objects fade in from nothing and out to nothing. Before, they appeared and vanished at 15%.
+- The grid is always visible, as the user asked. `T` only turns snapping to it on and off.
 - The percentage of the song is only in the tooltip of the time.
 - The wheel over any window or open menu never moves the song, even if there is nothing to scroll in it.
 - A click on the time copies it as `00:01:000 - `, like `Ctrl+C` with nothing selected.
