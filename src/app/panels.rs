@@ -31,7 +31,7 @@ impl App {
         }
         self.region(ui, &layout::TABS, None, sunken, FLAT, Self::tab_row);
         if self.tab.editor.is_some() {
-            self.region(ui, &layout::TIMELINE, None, normal, ROW, Self::top);
+            self.region(ui, &layout::TIMELINE, None, normal, FLAT, Self::top);
             self.region(ui, &layout::SEEK, None, normal, ROW, Self::bottom);
             if self.settings.panel_open {
                 let size = self.settings.panel_size;
@@ -476,14 +476,18 @@ impl App {
         const SPACES: f32 = 2.0 * 9.0;
         ui.spacing_mut().item_spacing.y = 0.0;
         // Nine buttons share the height, so that they also fit above the open panel.
-        let height = ((ui.available_height() - SPACES) / 9.0).clamp(20.0, 40.0).floor();
+        let colours = self.tab.editor.as_ref().map_or(0, |e| e.combo_colours().len());
+        // Smaller if the open panel leaves little room.
+        let dot = if ui.available_height() < 360.0 { 16.0 } else { 22.0 };
+        let height =
+            ((ui.available_height() - SPACES - dots_height(colours, dot)) / 9.0).clamp(20.0, 40.0).floor();
         let area = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden);
-        area.show(ui, |ui| self.toggle_buttons(ui, height));
+        area.show(ui, |ui| self.toggle_buttons(ui, height, dot));
     }
 
-    fn toggle_buttons(&mut self, ui: &mut egui::Ui, height: f32) {
+    fn toggle_buttons(&mut self, ui: &mut egui::Ui, height: f32, dot: f32) {
         let combo = self.tab.editor.as_ref().map_or(self.tab.new_combo, |e| {
             let mut selected = e.selected_objects().peekable();
             if selected.peek().is_none() { self.tab.new_combo } else { selected.all(|o| o.new_combo) }
@@ -506,12 +510,64 @@ impl App {
             let keys = &self.settings.keys;
             let face = Face { on, warn, icon: None, text, key: &keys.text(&action) };
             if face.show(ui, height).on_hover_text(keys.hint(name, &action)).clicked() {
-                self.run(action, ui.ctx());
+                self.run(action.clone(), ui.ctx());
+            }
+            if action == Action::NewCombo {
+                self.combo_colours(ui, dot);
             }
         }
         divider(ui);
         self.sample_set(ui, Part::Normal, "Sample set", "Sample set", height);
         self.sample_set(ui, Part::Additions, "Additions", "Sample set of additions", height);
+    }
+
+    /// The map's combo colours, to choose one for the selected combos or the next one.
+    fn combo_colours(&mut self, ui: &mut egui::Ui, row: f32) {
+        let Some(editor) = &self.tab.editor else { return };
+        let colours = editor.combo_colours();
+        let height = dots_height(colours.len(), row);
+        if height == 0.0 {
+            return;
+        }
+        let has_selection = !editor.selection().is_empty();
+        let current = if has_selection {
+            editor.selected_colour()
+        } else {
+            self.tab.new_combo.then(|| editor.next_colour.unwrap_or(editor.following_colour()))
+        };
+        let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+        let mut chosen = None;
+        let c = layout::colours(ui.ctx());
+        for (i, rgb) in colours.iter().enumerate() {
+            let in_row = (colours.len() - i / DOTS * DOTS).min(DOTS);
+            let left = area.center().x - in_row as f32 * DOT_WIDTH / 2.0;
+            let corner = egui::vec2((i % DOTS) as f32 * DOT_WIDTH, 2.0 + (i / DOTS) as f32 * row);
+            let rect = Rect::from_min_size(egui::pos2(left, area.top()) + corner, egui::vec2(DOT_WIDTH, row));
+            let response = ui.interact(rect, egui::Id::unique(("combo colour", i)), Sense::click());
+            let is_current = current == Some(i);
+            let painter = ui.painter();
+            let radius = row / 2.0 - if response.hovered() { 3.0 } else { 4.0 };
+            // The outline keeps colours apart that are close to the background.
+            painter.circle(rect.center(), radius, colour(*rgb), (1.0, c.veil(170)));
+            if is_current {
+                painter.circle_stroke(rect.center(), row / 2.0 - 1.0, (2.0, c.strong));
+            }
+            let what = if has_selection {
+                "Colour of the selected combo. The combos after it shift too"
+            } else {
+                "Start a new combo in this colour with the next object"
+            };
+            let mut hint = self.settings.keys.hint(what, &Action::NextComboColour);
+            if !editor.has_own_colours() {
+                hint += "\nThis map has no colours of its own, so players see those of their skin.";
+            }
+            if response.on_hover_text(hint).clicked() {
+                chosen = Some(i);
+            }
+        }
+        if let Some(i) = chosen {
+            self.run(Action::ComboColour(i), ui.ctx());
+        }
     }
 
     fn sample_set(&mut self, ui: &mut egui::Ui, part: Part, name: &str, hint: &str, height: f32) {
@@ -595,6 +651,15 @@ impl App {
             self.set_speed(speed);
         }
     }
+}
+
+/// Combo colours in one row, and the width in which each can be clicked.
+const DOTS: usize = 2;
+const DOT_WIDTH: f32 = 30.0;
+
+/// The height of the combo colours. A single one leaves nothing to choose.
+fn dots_height(colours: usize, row: f32) -> f32 {
+    if colours < 2 { 0.0 } else { colours.div_ceil(DOTS) as f32 * row + 4.0 }
 }
 
 /// Width and height of the buttons beside the title.

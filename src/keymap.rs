@@ -184,6 +184,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 ("tool_slider", "Slider", A::Tool(Tool::Slider), "3"),
                 ("tool_spinner", "Spinner", A::Tool(Tool::Spinner), "4"),
                 ("new_combo", "New combo", A::NewCombo, "Q"),
+                ("combo_colour", "Next combo colour", A::NextComboColour, "Alt+Q"),
                 ("whistle", "Whistle", addition(Addition::Whistle), "W"),
                 ("finish", "Finish", addition(Addition::Finish), "E"),
                 ("clap", "Clap", addition(Addition::Clap), "R"),

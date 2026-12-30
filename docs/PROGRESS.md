@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 278 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 283 tests pass, clippy is clean, and the release build is current.
 
 **V2 is built** in the git branch `v2`, and `master` still has V1. The user has tried it, and the first
 round of findings is fixed.
@@ -18,7 +18,7 @@ round of findings is fixed.
 | 3 Timing and sliders | Slider editing, snapping, stacking, timing window (`F6`) | |
 | 4 Editing workflow | Undo, copy and paste, flip, rotate, scale, reverse, polygon circles, slider to stream | |
 | 5 Audio and hitsounds | Song and hitsound playback, volumes, hitsound editing | |
-| 6 Advanced | Song setup (`F4`), combo colours, new difficulty, background image, distance snap, bookmarks, map for a new song, breaks, preview point, `.osz` export and import, recovery after a crash | |
+| 6 Advanced | Song setup (`F4`), combo colours, choosing the colour of a combo, new difficulty, background image, distance snap, bookmarks, map for a new song, breaks, preview point, `.osz` export and import, recovery after a crash | |
 | V2, see [V2.md](V2.md) | Tabs, explorer, denser layout, clickable timestamps, pasting by beats, AiMod, version history, other files as tabs, skins | HP and OD suggestions of AiMod |
 | 7 Compatibility and optimisation | Checks against real maps | See "Open points" |
 

@@ -111,18 +111,20 @@ impl Editor {
         }
     }
 
-    /// Reverses the order of the selection in time, and the direction of its sliders.
+    /// Reverses the order of the selection in time, and the direction of its sliders. The
+    /// hitsounds of a single slider stay at their times if `reverse_keeps_sounds` is set.
     pub fn reverse_selection(&mut self) -> bool {
         let selected = || self.objects().filter(|(o, _)| self.selection.contains(&o.id));
         let Some(start) = selected().next().map(|(o, _)| f64::from(o.time)) else { return false };
         let end = selected().map(|(_, d)| d.end_time).fold(start, f64::max);
         // New combos stay at the same places in the pattern.
         let combos: Vec<(bool, u8)> = selected().map(|(o, _)| (o.new_combo, o.colour_skip)).collect();
+        let keep_sounds = self.reverse_keeps_sounds && combos.len() == 1;
         let mut objects: Vec<HitObject> = selected()
             .map(|(o, d)| {
                 let mut new = o.clone();
                 new.shift_time(self.on_beat(start + end - d.end_time) - o.time);
-                reverse_slider(&mut new, self.map.version);
+                reverse_slider(&mut new, self.map.version, keep_sounds);
                 new
             })
             .collect();
@@ -152,12 +154,14 @@ impl Editor {
     }
 }
 
-fn reverse_slider(o: &mut HitObject, version: i32) {
+fn reverse_slider(o: &mut HitObject, version: i32, keep_sounds: bool) {
     let whole = of_object(o);
     let Some(s) = o.slider_mut() else { return };
-    set_slides(s, s.slides.max(1), whole);
-    s.edge_sounds.reverse();
-    s.edge_sets.reverse();
+    if !keep_sounds {
+        set_slides(s, s.slides.max(1), whole);
+        s.edge_sounds.reverse();
+        s.edge_sets.reverse();
+    }
     // With an even number of slides it ends where it starts.
     if s.slides % 2 == 1 {
         let mut points = visible_points(o, version);
@@ -323,6 +327,21 @@ mod tests {
         let mut e = editor("100,100,600,2,0,L|200:100,2,100,2|0|8,1:0|0:0|2:0,0:0:0:0:");
         e.reverse_selection();
         assert_eq!(lines(&e), ["100,100,600,2,0,L|200:100,2,100,8|0|2,2:0|0:0|1:0,0:0:0:0:"]);
+    }
+
+    #[test]
+    fn a_single_slider_can_keep_its_hitsounds() {
+        let slider = |points: &str| format!("{points},1,100,2|8,1:0|2:0,0:0:0:0:");
+        let mut e = editor(&slider("100,100,600,2,0,L|200:100"));
+        e.reverse_keeps_sounds = true;
+        e.reverse_selection();
+        assert_eq!(lines(&e), [slider("200,100,600,2,0,L|100:100")]);
+        // With several objects, the whole pattern turns around.
+        let circle = "0,0,400,1,4,0:0:0:0:";
+        let mut e = editor(&format!("{circle}\n{}", slider("100,100,600,2,0,L|200:100")));
+        e.reverse_keeps_sounds = true;
+        e.reverse_selection();
+        assert!(lines(&e)[0].contains(",8|2,"), "{:?}", lines(&e));
     }
 
     #[test]

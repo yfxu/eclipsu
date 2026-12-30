@@ -206,6 +206,14 @@ fn behaviour(ui: &mut Ui, s: &mut Settings) -> Change {
          that is placed or dragged.",
     );
     ui.separator();
+    change |= checkbox(
+        ui,
+        &mut s.reverse_keeps_sounds,
+        "Reversing one slider keeps its hitsounds in time",
+        "Only its shape turns around, and each hitsound stays on its beat. Otherwise the hitsounds turn around \
+         as well, as they do when several objects are reversed.",
+    );
+    ui.separator();
     change |= number_field(
         ui,
         ("Rewind while playing", "x"),

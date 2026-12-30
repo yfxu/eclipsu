@@ -374,6 +374,59 @@ fn places_a_circle_with_new_combo_on_the_grid() {
 }
 
 #[test]
+fn combo_colours_are_chosen_beside_the_playfield() {
+    let mut w = Window::new();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    // The four default colours are in two rows under the button.
+    let name = w.text_position("New combo");
+    let strip = w.app.drawn.get("toggles").unwrap();
+    let whistle = w.text_position("Whistle");
+    assert!(whistle.y - name.y > 50.0, "there is room for them");
+    let dot = |i: usize| {
+        let (column, row) = ((i % 2) as f32, (i / 2) as f32);
+        pos2(strip.center().x + (column - 0.5) * 30.0, whistle.y - 50.0 + row * 22.0)
+    };
+    let click = |w: &mut Window, i: usize| {
+        w.button(dot(i), LEFT, true);
+        w.button(dot(i), LEFT, false);
+    };
+    let colours =
+        |w: &mut Window| -> Vec<u32> { w.editor().objects().map(|(_, d)| d.combo.colour % 4).collect() };
+    w.key(Modifiers::CTRL, Key::A);
+    click(&mut w, 3);
+    assert_eq!(colours(&mut w), [3, 3]);
+    w.key(Modifiers::ALT, Key::Q);
+    assert_eq!(colours(&mut w), [0, 0]);
+    w.key(NONE, Key::Escape);
+
+    // With nothing selected it is for the next object. A second click takes it back.
+    click(&mut w, 2);
+    assert!(w.app.tab.new_combo && w.editor().next_colour == Some(2));
+    click(&mut w, 2);
+    assert!(!w.app.tab.new_combo && w.editor().next_colour.is_none());
+    w.key(Modifiers::ALT, Key::Q);
+    let following = w.editor().following_colour();
+    assert_eq!(w.editor().next_colour, Some(following));
+    w.key(NONE, Key::Q);
+    assert!(!w.app.tab.new_combo && w.editor().next_colour.is_none());
+    click(&mut w, 2);
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Num2);
+    w.click(300, 100, LEFT);
+    assert_eq!(colours(&mut w), [0, 0, 2]);
+    assert!(!w.app.tab.new_combo);
+}
+
+#[test]
+fn the_timeline_has_no_empty_edges() {
+    let mut w = Window::new();
+    w.frame(vec![]);
+    let region = w.app.drawn.get("timeline").unwrap();
+    assert_eq!(w.app.timeline_area.x_range(), region.x_range());
+}
+
+#[test]
 fn places_a_slider_and_undoes_it() {
     let mut w = Window::new();
     w.editor().seek(2000.0);
@@ -2440,6 +2493,15 @@ fn the_explorer_works_with_the_keyboard() {
     assert_eq!(w.app.explorer.names(), ["A - Night", "B - Night"]);
     assert_eq!(ctx.memory(|m| m.focused()), list);
     assert!(!w.app.is_playing() && w.editor().time == time, "the map gets none of the keys");
+
+    // Enter in the filter goes to the first result, whatever was marked, and opens nothing.
+    w.key(Modifiers::SHIFT, Key::Tab);
+    w.frame(vec![]);
+    press(&mut w, Key::Enter);
+    assert_eq!(ctx.memory(|m| m.focused()), list);
+    assert_eq!(w.app.explorer.marked(), "A - Night");
+    assert_eq!(w.app.explorer.names(), ["A - Night", "B - Night"]);
+    press(&mut w, Key::ArrowDown);
 
     // Back to the filter, where Space is a letter again. What is marked stays.
     w.key(Modifiers::SHIFT, Key::Tab);

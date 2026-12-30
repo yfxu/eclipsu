@@ -71,7 +71,8 @@ impl Editor {
             return false;
         }
         let mut edit = Edit::default();
-        let mut combo = (new_combo, 0);
+        let skip = if new_combo { self.take_skip(circles[0].time) } else { 0 };
+        let mut combo = (new_combo, skip);
         if !matches!(what, Generate::Polygon { .. }) {
             let Some(i) = self.stream_slider().and_then(|o| self.map.index_of(o.id)) else { return false };
             let slider = self.map.objects[i].clone();

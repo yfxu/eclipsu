@@ -57,6 +57,9 @@ pub enum Action {
     Cancel,
     Tool(Tool),
     NewCombo,
+    /// Gives the selected combos, or the next one, a colour by its place in the list.
+    ComboColour(usize),
+    NextComboColour,
     /// Whistle, finish or clap.
     Addition(Addition),
     /// `None` is automatic.

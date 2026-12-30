@@ -56,6 +56,8 @@ pub struct Settings {
     pub clamp_to_playfield: bool,
     /// Whether distance snap uses the slider velocity at the object before.
     pub spacing_from_previous: bool,
+    /// Whether a slider that is reversed alone keeps its hitsounds at their times.
+    pub reverse_keeps_sounds: bool,
     /// How close to another object one has to be to snap to it, in osu! pixels.
     pub snap_reach: i32,
     /// How many times as far the wheel goes back while the song plays.
@@ -115,6 +117,7 @@ impl Default for Settings {
             fade_out: FADE_OUT as i32,
             clamp_to_playfield: true,
             spacing_from_previous: false,
+            reverse_keeps_sounds: true,
             snap_reach: SNAP_REACH as i32,
             rewind: 2,
             light_theme: false,
@@ -181,6 +184,7 @@ impl Settings {
                 "fade_out_ms" => settings.fade_out = within(FADE_RANGE),
                 "clamp_to_playfield" => settings.clamp_to_playfield = value != 0,
                 "spacing_from_previous" => settings.spacing_from_previous = value != 0,
+                "reverse_keeps_sounds" => settings.reverse_keeps_sounds = value != 0,
                 "snap_reach" => settings.snap_reach = within(REACH_RANGE),
                 "rewind" => settings.rewind = within(REWIND_RANGE),
                 "show_background" => settings.show_background = value != 0,
@@ -218,11 +222,12 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let mut text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nrewind = {}\nlight_theme = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nglass_colour = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nreverse_keeps_sounds = {}\nsnap_reach = {}\nrewind = {}\nlight_theme = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nglass_colour = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
             i32::from(self.spacing_from_previous),
+            i32::from(self.reverse_keeps_sounds),
             self.snap_reach,
             self.rewind,
             i32::from(self.light_theme),
@@ -266,6 +271,7 @@ impl Settings {
         editor.fade_out = f64::from(self.fade_out);
         editor.clamp_to_playfield = self.clamp_to_playfield;
         editor.spacing_from_previous = self.spacing_from_previous;
+        editor.reverse_keeps_sounds = self.reverse_keeps_sounds;
         editor.snap_reach = self.snap_reach as f32;
     }
 
@@ -341,6 +347,8 @@ mod tests {
         settings.clamp_to_playfield = false;
         assert!(!settings.spacing_from_previous);
         settings.spacing_from_previous = true;
+        assert!(settings.reverse_keeps_sounds);
+        settings.reverse_keeps_sounds = false;
         (settings.show_background, settings.background_brightness) = (false, 70);
         assert!(!settings.slow_playback);
         settings.slow_playback = true;
@@ -376,7 +384,7 @@ mod tests {
             [loaded.skin_folder("gone"), loaded.skin_folder(".."), loaded.skin_folder("")],
             [None, None, None]
         );
-        assert!(!loaded.clamp_to_playfield && loaded.spacing_from_previous);
+        assert!(!loaded.clamp_to_playfield && loaded.spacing_from_previous && !loaded.reverse_keeps_sounds);
         assert!((loaded.volume().effects - 0.35).abs() < 1e-6);
         std::fs::write(&file, "future = 1\nsong_offset_ms = 99999\nslider_look = 9\n").unwrap();
         let loaded = Settings::from_file(&file);

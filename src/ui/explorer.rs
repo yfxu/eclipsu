@@ -286,7 +286,8 @@ impl Explorer {
         super::entry::focus(ctx, egui::Id::unique(FILTER), &self.filter);
     }
 
-    /// Tab switches between the filter and the list. Returns whether the list has the keys, and
+    /// Tab switches between the filter and the list. Enter goes from the filter to the first
+    /// result, at the top of the list. Returns whether the list has the keys, and
     /// whether it just got them.
     fn switch_focus(&mut self, ui: &Ui) -> (bool, bool) {
         use egui::{Key, Modifiers};
@@ -301,6 +302,16 @@ impl Explorer {
                 + i.count_and_consume_key(Modifiers::NONE, Key::Tab)
         });
         let was_list = focused == Some(list);
+        if !was_list
+            && let Some(first) = self.rows.first()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+        {
+            if !self.filter.trim().is_empty() {
+                self.marked = Some(first.path.clone());
+            }
+            focus_list(ui.ctx());
+            return (true, true);
+        }
         let is_list = was_list != (tabs % 2 == 1);
         if was_list && !is_list {
             self.focus_filter(ui.ctx());

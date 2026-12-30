@@ -76,7 +76,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Flips and quarter turns are around the playfield's centre, as in the osu! wiki. Objects may end up outside the
   playfield after rotating or scaling, as confirmed by a stable user.
 - Scaled sliders get the longest length on the beat grid that fits the new curve, as confirmed by a stable user.
-- Reversing keeps new combos at the same places in the pattern (confirmed by a stable user), and swaps the hitsounds of slider ends. Sliders
+- Reversing keeps new combos at the same places in the pattern (confirmed by a stable user), and swaps the hitsounds of slider ends (see below for a single slider). Sliders
   keep their length, so they end at another time if the velocity differs at their new place. A curve that goes on
   after the slider's end is cut there. Whole pixels move about 1 in 600 real sliders by more than 3 px.
 - Maps in formats before v5 are not shifted by 24 ms, as stable is said to do.
@@ -121,6 +121,9 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Every save is kept in the version history, in `~/.local/share/osu-stable-editor/history`.
 - Clicked `osu://edit` links can go to this editor instead of osu!. This is off by default.
 - `Shift` + click selects a range of objects.
+- A slider that is reversed alone keeps its hitsounds at their times. The settings can turn this off.
+- Combo colours are chosen with the dots under **New combo**, and not in a menu. A colour goes to the whole combo of a
+  selected object, which starts no new combo there. Later combos shift, as confirmed by a stable user.
 - While the song plays, the wheel goes back twice as far as forward. The settings can change this.
 - All shortcuts can be changed or removed in the settings.
 - Selected objects are outlined at any time, and pointing at a slider shows its control points.

@@ -11,7 +11,7 @@ They are defined in `src/keymap.rs`. These are the defaults: **Settings → Keyb
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
 | `Ctrl+Shift+O` | Open or close the settings |
-| `Ctrl+F` or `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden |
+| `Ctrl+F` or `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden. `Enter` there goes to the first result |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
 | `Ctrl+Shift+E` | Show or hide the explorer |
@@ -24,10 +24,11 @@ They are defined in `src/keymap.rs`. These are the defaults: **Settings → Keyb
 | `Space` or `C`, `X` | Play or pause, play from the start |
 | `Ctrl+Up` / `Ctrl+Down`, with `Shift` | Playback speed by 25%, by 5%, when nothing is selected |
 | `Q` | New combo |
+| `Alt+Q` | Next combo colour, see [below](#combo-colours) |
 | `W` / `E` / `R` | Whistle / finish / clap |
 | `Shift` + `Q` `W` `E` `R` | Sample set: automatic, normal, soft, drum |
 | `Ctrl` + `Q` `E` `R`, `Ctrl+Shift+W` | Sample set of the additions: automatic, soft, drum, and normal |
-| `Ctrl+G` | Reverse the selection |
+| `Ctrl+G` | Reverse the selection. A single slider keeps its hitsounds at their times, unless the settings say otherwise |
 | `Ctrl+H` / `Ctrl+J` | Flip the selection horizontally / vertically |
 | `Ctrl+.` / `Ctrl+,` | Rotate the selection by 90° clockwise / anticlockwise |
 | `Ctrl+Shift+R` / `Ctrl+Shift+S` | Rotate / scale the selection by any amount. `Enter` applies, `Esc` cancels |
@@ -136,6 +137,13 @@ sliders show no points.
 | Right click a control point | Remove it, or turn a red one white. On the first one it deletes the slider |
 | Drag the end on the timeline, where the cursor changes | Add or remove repeats, or change a spinner's end |
 | `Shift` + drag the end on the timeline | Change the length in beat snap ticks (not in stable) |
+
+### Combo colours
+
+The dots under **New combo** are the map's combo colours, with a ring around the current one. A click gives the combos
+of the selected objects that colour, and any object stands for its whole combo. As in stable, the combos after them
+shift too. With nothing selected, the next object starts a new combo in that colour. A second click takes that back.
+`Alt+Q` goes through the colours in the same way.
 
 ### Hitsounds
 

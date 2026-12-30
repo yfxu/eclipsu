@@ -82,6 +82,9 @@ impl Editor {
     fn place(&mut self, pos: Point, time: i32, kind: Kind, new_combo: bool) {
         let mut object = HitObject::new(self.map.new_id(), pos, time, kind);
         object.new_combo = new_combo;
+        if new_combo && !object.is_spinner() {
+            object.colour_skip = self.take_skip(time);
+        }
         if self.next_hitsound != Hitsound::default() {
             hitsounds::change(&mut object, None, |h| *h = self.next_hitsound);
         }

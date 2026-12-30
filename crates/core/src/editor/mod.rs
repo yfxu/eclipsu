@@ -5,6 +5,7 @@ mod background;
 mod bookmarks;
 mod breaks;
 mod clipboard;
+mod combos;
 mod distance;
 mod file;
 mod generate;
@@ -77,6 +78,8 @@ pub struct Editor {
     edges: Option<(ObjectId, Edges)>,
     /// For objects that are placed next.
     next_hitsound: Hitsound,
+    /// The colour of the next new combo, as a place in `combo_colours`, if one was chosen.
+    pub next_colour: Option<usize>,
     derived: Vec<Derived>,
     /// Changes with every edit.
     revision: u64,
@@ -99,6 +102,9 @@ pub struct Editor {
     /// Whether distance snap uses the slider velocity at the object before, and not the one
     /// at the new object as in stable.
     pub spacing_from_previous: bool,
+    /// Whether a slider that is reversed alone keeps its hitsounds at their times. In stable
+    /// they turn around with it.
+    pub reverse_keeps_sounds: bool,
     /// How close to another object one has to be to snap to it, in osu! pixels. 0 turns it off.
     pub snap_reach: f32,
     /// How long objects stay visible after they end, in milliseconds.
@@ -126,6 +132,7 @@ impl Editor {
             selection: BTreeSet::new(),
             edges: None,
             next_hitsound: Hitsound::default(),
+            next_colour: None,
             derived: vec![],
             revision: 0,
             time,
@@ -135,6 +142,7 @@ impl Editor {
             spacing,
             clamp_to_playfield: true,
             spacing_from_previous: false,
+            reverse_keeps_sounds: false,
             snap_reach: SNAP_REACH,
             fade_out: FADE_OUT,
         };
@@ -179,8 +187,7 @@ impl Editor {
     }
 
     pub fn colour(&self, combo: Combo) -> Rgb {
-        let use_skin = !self.has_own_colours && !self.skin_colours.is_empty();
-        let colours = if use_skin { &self.skin_colours } else { &self.colours };
+        let colours = self.combo_colours();
         colours[combo.colour as usize % colours.len()]
     }
 

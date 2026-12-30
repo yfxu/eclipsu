@@ -87,6 +87,7 @@ dock = "right"
 size = 70
 items = ["New combo Q", "Whistle W", "Finish E", "Clap R", "|", "Grid snap T", "Distance Y", "Lock notes L", "|", "Sample set", "Additions"]
 show = "full name in small text, and shortcut or value"
+colours = "the combo colours as outlined dots under New combo, two in a row, with a ring around the current one"
 
 [[region]]
 id = "playfield"

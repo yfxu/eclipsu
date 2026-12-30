@@ -841,9 +841,31 @@ impl App {
             }
             Action::NewCombo => {
                 if editor.selection().is_empty() {
-                    self.tab.new_combo = !self.tab.new_combo;
+                    toggle_next_combo(&mut self.tab.new_combo, editor);
                 } else {
                     editor.toggle_new_combo();
+                }
+            }
+            Action::ComboColour(colour) => {
+                if !editor.selection().is_empty() {
+                    editor.set_combo_colour(colour);
+                } else if editor.next_colour == Some(colour) {
+                    // A second click takes it back.
+                    (self.tab.new_combo, editor.next_colour) = (false, None);
+                } else {
+                    (self.tab.new_combo, editor.next_colour) = (true, Some(colour));
+                }
+            }
+            Action::NextComboColour => {
+                let count = editor.combo_colours().len();
+                if !editor.selection().is_empty() {
+                    let next = editor.selected_colour().map_or(0, |c| (c + 1) % count);
+                    editor.set_combo_colour(next);
+                } else {
+                    // The first press only starts a new combo, with the colour it has anyway.
+                    let now = if self.tab.new_combo { 1 } else { 0 };
+                    let colour = editor.next_colour.unwrap_or(editor.following_colour());
+                    (self.tab.new_combo, editor.next_colour) = (true, Some((colour + now) % count));
                 }
             }
             Action::Addition(addition) => drop(editor.toggle_addition(addition)),
@@ -2114,6 +2136,12 @@ fn placed_at(
     }
 }
 
+/// Turns the new combo for the next object on or off.
+fn toggle_next_combo(new_combo: &mut bool, editor: &mut Editor) {
+    *new_combo = !*new_combo;
+    editor.next_colour = None;
+}
+
 /// Handles clicks of a placement tool. As in stable, the right button toggles new
 /// combo, or finishes the slider or spinner being placed.
 fn place(
@@ -2158,13 +2186,14 @@ fn place(
             let start = *start;
             if editor.place_spinner(start, editor.placement_time()) {
                 message.clear();
-                *new_combo = false;
+                // A spinner has no colour, so a chosen one waits for the next object.
+                *new_combo = editor.next_colour.is_some();
                 *draft = Draft::None;
             } else {
                 *message = "Go to a later time to end the spinner.".into();
             }
         }
-        (_, Draft::None, None, Some(_)) => *new_combo = !*new_combo,
+        (_, Draft::None, None, Some(_)) => toggle_next_combo(new_combo, editor),
         _ => {}
     }
 }
