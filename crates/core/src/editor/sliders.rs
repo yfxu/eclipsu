@@ -76,7 +76,7 @@ impl Editor {
         let id = *self.selection.first().filter(|_| self.selection.len() == 1)?;
         let i = self.map.index_of(id)?;
         let (o, d) = (&self.map.objects[i], &self.derived[i]);
-        (o.is_slider() && self.shown_opacity(o, d).is_some()).then_some((o, d))
+        (o.is_slider() && self.opacity(o, d).is_some()).then_some((o, d))
     }
 
     /// The control point of the active slider within `reach` of a position. The one
@@ -96,7 +96,7 @@ impl Editor {
         let (o, d) = (&self.map.objects[i], &self.derived[i]);
         // Several selected objects are moved together, not changed.
         let is_one_of_many = self.selection.len() > 1 && self.selection.contains(&id);
-        if !o.is_slider() || is_one_of_many || self.shown_opacity(o, d).is_none() {
+        if !o.is_slider() || is_one_of_many || self.opacity(o, d).is_none() {
             return None;
         }
         let near = |points: &[Point]| {

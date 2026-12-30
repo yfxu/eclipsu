@@ -29,7 +29,7 @@ Measured by `crates/core/tests/corpus.rs` on local stable-saved maps.
 | Stable's exports are called `Artist - Title.osz` in the `Exports` folder next to `Songs` | The 2 local exports |
 | A newly placed or pasted object replaces one that starts at the same time | Reported by a stable user |
 | A new object is put exactly on a visible circle, slider head or slider end that is close to it | Reported by a stable user, for placed and dragged objects. The distance is a setting, 9 osu! pixels at first |
-| Selected objects are shown at any time, so that `Ctrl+A` shows the whole map | Reported by a stable user |
+| Selected objects are outlined at any time, so that `Ctrl+A` shows the whole map | Reported by a stable user |
 | Distance snap measures from the end of a slider, not from its head | Distances after sliders are multiples of a tenth of the spacing in 5,827 of 22,102 pairs from the end and 3,818 from the head. Chance gives 3,804 |
 | Green lines change the distance of distance snap, although the osu! wiki says that only the base slider velocity counts | 3,967 of 17,926 pairs fit with green lines (chance: 2,721), and 3,295 without (chance: 3,190) |
 | If the slider velocity changes between two objects, distance snap uses the one at the new or dragged object | Confirmed by a stable user |
@@ -123,7 +123,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - `Shift` + click selects a range of objects.
 - While the song plays, the wheel goes back twice as far as forward. The editor settings can change this.
 - All shortcuts can be changed or removed in the editor settings.
-- Selected objects stay fully visible at any time, and pointing at a slider shows its control points.
+- Selected objects are outlined at any time, and pointing at a slider shows its control points.
 - **File → Import .osz** unpacks a map into a new folder in the songs folder, named like the file, and opens it. If the
   folder exists, nothing in it is changed and its map is opened. osu! finds the new map by itself or after `F5` in the song
   selection (assumed). The package itself stays where it is.

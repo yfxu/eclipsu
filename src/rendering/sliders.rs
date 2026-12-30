@@ -60,6 +60,7 @@ uniform vec3 border;
 uniform float alpha;
 uniform sampler2D behind;
 uniform float brightness;
+uniform float tint; // how much of the colour, from 0 to 1
 uniform vec4 place; // where the copy is on the screen, and its size
 out vec4 result;
 void main() {
@@ -68,8 +69,13 @@ void main() {
     float in_border = smoothstep(BORDER - soft, BORDER + soft, edge);
     float across = min(edge / BORDER, 1.0);
     vec3 seen = texture(behind, (gl_FragCoord.xy - place.xy) / place.zw).rgb;
+    seen = min((seen * 1.1 + 0.05) * brightness, 1.0);
+    // Coloured glass lets only its own colour through. Mixing alone would look washed out.
+    float strength = dot(seen, vec3(0.3, 0.59, 0.11));
+    float strongest = max(max(body.r, body.g), max(body.b, 0.01));
+    vec3 light = mix(seen, body / strongest * min(strength * 1.6, 1.0), min(tint * 1.5, 1.0));
     // Frosted glass scatters some light, so it is never quite dark, and has a tint.
-    vec3 track = mix(min((seen * 1.1 + 0.05) * brightness, 1.0), body, mix(0.2, 0.34, across * across));
+    vec3 track = mix(light, body, mix(tint, 1.0, 0.16 * across * across));
     // Light caught by the rim.
     track += 0.12 * smoothstep(0.8, 1.0, across);
     // A fine grain, which also hides steps between similar colours.
@@ -102,9 +108,10 @@ struct Uniforms {
     body: Option<glow::UniformLocation>,
     border: Option<glow::UniformLocation>,
     alpha: Option<glow::UniformLocation>,
-    /// The last two are only of glass.
+    /// The last three are only of glass.
     place: Option<glow::UniformLocation>,
     brightness: Option<glow::UniformLocation>,
+    tint: Option<glow::UniformLocation>,
 }
 
 struct Look {
@@ -124,6 +131,7 @@ impl Look {
             alpha: uniform("alpha"),
             place: uniform("place"),
             brightness: uniform("brightness"),
+            tint: uniform("tint"),
         };
         Ok(Self { program, uniforms })
     }
@@ -171,6 +179,8 @@ pub struct Body {
     pub glass: Option<Blur>,
     /// How bright glass shows what is behind it. 1 is normal.
     pub brightness: f32,
+    /// How much of its colour glass has, from 0 to 1.
+    pub tint: f32,
 }
 
 /// How a body of frosted glass shows what is behind it.
@@ -331,6 +341,7 @@ impl Inner {
                 let ([x, y], [width, height]) = (copy.origin, copy.size);
                 gl.uniform_4_f32(u.place.as_ref(), x, y, width, height);
                 gl.uniform_1_f32(u.brightness.as_ref(), body.brightness);
+                gl.uniform_1_f32(u.tint.as_ref(), body.tint);
             }
             gl.uniform_4_f32(u.transform.as_ref(), scale[0], scale[1], offset[0], offset[1]);
             gl.uniform_3_f32_slice(u.body.as_ref(), &rgb(body.colour));

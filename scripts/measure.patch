@@ -40,8 +40,8 @@ index a53f95a..6962f59 100644
          if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
              // Another program may have changed them.
 @@ -1784,6 +1795,7 @@ impl App {
-         }
-         self.follow_background();
+         let is_busy = self.import.is_some() || self.export.is_some();
+         self.notice.follow(&mut self.message, is_busy, &ctx);
          let before = self.shown_state();
 +        mark("prepare");
          self.regions(ui);

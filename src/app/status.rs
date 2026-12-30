@@ -335,14 +335,14 @@ impl App {
         };
         let mut left = area.left();
         let strong = ui.visuals().strong_text_color();
-        let message = layout_text(&self.message, strong, area.width());
+        let message = layout_text(&self.notice.text, strong, area.width());
         if let Some(editor) = &self.tab.editor {
             let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|p| self.playfield_area.contains(*p));
             let at = pointer.map(|p| View::fit(self.playfield_area).to_osu(p));
             let at = at.map_or(String::new(), |p| format!("{:.0}, {:.0}", p.x, p.y));
             let (selection, tint) = self.selection_text(editor);
             // A message is more important than the values.
-            let reserved = if self.message.is_empty() { 0.0 } else { message.size().x + 16.0 };
+            let reserved = if self.notice.text.is_empty() { 0.0 } else { message.size().x + 16.0 };
             let end = area.right() - reserved;
             // The position changes all the time, so its room is constant.
             for (text, colour, width) in
@@ -360,7 +360,10 @@ impl App {
         // In the middle of the window if there is room.
         let width = message.size().x;
         let middle = ui.max_rect().center().x - width / 2.0;
-        draw(message, middle.min(area.right() - width).max(left.min(area.right() - width)));
+        let x = middle.min(area.right() - width).max(left.min(area.right() - width));
+        let at = egui::pos2(x, area.center().y - message.size().y / 2.0);
+        painter
+            .add(egui::epaint::TextShape::new(at, message, strong).with_opacity_factor(self.notice.opacity));
     }
 }
 

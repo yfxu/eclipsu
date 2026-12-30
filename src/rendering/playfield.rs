@@ -64,6 +64,8 @@ pub struct Scene<'a> {
     pub node_size: f32,
     /// How bright glass shows what is behind it. 1 is normal.
     pub glass_brightness: f32,
+    /// How much of the combo colour glass has, from 0 to 1.
+    pub glass_colour: f32,
     /// Whether the circle around a moving slider ball is shown.
     pub follow_circle: bool,
     /// Whether the dots that lead from one object to the next are shown.
@@ -85,7 +87,7 @@ impl Scene<'_> {
         let visible: Vec<_> = self
             .editor
             .objects_with(self.previews)
-            .filter_map(|(o, d)| Some((o, d, self.editor.shown_opacity(o, d)?)))
+            .filter_map(|(o, d)| Some((o, d, self.editor.opacity(o, d)?)))
             .collect();
         if self.slider_look == SliderLook::Glass
             && let Some(sliders) = self.sliders
@@ -208,6 +210,7 @@ impl Scene<'_> {
             origin: view.origin,
             scale: view.scale,
             brightness: self.glass_brightness,
+            tint: self.glass_colour,
             glass: match self.slider_look {
                 SliderLook::Solid => None,
                 SliderLook::Glass => Some(Blur::Shared),
@@ -233,12 +236,10 @@ impl Scene<'_> {
         let white = Color32::WHITE.gamma_multiply(opacity);
         let remaining = f64::from(o.time) - self.editor.time;
         let progress = (remaining / self.editor.difficulty().preempt()) as f32;
-        // A selected object can be shown long before its approach circle.
-        let approach_opacity = self.editor.opacity(o, d).filter(|_| remaining > 0.0);
         if let Some(skin) = self.skin {
             let name = if o.is_slider() { "sliderstartcircle" } else { "hitcircle" };
             self.paint_disc(painter, skin, name, centre, view, tint, opacity, Some(d.combo.number));
-            if let Some(opacity) = approach_opacity {
+            if remaining > 0.0 {
                 let approach = skin.look(painter.ctx(), "approachcircle");
                 let scale = self.skin_scale(view) * (1.0 + 3.0 * progress);
                 if approach.is_missing() {
@@ -261,7 +262,7 @@ impl Scene<'_> {
         let font = FontId::proportional(radius * 0.85);
         painter.text(centre, Align2::CENTER_CENTER, d.combo.number.to_string(), font, white);
 
-        if let Some(opacity) = approach_opacity {
+        if remaining > 0.0 {
             paint_approach_circle(painter, centre, radius, progress, tint, opacity);
         }
     }
@@ -478,7 +479,7 @@ impl Scene<'_> {
         let radius = self.editor.difficulty().visible_radius() * self.view.scale;
         let mut places = vec![];
         for (o, d) in self.editor.objects_with(self.previews) {
-            if self.is_selected(o) && !o.is_spinner() && self.editor.shown_opacity(o, d).is_none() {
+            if self.is_selected(o) && !o.is_spinner() && self.editor.opacity(o, d).is_none() {
                 let view = self.view_of(o, d);
                 let ends = d.path.as_ref().map(|p| p.end());
                 for p in std::iter::once(Vec2::from(o.pos)).chain(ends) {

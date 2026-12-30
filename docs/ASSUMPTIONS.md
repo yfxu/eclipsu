@@ -41,12 +41,10 @@ be looked at later. The ones most worth a look come first.
 ## Layout
 
 - The status bar shows position, combo and other details of the selection as well, because V1 had them in the panel
-  that is gone. Messages are in its middle.
-- Up to 100 selected objects are fully shown at any time, in front of or behind the others as their times say. They can be
-  clicked and dragged, but visible objects in the same place come first. The editor settings can turn this off.
-- With more of them, or without that setting, those that are not visible are only outlined, behind the visible ones. More
-  than 100 outlines get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be
-  clicked. Spinners are left out of both.
+  that is gone. Messages are in its middle, and fade out after 5 seconds.
+- Selected objects that are not visible are only outlined, behind the visible ones: circles, and the heads and ends of
+  sliders. More than 100 outlines get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be
+  clicked. Spinners are left out.
 - Objects fade in from nothing and out to nothing. Before, they appeared and vanished at 15%.
 - The banner after saving is there for 1 second and then fades out in 0.4 seconds. If saving failed or something is
   worth knowing, it says so and stays for 4 seconds. Clicks go through it.
@@ -113,7 +111,11 @@ be looked at later. The ones most worth a look come first.
 
 - `.osu` and `.osb` files have colours by meaning, after the osu! wiki: times, positions, types, sounds, and red or green
   for timing lines. Combo colours are shown in their own colour, made lighter if it could not be read.
-- Text can only be read, up to 64 MB. The text of an open map is the one on disk, without unsaved changes.
+- Text can be edited up to 2 MB, and shown up to 64 MB. Files that are not UTF-8 are only shown, because saving would
+  change what cannot be read. The ends of lines stay as they were.
+- The text of an open map is the one on disk, without unsaved changes. Once it is saved, the map's own tab reads it again,
+  which forgets its steps for undo. If that tab has unsaved changes, it stays as it is, and saving it asks first.
+- Saved text of maps is in the version history. Unsaved text is lost if the editor crashes, unlike changes to maps.
 - The waveform shows the loudest points of 2048 to 4096 parts of the song.
 - Playing an audio file pauses nothing else, because only the active tab can play.
 

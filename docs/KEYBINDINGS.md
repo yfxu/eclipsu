@@ -69,11 +69,14 @@ not possible while two commands have the same key. **Reset all to default** is s
 | :-- | :-- |
 | Click a file | Open it in the preview tab, which the next click uses again. Its name is in italics |
 | Double click a file or the preview tab | Open it in a tab of its own, or keep the tab |
-| Right click a file | Open an `.osu` file as text, or show the file in the file manager |
+| Right click a file | Edit an `.osu` file as text, or show the file in the file manager |
 | Wheel on the tabs | Scroll, if there are more than fit |
 | Drag the edge of the explorer or lower panel | Change its size |
 
-Editing a map in the preview tab keeps the tab.
+Editing a file in the preview tab keeps the tab.
+
+While typing in a text file, `Ctrl+S`, `Ctrl+W`, `Ctrl+Tab` and the search keep working. The other keys go to the text, such
+as `Ctrl+Z` for its own undo.
 
 | Keys in the explorer | Action |
 | :-- | :-- |

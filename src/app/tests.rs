@@ -1825,7 +1825,7 @@ fn the_explorer_opens_files_and_its_wheel_does_not_move_the_song() {
 
     click_text(&mut w, "notes.txt");
     assert_eq!(tab_names(&w), ["(no name)", "One", "*notes.txt"]);
-    w.text_position("second");
+    assert!(w.has_text("first line\nsecond"));
     assert!(w.app.tab.editor.is_none());
     // Shortcuts for maps do nothing here.
     w.key(Modifiers::CTRL, Key::A);
@@ -1833,7 +1833,7 @@ fn the_explorer_opens_files_and_its_wheel_does_not_move_the_song() {
     click_text(&mut w, "Oni");
     assert_eq!(tab_names(&w), ["(no name)", "One", "*Oni (text)"]);
     assert!(w.app.message.starts_with("Maps of other game modes"));
-    w.text_position("Mode: 1");
+    assert!(w.has_text("osu file format v14\n[General]\nMode: 1\n[Metadata]\nVersion:Oni\n"));
 
     // The text of an open map has its own tab.
     w.load(&files[0]);
@@ -2185,7 +2185,6 @@ fn dragged_objects_snap_to_those_nearby() {
 #[test]
 fn selected_objects_are_outlined_at_any_time() {
     let mut w = Window::new();
-    w.editor().show_selected = false;
     w.editor().place_slider(Point::new(100, 300), &[Point::new(200, 300)], 2000, false);
     w.editor().time = 30_000.0;
     // Eight-sided rings: 16 corners each.
@@ -2824,20 +2823,131 @@ fn a_slider_shows_its_points_under_the_mouse_and_they_can_be_dragged() {
 }
 
 #[test]
-fn selected_objects_can_be_used_at_any_time() {
+fn messages_vanish_after_a_while() {
     let mut w = Window::new();
-    w.click(100, 100, LEFT);
-    assert_eq!(w.editor().selection().len(), 1);
+    w.app.message = "Something happened.".into();
+    w.frame(vec![]);
+    w.time += 4.8;
+    assert!(w.has_text("Something happened."));
+    w.time += 0.4;
+    w.frame(vec![]);
+    assert!(w.has_text("Something happened."), "fading");
+    assert!(w.app.message.is_empty() && w.app.notice.opacity < 1.0);
+    // The same one again is shown for the whole time.
+    w.app.message = "Something happened.".into();
+    w.frame(vec![]);
+    w.time += 4.8;
+    w.frame(vec![]);
+    assert_eq!(w.app.notice.opacity, 1.0);
+    w.time += 0.4;
+    w.frame(vec![]);
     w.time += 1.0;
-    w.editor().seek(9000.0);
-    w.drag_field((100, 100), (140, 100));
-    assert!(w.lines().iter().any(|l| l.starts_with("140,100,1000,")), "{:?}", w.lines());
-    // Without the setting there is nothing at this place.
-    w.app.settings.show_selected = false;
+    assert!(!w.has_text("Something happened."));
+    // One that no longer applies does not fade.
+    w.app.message = "Other".into();
+    assert!(w.has_text("Other"));
+    w.app.message.clear();
+    assert!(!w.has_text("Other"));
+}
+
+#[test]
+fn text_can_be_edited() {
+    let dir = temporary("edit-text");
+    let file = maps(&dir, &["One"]).remove(0);
+    let windows = std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n").replace('\n', "\r\n");
+    std::fs::write(&file, &windows).unwrap();
+    let mut w = Window::new();
+    w.load(&file);
+    w.editor().time = 1234.0;
     let ctx = w.ctx.clone();
-    let settings = &w.app.settings;
-    settings.apply(w.app.tab.editor.as_mut().unwrap());
-    ctx.request_repaint();
-    w.drag_field((140, 100), (180, 100));
-    assert!(w.lines().iter().any(|l| l.starts_with("140,100,1000,")));
+    w.app.open(&file, false, true, &ctx);
+    w.frame(vec![]);
+    let is_dirty = |w: &Window| w.app.tabs.active_text().unwrap().is_dirty();
+    let read = || std::fs::read_to_string(&file).unwrap();
+    let focus = |w: &mut Window| {
+        let id = w.app.tabs.active_text().unwrap().id();
+        w.ctx.memory_mut(|m| m.request_focus(id));
+        w.frame(vec![]);
+        w.key(Modifiers::CTRL, Key::Home);
+    };
+    let typed = |w: &mut Window, text: &str| w.frame(vec![Event::Text(text.into())]);
+
+    // Typing goes into the text, also the keys that are commands for maps.
+    focus(&mut w);
+    typed(&mut w, "// 2");
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    assert!(is_dirty(&w) && !w.app.tabs.active().unwrap().preview);
+    assert_eq!(read(), windows);
+    w.key(Modifiers::CTRL, Key::S);
+    assert!(!is_dirty(&w));
+    assert_eq!(read(), format!("// 2\r\n{windows}"), "with the same ends of lines");
+    // Back to the text from before is a change now.
+    w.key(Modifiers::CTRL | Modifiers::COMMAND, Key::Z);
+    assert!(is_dirty(&w));
+    w.key(Modifiers::CTRL, Key::S);
+    assert_eq!(read(), windows);
+
+    // The other tab of the map follows, and keeps its place.
+    let line = "Version:One\r\n";
+    std::fs::write(&file, windows.replace(line, "Version:Two\r\n")).unwrap();
+    typed(&mut w, "x");
+    w.key(Modifiers::CTRL, Key::S);
+    assert!(w.has_text("Overwrite the file on disk?"));
+    click_text(&mut w, "Cancel");
+    assert!(is_dirty(&w) && read().contains("Version:Two"));
+    // Closing asks first, and does not delete a word.
+    focus(&mut w);
+    w.key(Modifiers::CTRL, Key::W);
+    assert!(w.has_text("Save your changes first?"));
+    click_text(&mut w, "Discard changes");
+    w.frame(vec![]);
+    assert!(w.app.tabs.active_text().is_none());
+
+    w.app.open(&file, false, true, &ctx);
+    w.frame(vec![]);
+    focus(&mut w);
+    typed(&mut w, "//\n");
+    assert!(w.app.has_changes());
+    w.key(Modifiers::CTRL, Key::S);
+    assert!(!w.app.has_changes());
+    w.app.open_file(&file, true, &ctx);
+    w.frame(vec![]);
+    assert_eq!(w.app.tabs.active().unwrap().name, "Two");
+    assert_eq!(w.editor().time, 1234.0);
+
+    // A map with changes of its own is left alone.
+    w.key(Modifiers::CTRL, Key::A);
+    w.key(NONE, Key::Delete);
+    w.app.open(&file, false, true, &ctx);
+    w.frame(vec![]);
+    focus(&mut w);
+    typed(&mut w, "//\n");
+    w.key(Modifiers::CTRL, Key::S);
+    assert!(w.app.message.contains("unsaved changes"), "{}", w.app.message);
+    w.app.open_file(&file, true, &ctx);
+    assert!(w.lines().is_empty() && w.editor().is_dirty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_timeline_shows_the_slider_that_is_placed() {
+    let mut w = Window::new();
+    w.editor().seek(5000.0);
+    w.key(NONE, Key::Num3);
+    assert_eq!(w.app.tab.draft_times, None);
+    w.click(100, 100, LEFT);
+    let start = w.app.tab.draft_times.unwrap().0;
+    let over = |w: &mut Window, x| {
+        let at = w.at(x, 100);
+        w.frame(vec![Event::PointerMoved(at)]);
+        w.app.tab.draft_times.unwrap().1
+    };
+    let (none, short, long) = (over(&mut w, 101), over(&mut w, 200), over(&mut w, 400));
+    assert!(none == start && short > start && long > short, "{start} {none} {short} {long}");
+    w.click(400, 100, RIGHT);
+    let placed = w.editor().objects().find(|(o, _)| f64::from(o.time) == start).unwrap().1.end_time;
+    assert_eq!(placed, long);
+    w.frame(vec![]);
+    assert_eq!(w.app.tab.draft_times, None);
 }

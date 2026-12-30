@@ -14,6 +14,7 @@ pub mod settings_window;
 pub mod setup_window;
 pub mod speed_bar;
 pub mod syntax;
+pub mod text_view;
 pub mod timing_window;
 pub mod transform_window;
 

@@ -4,7 +4,8 @@ use super::*;
 use crate::recovery::Recovery;
 use crate::session::Entry;
 use crate::ui::explorer::{read_head, without_number};
-use crate::ui::file_view::{TextView, is_map};
+use crate::ui::file_view::is_map;
+use crate::ui::text_view::TextView;
 use osu_core::beatmap::Beatmap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +47,8 @@ pub struct MapTab {
     pub new_combo: bool,
     /// Whether distance snap leads out of the playfield at the cursor.
     pub snaps_outside: bool,
+    /// Start and end of the slider that is being placed, for the timeline.
+    pub draft_times: Option<(f64, f64)>,
     pub timing: TimingWindow,
     pub setup: SetupWindow,
     pub transform: Option<TransformWindow>,
@@ -73,6 +76,7 @@ impl Default for MapTab {
             range_start: None,
             new_combo: false,
             snaps_outside: false,
+            draft_times: None,
             timing: TimingWindow::default(),
             setup: SetupWindow::default(),
             transform: None,
@@ -135,6 +139,16 @@ pub struct Tab {
     content: Content,
 }
 
+impl Tab {
+    fn text(&self) -> Option<&TextView> {
+        if let Content::File(file) = &self.content { file.text() } else { None }
+    }
+
+    fn text_mut(&mut self) -> Option<&mut TextView> {
+        if let Content::File(file) = &mut self.content { file.text_mut() } else { None }
+    }
+}
+
 #[derive(Default)]
 pub struct Tabs {
     pub(super) list: Vec<Tab>,
@@ -157,6 +171,21 @@ impl Tabs {
         match &mut self.list.get_mut(self.active)?.content {
             Content::File(file) => Some(file),
             _ => None,
+        }
+    }
+
+    /// The text that is shown, if the active tab has one.
+    pub fn active_text(&self) -> Option<&TextView> {
+        self.list.get(self.active)?.text()
+    }
+
+    /// Lets the texts of a map follow its file.
+    pub fn rename_text(&mut self, old: &Path, new: &Path) {
+        for tab in self.list.iter_mut().filter(|t| t.as_text && t.path == old) {
+            tab.path = new.into();
+            if let Some(text) = tab.text_mut() {
+                text.set_path(new);
+            }
         }
     }
 
@@ -294,7 +323,10 @@ impl App {
         self.tabs.active = match replaced {
             Some(i) => {
                 // Preview tabs never have changes. See `keep_edited`.
-                self.tabs.list[i] = tab;
+                let old = std::mem::replace(&mut self.tabs.list[i], tab);
+                if let Some(text) = old.text() {
+                    text.forget(ctx);
+                }
                 i
             }
             None => {
@@ -417,7 +449,7 @@ impl App {
                 }
             }
         } else {
-            if let Some(FileView::Text(text)) = self.tabs.active_file() {
+            if let Some(text) = self.tabs.list.get_mut(self.tabs.active).and_then(Tab::text_mut) {
                 text.refresh();
             }
             self.take_active_map();
@@ -486,12 +518,72 @@ impl App {
     /// Makes the preview tab permanent once its map is changed, so that opening another file
     /// never replaces a map with changes.
     pub(super) fn keep_edited(&mut self) {
-        if (self.tab.is_dirty() || self.tab.staged().is_some())
+        let text_changed = self.tabs.active_text().is_some_and(TextView::is_dirty);
+        if (self.tab.is_dirty() || self.tab.staged().is_some() || text_changed)
             && let Some(tab) = self.tabs.list.get_mut(self.tabs.active)
             && tab.preview
         {
             tab.preview = false;
             self.save_session();
+        }
+    }
+
+    // --- Saving text ---
+
+    pub(super) fn save_text(&mut self, overwrite: bool, next: Option<Next>, ctx: &egui::Context) {
+        let active = self.tabs.active;
+        let Some(text) = self.tabs.list.get_mut(active).and_then(Tab::text_mut) else { return };
+        self.dialog = Dialog::None;
+        let path = text.path().to_path_buf();
+        let folder = self.history_folder.as_ref().filter(|_| is_map(&path));
+        // Another program may have written it.
+        let before = folder.and_then(|_| std::fs::read(&path).ok());
+        match text.save(overwrite) {
+            Ok(false) => self.message = "This file can only be read.".into(),
+            Ok(true) => {
+                self.message = "Saved.".into();
+                if let Some(folder) = folder
+                    && let Err(e) = history::record(folder, &path, before.as_deref(), &path)
+                {
+                    self.message = e;
+                }
+                if is_map(&path) {
+                    let as_text = self.tabs.list[active].as_text;
+                    (self.tabs.list[active].name, self.tabs.list[active].song) = file_labels(&path, as_text);
+                    if let Some(problem) = self.reload_map(&path) {
+                        self.message = problem;
+                    }
+                }
+                self.files_changed();
+                self.save_session();
+                if let Some(next) = next {
+                    self.request(next, ctx);
+                }
+            }
+            Err(SaveError::ChangedOnDisk) => self.dialog = Dialog::Overwrite(next),
+            Err(e) => {
+                self.cancel_dialog();
+                self.message = format!("Not saved: {e}");
+            }
+        }
+    }
+
+    /// After the text of a map was saved, lets its other tab read the file again. Returns why
+    /// that was not possible.
+    fn reload_map(&mut self, path: &Path) -> Option<String> {
+        let tab = self.tabs.find(path, false).map(|i| &mut self.tabs.list[i])?;
+        let Content::Map(map) = &tab.content else { return None };
+        if map.is_dirty() || map.staged().is_some() {
+            return Some("Saved. The map's own tab has unsaved changes, so it does not show this.".into());
+        }
+        match Editor::open(path) {
+            Ok(editor) => {
+                let time = map.editor.as_ref().map_or(0.0, |e| e.time);
+                (tab.name, tab.song) = labels(editor.map());
+                tab.content = Content::Unread(time);
+                None
+            }
+            Err(e) => Some(format!("Saved, but the map's own tab cannot show this. {e}")),
         }
     }
 
@@ -515,7 +607,14 @@ impl App {
     }
 
     pub(super) fn has_changes(&self) -> bool {
-        self.maps().any(|(_, map)| map.has_changes())
+        (0..self.tabs.list.len()).any(|i| self.would_lose(i))
+    }
+
+    /// Whether closing this tab would lose something that the user did not give up yet.
+    fn would_lose(&self, index: usize) -> bool {
+        let text = self.tabs.list[index].text();
+        text.is_some_and(|t| t.is_dirty() && !t.abandoned)
+            || self.maps().any(|(i, map)| i == index && map.has_changes())
     }
 
     /// Runs `next`, asking first about each tab whose changes it would lose.
@@ -524,14 +623,16 @@ impl App {
             Next::CloseTab(id) => self.tabs.list[i].id == id,
             Next::Quit => true,
         };
-        let changed = |(i, map): &(usize, &MapTab)| closes(*i) && map.has_changes();
         // The one that is shown comes first.
-        let found = self.maps().filter(changed).map(|(i, _)| i).min_by_key(|&i| (i != self.tabs.active, i));
+        let changed = (0..self.tabs.list.len()).filter(|&i| closes(i) && self.would_lose(i));
+        let found = changed.min_by_key(|&i| (i != self.tabs.active, i));
         let Some(i) = found else {
             self.proceed(next, ctx);
             return;
         };
         self.activate(i, ctx);
+        // Nothing can be typed behind the question.
+        ctx.memory_mut(|m| m.stop_text_input());
         self.dialog = match self.tab.staged() {
             Some(window) => Dialog::Staged(window, Some(next)),
             None => Dialog::Unsaved(next),
@@ -542,6 +643,9 @@ impl App {
     pub(super) fn discard_changes(&mut self, next: Next, ctx: &egui::Context) {
         self.dialog = Dialog::None;
         self.tab.abandoned = true;
+        if let Some(text) = self.tabs.list.get_mut(self.tabs.active).and_then(Tab::text_mut) {
+            text.abandoned = true;
+        }
         self.request(next, ctx);
     }
 
@@ -551,6 +655,9 @@ impl App {
         for i in 0..self.tabs.list.len() {
             if let Some(map) = self.map_tab_mut(i) {
                 map.abandoned = false;
+            }
+            if let Some(text) = self.tabs.list[i].text_mut() {
+                text.abandoned = false;
             }
         }
     }
@@ -580,7 +687,9 @@ impl App {
         if was_active {
             self.tab = MapTab::default();
         }
-        self.tabs.list.remove(i);
+        if let Some(text) = self.tabs.list.remove(i).text() {
+            text.forget(ctx);
+        }
         if i < self.tabs.active || self.tabs.active >= self.tabs.list.len() {
             self.tabs.active = self.tabs.active.saturating_sub(1);
         }
@@ -677,7 +786,9 @@ impl App {
 
     /// The title and difficulty of the active map, for questions about it.
     pub(super) fn map_name(&self) -> String {
-        self.tabs.active().map_or(String::new(), |t| format!("{} [{}]", t.song, t.name))
+        self.tabs.active().map_or(String::new(), |t| {
+            if is_map(&t.path) { format!("{} [{}]", t.song, t.name) } else { t.name.clone() }
+        })
     }
 
     pub(super) fn tab_bar(&mut self, ui: &mut egui::Ui) {
@@ -686,6 +797,9 @@ impl App {
         let dirty: Vec<bool> = {
             let mut dirty = vec![false; self.tabs.list.len()];
             self.maps().for_each(|(i, map)| dirty[i] = map.is_dirty() || map.staged().is_some());
+            for (dirty, tab) in dirty.iter_mut().zip(&self.tabs.list) {
+                *dirty |= tab.text().is_some_and(TextView::is_dirty);
+            }
             dirty
         };
         let mut request = None;

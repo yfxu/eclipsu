@@ -65,6 +65,13 @@ impl Editor {
         })
     }
 
+    /// When that slider would end. The same as its start if it is too short to be placed.
+    pub fn draft_end(&self, head: Point, points: &[Point], time: i32) -> f64 {
+        let slider = self.draft_slider(head, points, time).filter(|_| !points.is_empty());
+        let duration = slider.and_then(|s| self.duration_at(&s, time));
+        f64::from(time) + duration.unwrap_or(0.0).floor()
+    }
+
     pub fn place_slider(&mut self, head: Point, points: &[Point], time: i32, new_combo: bool) -> bool {
         let Some(slider) = self.draft_slider(head, points, time) else { return false };
         self.place(head, time, Kind::Slider(Box::new(slider)), new_combo);

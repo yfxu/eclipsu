@@ -121,18 +121,35 @@ impl Timeline<'_> {
         }
     }
 
-    /// `dragged` is a break that is being changed, and where it would be.
-    pub fn paint(&self, painter: &Painter, dragged: Option<(usize, Break)>) {
+    /// `dragged` is a break that is being changed, and where it would be. `draft` is the start
+    /// and end of a slider that is being placed.
+    pub fn paint(&self, painter: &Painter, dragged: Option<(usize, Break)>, draft: Option<(f64, f64)>) {
         painter.rect_filled(self.area, 0.0, Color32::from_gray(28));
         self.paint_breaks(painter, dragged);
         self.paint_ticks(painter);
         for (o, d) in self.visible().collect::<Vec<_>>().into_iter().rev() {
             self.paint_object(painter, o, d);
         }
+        if let Some((start, end)) = draft {
+            self.paint_draft(painter, start, end);
+        }
         let middle = self.area.center().x;
         for x in [middle - 1.5, middle + 1.5] {
             painter.vline(x, self.area.y_range(), Stroke::new(1.0, Color32::WHITE));
         }
+    }
+
+    /// Grey, as on the playfield, because it is no object yet.
+    fn paint_draft(&self, painter: &Painter, start: f64, end: f64) {
+        let (r, y) = (self.radius(), self.centre());
+        let stroke = Stroke::new(1.5, Color32::from_white_alpha(200));
+        let (x, x_end) = (self.x(start), self.x(end));
+        if end > start {
+            let body = Rect::from_min_max(pos2(x - r, y - r), pos2(x_end + r, y + r));
+            painter.rect(body, r, Color32::from_white_alpha(60), stroke, StrokeKind::Inside);
+            painter.circle(pos2(x_end, y), r - 1.0, Color32::from_gray(120), stroke);
+        }
+        painter.circle(pos2(x, y), r - 1.0, Color32::from_gray(120), stroke);
     }
 
     fn paint_ticks(&self, painter: &Painter) {

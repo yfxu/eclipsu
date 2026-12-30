@@ -255,6 +255,9 @@ fn appearance(ui: &mut Ui, s: &mut Settings) -> Change {
     let slider = egui::Slider::new(&mut s.glass_brightness, GLASS_RANGE).suffix("%");
     let glass = ui.add_enabled(s.slider_look != SliderLook::Solid, slider.text("Glass brightness"));
     change |= Change::of(&glass, glass.changed());
+    let slider = egui::Slider::new(&mut s.glass_colour, 0..=100).suffix("%");
+    let colour = ui.add_enabled(s.slider_look != SliderLook::Solid, slider.text("Combo colour in the glass"));
+    change |= Change::of(&colour, colour.changed());
     note(
         ui,
         "Glass blurs the background image and the grid. With objects behind, it also shows other objects \
@@ -267,12 +270,6 @@ fn appearance(ui: &mut Ui, s: &mut Settings) -> Change {
         toggle(&mut s.follow_circle, "Follow circle", "The circle around the ball of an active slider");
         toggle(&mut s.follow_points, "Follow points", "The dots that lead from one object to the next");
     });
-    let selected = ui.checkbox(&mut s.show_selected, "Show selected objects at any time");
-    let selected = selected.on_hover_text(
-        "Up to 100 selected objects stay fully visible, also before they appear and after they end. Without this, or \
-         with more of them, only their outlines do.",
-    );
-    change |= Change::at_once(selected.changed());
     let slider = egui::Slider::new(&mut s.node_size, NODE_RANGE).suffix(" px");
     let node = ui.add(slider.text("Size of slider nodes"));
     change |= Change::of(&node, node.changed());

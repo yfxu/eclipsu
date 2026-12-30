@@ -1,23 +1,18 @@
-//! Tabs for files that are no maps: images, sound and text. They are only shown.
+//! Tabs for files that are no maps: images, sound and text. Only text can be edited.
 
 use super::new_map_dialog::is_song;
 use super::open_dialog::is_image;
-use super::syntax::{self, Section};
-use crate::layout::{ACCENT, DIM, SUNKEN, TEXT};
+use super::text_view::TextView;
+use crate::layout::{ACCENT, DIM, SUNKEN};
 use crate::rendering::background::Background;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osu_audio::waveform::{self, Waveform};
 use osu_audio::{Player, Volume};
 use osu_core::editor::timestamp;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::SystemTime;
-
-/// Text files that are larger are not opened. The largest storyboards have about 20 MB.
-const MAX_TEXT: u64 = 64 << 20;
 
 pub enum FileView {
     Image(ImageView),
@@ -62,6 +57,14 @@ impl FileView {
         if let Self::Audio(view) = self { view.time } else { 0.0 }
     }
 
+    pub fn text(&self) -> Option<&TextView> {
+        if let Self::Text(view) = self { Some(view) } else { None }
+    }
+
+    pub fn text_mut(&mut self) -> Option<&mut TextView> {
+        if let Self::Text(view) = self { Some(view) } else { None }
+    }
+
     pub fn audio(&mut self) -> Option<&mut AudioView> {
         if let Self::Audio(view) = self { Some(view) } else { None }
     }
@@ -101,102 +104,6 @@ impl ImageView {
         let text = format!("{width} x {height} pixels, shown at {:.0}%", scale * 100.0);
         let font = FontId::proportional(12.5);
         ui.painter().text(pos2(area.center().x, bottom + 12.0), Align2::CENTER_CENTER, text, font, DIM);
-    }
-}
-
-// --- Text ---
-
-pub struct TextView {
-    file: PathBuf,
-    modified: Option<SystemTime>,
-    text: String,
-    lines: Vec<Range<usize>>,
-    /// Characters in the longest line.
-    longest: usize,
-    /// The lines at which sections start, if this kind of file is coloured.
-    sections: Option<Vec<(usize, Section)>>,
-}
-
-impl TextView {
-    pub fn open(path: &Path) -> Result<Self, String> {
-        let explain = |e: std::io::Error| format!("This file cannot be read: {e}");
-        let about = std::fs::metadata(path).map_err(explain)?;
-        if !about.is_file() {
-            return Err("This is no file.".into());
-        }
-        if about.len() > MAX_TEXT {
-            return Err("This file is too large to be shown as text.".into());
-        }
-        let bytes = std::fs::read(path).map_err(explain)?;
-        if bytes.iter().take(8000).any(|&b| b == 0) {
-            return Err("This kind of file cannot be shown.".into());
-        }
-        let text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into());
-        let (mut lines, mut start) = (vec![], 0);
-        for line in text.split_inclusive('\n') {
-            lines.push(start..start + line.trim_end_matches(['\n', '\r']).len());
-            start += line.len();
-        }
-        let longest = lines.iter().map(|l| text[l.clone()].chars().count()).max().unwrap_or(0);
-        let extension = path.extension().unwrap_or_default();
-        let is_coloured = ["osu", "osb"].iter().any(|e| extension.eq_ignore_ascii_case(e));
-        let sections = is_coloured.then(|| {
-            let starts = lines.iter().map(|l| Section::starting(&text[l.clone()]));
-            starts.enumerate().filter_map(|(i, s)| Some((i, s?))).collect()
-        });
-        Ok(Self { file: path.into(), modified: about.modified().ok(), text, lines, longest, sections })
-    }
-
-    /// Reads the file again if it changed. If that fails, the old text stays.
-    pub fn refresh(&mut self) {
-        let modified = std::fs::metadata(&self.file).and_then(|m| m.modified()).ok();
-        if modified.is_some()
-            && modified != self.modified
-            && let Ok(new) = Self::open(&self.file)
-        {
-            *self = new;
-        }
-    }
-
-    fn show(&mut self, ui: &mut Ui) {
-        let font = FontId::monospace(13.0);
-        let (row, letter) = ui.fonts_mut(|f| (f.row_height(&font).ceil(), f.glyph_width(&font, '0')));
-        let digits = self.lines.len().max(1).to_string().len();
-        ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
-        let area = egui::ScrollArea::both().auto_shrink([false, false]).id_salt("text");
-        area.show_rows(ui, row, self.lines.len(), |ui, rows| {
-            // As wide as the longest line, so that the width does not depend on what is in view.
-            ui.set_min_width((self.longest + digits + 4) as f32 * letter);
-            for i in rows {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(row);
-                    let number = egui::RichText::new(format!(" {:>digits$}", i + 1)).font(font.clone());
-                    ui.add(egui::Label::new(number.color(DIM)).selectable(false));
-                    ui.add(egui::Label::new(self.job(i, &font)).extend());
-                });
-            }
-        });
-    }
-
-    /// A line with its colours.
-    fn job(&self, i: usize, font: &FontId) -> egui::text::LayoutJob {
-        let line = &self.text[self.lines[i].clone()];
-        let format = |colour| egui::TextFormat::simple(font.clone(), colour);
-        let Some(sections) = &self.sections else {
-            return egui::text::LayoutJob::single_section(line.into(), format(TEXT));
-        };
-        let before = sections.partition_point(|s| s.0 <= i);
-        let section = before.checked_sub(1).map_or(Section::Start, |s| sections[s].1);
-        let mut job = egui::text::LayoutJob::default();
-        for (range, colour) in syntax::colours(section, line) {
-            job.append(&line[range], 0.0, format(colour));
-        }
-        job
-    }
-
-    #[cfg(test)]
-    pub fn line(&self, i: usize) -> &str {
-        &self.text[self.lines[i].clone()]
     }
 }
 
@@ -376,27 +283,4 @@ fn paint_wave(painter: &egui::Painter, area: Rect, wave: &Waveform, time: f64) {
         mesh.add_colored_rect(line, if column < played { ACCENT } else { Color32::from_gray(110) });
     }
     painter.add(mesh);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_is_split_into_lines_and_other_data_is_refused() {
-        let file = std::env::temp_dir().join(format!("osu-text-{}.txt", std::process::id()));
-        std::fs::write(&file, "a\r\n\u{6b4c}bc\n\nlast").unwrap();
-        let mut view = TextView::open(&file).unwrap();
-        assert_eq!(view.lines.len(), 4);
-        assert_eq!((view.line(0), view.line(1), view.line(2), view.line(3)), ("a", "\u{6b4c}bc", "", "last"));
-        assert_eq!(view.longest, 4);
-        std::fs::write(&file, b"\x00\x01").unwrap();
-        assert!(TextView::open(&file).is_err());
-        view.refresh();
-        assert_eq!(view.line(0), "a");
-        std::fs::write(&file, b"caf\xe9").unwrap();
-        assert_eq!(TextView::open(&file).unwrap().line(0), "caf\u{fffd}");
-        std::fs::remove_file(&file).unwrap();
-        assert!(TextView::open(&std::env::temp_dir()).is_err());
-    }
 }

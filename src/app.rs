@@ -4,7 +4,7 @@ use crate::aimod::AiMod;
 use crate::export;
 use crate::history;
 use crate::import::{self, Imported, is_package};
-use crate::input::{self, Action, Keys, Tool, Wheel, quarter_turn};
+use crate::input::{self, Action, Keys, Tool, Typing, Wheel, quarter_turn};
 use crate::layout::{self, Drawn};
 use crate::links;
 use crate::recovery::{self, Found};
@@ -210,7 +210,9 @@ pub struct App {
     history_folder: Option<PathBuf>,
     /// Where the regions of the window were last drawn.
     drawn: Drawn,
+    /// Shown in the status bar for a while.
     message: String,
+    notice: Notice,
     /// Shown across the playfield after saving.
     banner: Option<Banner>,
     quitting: bool,
@@ -287,6 +289,7 @@ impl App {
             history_folder: None,
             drawn: Drawn::default(),
             message: String::new(),
+            notice: Notice::default(),
             banner: None,
             quitting: false,
             playfield_area: Rect::ZERO,
@@ -347,6 +350,10 @@ impl App {
     }
 
     fn save(&mut self, overwrite: bool, next: Option<Next>, ctx: &egui::Context) {
+        if self.tabs.active_text().is_some() {
+            self.save_text(overwrite, next, ctx);
+            return;
+        }
         let staged = self.tab.staged().is_some();
         let Some(editor) = &mut self.tab.editor else { return };
         self.dialog = Dialog::None;
@@ -359,7 +366,10 @@ impl App {
                 self.message = if staged { "Saved, without the staged changes." } else { "Saved." }.into();
                 match saved {
                     Saved::SameName => {}
-                    Saved::Renamed => self.save_session(),
+                    Saved::Renamed => {
+                        self.tabs.rename_text(&old_path, &path);
+                        self.save_session();
+                    }
                     Saved::NotRenamed(why) => {
                         self.message = format!("Saved, but the file keeps its old name: {why}");
                     }
@@ -1311,6 +1321,18 @@ impl App {
                 snaps_outside = outside;
                 ghost(editor, self.tab.tool, &self.tab.draft, at)
             });
+        let draft_times = if let Draft::Slider { head, points, time } = &self.tab.draft {
+            // Outside of the playfield, only the points that are already there count.
+            let points = ghost.as_ref().map_or(points, |g| &g.points);
+            Some((f64::from(*time), editor.draft_end(*head, points, *time)))
+        } else {
+            None
+        };
+        if self.tab.draft_times != draft_times {
+            self.tab.draft_times = draft_times;
+            // The timeline was already drawn in this frame.
+            ui.ctx().request_repaint();
+        }
         let mut ghosts: Vec<Ghost> = ghost.into_iter().collect();
         if let Some(window) = &self.tab.generate {
             let circles = editor.generated(window.what(editor));
@@ -1354,6 +1376,7 @@ impl App {
             blur,
             node_size: self.settings.node_size as f32,
             glass_brightness: self.settings.glass_brightness as f32 / 100.0,
+            glass_colour: self.settings.glass_colour as f32 / 100.0,
             follow_circle: self.settings.follow_circle,
             follow_points: self.settings.follow_points,
             hovered: self.tab.hovered,
@@ -1522,7 +1545,7 @@ impl App {
         let painter = ui.painter_at(area);
         let dragged =
             if let Drag::Break { index, new, .. } = self.tab.drag { Some((index, new)) } else { None };
-        timeline.paint(&painter, dragged);
+        timeline.paint(&painter, dragged, self.tab.draft_times);
         // Objects are in front of breaks, so they get the click.
         let on_edge = |at| timeline.pick(at).is_none() && timeline.break_edge_at(at).is_some();
         if dragged.is_some() || (matches!(self.tab.drag, Drag::None) && hover.is_some_and(on_edge)) {
@@ -1825,7 +1848,7 @@ impl App {
             Dialog::Overwrite(next) => modal.show(ctx, |ui| {
                 ui.heading("Overwrite the file on disk?");
                 ui.label(&map_name);
-                ui.label("Another program changed this difficulty since you opened it.");
+                ui.label("It was changed in another place since you opened it here.");
                 ui.horizontal(|ui| {
                     let next = *next;
                     let ctx = ctx.clone();
@@ -1910,7 +1933,14 @@ impl App {
         self.follow_link(&ctx);
         self.settings_window.take_keys(&ctx, &self.settings);
         // Keys typed into a field are not shortcuts.
-        let actions = self.keys.actions(&ctx, &self.settings.keys, ctx.egui_wants_keyboard_input());
+        let typing = if self.tabs.active_text().is_some_and(|t| t.has_focus(&ctx)) {
+            Typing::Document
+        } else if ctx.egui_wants_keyboard_input() {
+            Typing::Field
+        } else {
+            Typing::No
+        };
+        let actions = self.keys.actions(&ctx, &self.settings.keys, typing);
         if matches!(self.dialog, Dialog::None) {
             for action in actions {
                 self.run(action, &ctx);
@@ -1918,6 +1948,8 @@ impl App {
             self.handle_wheel(&ctx);
         }
         self.follow_background();
+        let is_busy = self.import.is_some() || self.export.is_some();
+        self.notice.follow(&mut self.message, is_busy, &ctx);
         let before = self.shown_state();
         self.regions(ui);
         self.finish_click(&ctx);
@@ -1968,6 +2000,50 @@ fn until_next_frame(next: &mut Option<Instant>, now: Instant) -> Duration {
     };
     *next = Some(due);
     due - now
+}
+
+/// Hides the message in the status bar after a while.
+#[derive(Default)]
+struct Notice {
+    text: String,
+    /// When the text appeared, in egui's time.
+    since: f64,
+    is_fading: bool,
+    opacity: f32,
+}
+
+impl Notice {
+    /// Call every frame. Clears `message` once its time is over, so that the same one can
+    /// appear again. It stays while the work that it is about `is_busy`.
+    fn follow(&mut self, message: &mut String, is_busy: bool, ctx: &egui::Context) {
+        const SHOWN: f64 = 5.0;
+        const FADE: f64 = 0.6;
+        let now = ctx.input(|i| i.time);
+        if !message.is_empty() {
+            if is_busy || self.is_fading || self.text != *message {
+                self.text.clone_from(message);
+                (self.since, self.is_fading) = (now, false);
+            }
+            if now - self.since >= SHOWN {
+                message.clear();
+                self.is_fading = true;
+            }
+        } else if !self.is_fading {
+            // It was cleared earlier, because it no longer applies.
+            self.text.clear();
+        }
+        if self.text.is_empty() {
+            return;
+        }
+        let left = self.since + SHOWN - now;
+        self.opacity = (1.0 + left / FADE).clamp(0.0, 1.0) as f32;
+        if self.opacity == 0.0 {
+            self.text.clear();
+        } else {
+            // Frames are only needed while it changes.
+            ctx.request_repaint_after(Duration::from_secs_f64(left.max(0.0)));
+        }
+    }
 }
 
 struct Banner {

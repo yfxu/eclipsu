@@ -68,14 +68,14 @@ pub struct Settings {
     pub slider_blur: i32,
     /// How bright frosted glass shows what is behind it, in percent.
     pub glass_brightness: i32,
+    /// How much frosted glass has of the combo colour, in percent.
+    pub glass_colour: i32,
     /// Width of a slider's control points, in points.
     pub node_size: i32,
     /// Whether the circle around a moving slider ball is shown.
     pub follow_circle: bool,
     /// Whether the dots that lead from one object to the next are shown.
     pub follow_points: bool,
-    /// Whether selected objects are fully shown at any time, and not only outlined.
-    pub show_selected: bool,
     pub keys: Keymap,
     /// Whether playback shows only 30 frames per second.
     pub slow_playback: bool,
@@ -120,10 +120,10 @@ impl Default for Settings {
             slider_look: SliderLook::Solid,
             slider_blur: 6,
             glass_brightness: 100,
+            glass_colour: 40,
             node_size: 8,
             follow_circle: true,
             follow_points: true,
-            show_selected: true,
             keys: Keymap::default(),
             slow_playback: false,
             master: 100,
@@ -188,10 +188,10 @@ impl Settings {
                 }
                 "slider_blur" => settings.slider_blur = within(BLUR_RANGE),
                 "glass_brightness" => settings.glass_brightness = within(GLASS_RANGE),
+                "glass_colour" => settings.glass_colour = percent,
                 "node_size" => settings.node_size = within(NODE_RANGE),
                 "follow_circle" => settings.follow_circle = value != 0,
                 "follow_points" => settings.follow_points = value != 0,
-                "show_selected" => settings.show_selected = value != 0,
                 "slow_playback" => settings.slow_playback = value != 0,
                 "explorer_open" => settings.explorer_open = value != 0,
                 "explorer_size" => settings.explorer_size = value,
@@ -214,7 +214,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let mut text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nrewind = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nshow_selected = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nrewind = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nglass_colour = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
@@ -226,10 +226,10 @@ impl Settings {
             self.slider_look as i32,
             self.slider_blur,
             self.glass_brightness,
+            self.glass_colour,
             self.node_size,
             i32::from(self.follow_circle),
             i32::from(self.follow_points),
-            i32::from(self.show_selected),
             i32::from(self.slow_playback),
             self.master,
             self.music,
@@ -262,7 +262,6 @@ impl Settings {
         editor.clamp_to_playfield = self.clamp_to_playfield;
         editor.spacing_from_previous = self.spacing_from_previous;
         editor.snap_reach = self.snap_reach as f32;
-        editor.show_selected = self.show_selected;
     }
 
     pub fn volume(&self) -> osu_audio::Volume {
@@ -342,9 +341,9 @@ mod tests {
         settings.slow_playback = true;
         (settings.slider_look, settings.slider_blur) = (SliderLook::DeepGlass, 11);
         settings.node_size = 13;
-        (settings.rewind, settings.glass_brightness) = (5, 140);
-        assert!(settings.follow_circle && settings.follow_points && settings.show_selected);
-        (settings.follow_circle, settings.follow_points, settings.show_selected) = (false, false, false);
+        (settings.rewind, settings.glass_brightness, settings.glass_colour) = (5, 140, 77);
+        assert!(settings.follow_circle && settings.follow_points);
+        (settings.follow_circle, settings.follow_points) = (false, false);
         settings.keys.load("jump_to_end", "");
         settings.keys.load("undo", "Ctrl+Equals F9");
         (settings.explorer_open, settings.panel_size) = (false, 222);
@@ -352,8 +351,9 @@ mod tests {
         settings.save().unwrap();
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
+        assert_eq!(loaded.glass_colour, 77);
         assert_eq!((loaded.node_size, loaded.rewind, loaded.glass_brightness), (13, 5, 140));
-        assert!(!loaded.follow_circle && !loaded.follow_points && !loaded.show_selected);
+        assert!(!loaded.follow_circle && !loaded.follow_points);
         assert_eq!(loaded.keys, settings.keys);
         assert_eq!(loaded.keys.changed().count(), 2);
         assert_eq!((settings.fade_out, loaded.fade_out), (0, 0));

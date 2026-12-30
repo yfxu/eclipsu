@@ -124,11 +124,19 @@ pub struct Keys {
 
 impl Keys {
     /// Shortcuts pressed since the last frame. Call every frame, even if unused. While a text
-    /// is typed, only a few of them count.
-    pub fn actions(&mut self, ctx: &egui::Context, keymap: &Keymap, is_typing: bool) -> Vec<Action> {
-        ctx.input(|input| {
-            input.events.iter().filter_map(|event| self.action(event, keymap, is_typing)).collect()
-        })
+    /// is typed, only a few of them count, and the text field does not get those keys: `Ctrl+W`
+    /// and `Ctrl+K` would also delete words there.
+    pub fn actions(&mut self, ctx: &egui::Context, keymap: &Keymap, typing: Typing) -> Vec<Action> {
+        let mut actions = vec![];
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let action = self.action(event, keymap, typing);
+                let is_free = action.is_none() || typing == Typing::No;
+                actions.extend(action);
+                is_free
+            });
+        });
+        actions
     }
 
     /// Asks for the system clipboard. The text arrives as an action in a later frame.
@@ -137,7 +145,7 @@ impl Keys {
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
     }
 
-    fn action(&mut self, event: &Event, keymap: &Keymap, is_typing: bool) -> Option<Action> {
+    fn action(&mut self, event: &Event, keymap: &Keymap, typing: Typing) -> Option<Action> {
         let action = match event {
             Event::Copy => Some(Action::Copy),
             Event::Cut => Some(Action::Cut),
@@ -154,14 +162,15 @@ impl Keys {
                 let digit = physical_key.filter(|k| is_digit(*k));
                 let mut keys = std::iter::once(*key).chain(digit).map(|k| Shortcut::new(*modifiers, k));
                 let (shortcut, action) = keys.find_map(|k| Some((k, keymap.action(k)?)))?;
-                if is_typing && shortcut.works_while_typing() && works_while_typing(&action) {
-                    return Some(action);
+                if typing != Typing::No {
+                    let works = shortcut.works_while_typing() && works_while(typing, &action);
+                    return Some(action).filter(|action| works && (!*repeat || may_repeat(action)));
                 }
                 Some(action).filter(|action| !*repeat || may_repeat(action))
             }
             _ => None,
         };
-        action.filter(|_| !is_typing)
+        action.filter(|_| typing == Typing::No)
     }
 
     fn paste(&mut self, text: &str) -> Option<Action> {
@@ -197,8 +206,22 @@ fn may_repeat(action: &Action) -> bool {
     )
 }
 
-fn works_while_typing(action: &Action) -> bool {
-    matches!(action, Action::SwitchTab(_) | Action::SearchSongs)
+/// What the pressed keys go into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Typing {
+    No,
+    /// A field of a window or bar.
+    Field,
+    /// The text of a tab, which can be saved and closed.
+    Document,
+}
+
+fn works_while(typing: Typing, action: &Action) -> bool {
+    match action {
+        Action::SwitchTab(_) | Action::SearchSongs => true,
+        Action::Save | Action::CloseTab => typing == Typing::Document,
+        _ => false,
+    }
 }
 
 pub fn is_digit(key: Key) -> bool {
@@ -269,15 +292,18 @@ mod tests {
         let mut keymap = Keymap::default();
         let run = |keymap: &Keymap, event, typing| Keys::default().action(&event, keymap, typing);
         let shifted = press(Key::Exclamationmark, Key::Num1, Modifiers::SHIFT);
-        assert_eq!(run(&keymap, shifted, false), Some(Action::SetDivisor(1)));
+        assert_eq!(run(&keymap, shifted, Typing::No), Some(Action::SetDivisor(1)));
         let search = press(Key::F, Key::F, Modifiers::CTRL);
-        assert_eq!(run(&keymap, search, true), Some(Action::SearchSongs));
-        assert_eq!(run(&keymap, press(Key::Z, Key::Z, Modifiers::CTRL), true), None);
+        assert_eq!(run(&keymap, search, Typing::Field), Some(Action::SearchSongs));
+        assert_eq!(run(&keymap, press(Key::Z, Key::Z, Modifiers::CTRL), Typing::Field), None);
+        let save = press(Key::S, Key::S, Modifiers::CTRL);
+        assert_eq!(run(&keymap, save.clone(), Typing::Field), None);
+        assert_eq!(run(&keymap, save, Typing::Document), Some(Action::Save));
         // A letter stays a letter.
         keymap.load("search_songs", "B");
         let letter = press(Key::B, Key::B, Modifiers::NONE);
-        assert_eq!(run(&keymap, letter.clone(), true), None);
-        assert_eq!(run(&keymap, letter, false), Some(Action::SearchSongs));
+        assert_eq!(run(&keymap, letter.clone(), Typing::Field), None);
+        assert_eq!(run(&keymap, letter, Typing::No), Some(Action::SearchSongs));
     }
 
     #[test]

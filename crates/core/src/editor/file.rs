@@ -86,16 +86,7 @@ impl Editor {
             return Err(SaveError::ChangedOnDisk);
         }
         self.store_editor_settings();
-        // Write through symlinks instead of replacing them.
-        let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        let name = target.file_name().unwrap_or_default().to_string_lossy();
-        let temporary = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-        let result = write_new(&temporary, &target, self.map.serialize().as_bytes());
-        if let Err(e) = result {
-            // Only our own half-written file; nothing to do if that fails too.
-            let _ = fs::remove_file(&temporary);
-            return Err(e.into());
-        }
+        write_safely(&self.path, self.map.serialize().as_bytes())?;
         self.disk_time = modified(&self.path);
         self.history.mark_saved();
         Ok(self.rename())
@@ -185,6 +176,18 @@ impl Editor {
         }
         Ok(path)
     }
+}
+
+/// Replaces a file at once: the old one stays intact if anything goes wrong.
+pub fn write_safely(path: &Path, data: &[u8]) -> io::Result<()> {
+    // Write through symlinks instead of replacing them.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    write_new(&temporary, &target, data).inspect_err(|_| {
+        // Only our own half-written file; nothing to do if that fails too.
+        let _ = fs::remove_file(&temporary);
+    })
 }
 
 fn write_new(temporary: &Path, target: &Path, data: &[u8]) -> io::Result<()> {

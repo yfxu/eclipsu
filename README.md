@@ -24,7 +24,7 @@ time.
 
 Version 2 works more like an IDE:
 
-- Several maps are open in tabs, with a file explorer beside them. Images, songs and text files open as tabs too.
+- Several maps are open in tabs, with a file explorer beside them. Images, songs and text files open as tabs too, and text can be edited there.
 - **AiMod** checks the open map, and the **history** keeps a version of every save that can be compared and restored.
 - Objects that are pasted into a map with another timing keep their beats.
 - The playfield can look like one of your osu! skins.
