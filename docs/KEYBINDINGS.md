@@ -10,6 +10,11 @@ They are defined in `src/input.rs`.
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+F4` | Close the tab. A middle click on the tab does too |
+| `Ctrl+Shift+E` | Show or hide the explorer |
+| `Ctrl+Shift+A` | Show or hide AiMod |
+| `Ctrl+Shift+H` | Show or hide the version history |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | `Ctrl+A` / `Delete` | Select all / delete |
 | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / copy / paste at the current time |
@@ -47,6 +52,18 @@ They are defined in `src/input.rs`.
 | Wheel, with `Shift` | Seek one tick, four ticks |
 | `Ctrl+wheel` / `Alt+wheel` on the timeline | Beat snap divisor / timeline zoom |
 | Right click | Delete (select tool), toggle new combo (other tools), finish a slider or spinner |
+
+### Tabs and explorer
+
+| Mouse | Action |
+| :-- | :-- |
+| Click a file | Open it in the preview tab, which the next click uses again. Its name is in italics |
+| Double click a file or the preview tab | Open it in a tab of its own, or keep the tab |
+| Right click a file | Open an `.osu` file as text, or show the file in the file manager |
+| Wheel on the tabs | Scroll, if there are more than fit |
+| Drag the edge of the explorer or lower panel | Change its size |
+
+Editing a map in the preview tab keeps the tab.
 
 ### Distance snap
 
@@ -91,7 +108,7 @@ means its body and every edge. With nothing selected they apply to the objects p
 
 To change one edge of a slider, select the slider, then click its head, a repeat or its end on the timeline.
 Clicking its head or tail on the playfield selects every edge in that place, so with repeats it can be
-several. Selected edges get a yellow outline. Click them again, or click the slider's body, to go back to the
+several. Selected edges get a blue outline. Click them again, or click the slider's body, to go back to the
 whole slider.
 
 ### Timing window
@@ -127,6 +144,10 @@ Pasted objects replace those that start at the same times.
 `Ctrl+C` puts a timestamp such as `01:26:101 (1,2,3) - ` on the system clipboard and keeps the complete
 objects inside the editor. `Ctrl+V` pastes those objects. If a different timestamp was copied since then,
 for example from a modding post, it goes to that time and selects the objects instead.
+
+Within a map and between difficulties with the same red lines, pasted objects keep their distances in milliseconds.
+In a map with other red lines they keep their beats. Sliders keep their shape and length in pixels. If that makes them
+last another number of beats there, a message says how many.
 
 ## Agreed with a stable user from memory
 

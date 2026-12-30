@@ -8,7 +8,7 @@
 [window]
 reference = [1203, 802]      # the user's screen: 2256x1504 at 180 dpi, as in Xft.dpi
 minimum = [960, 600]         # proposed
-remember = ["explorer.size", "explorer.open", "panel.size", "panel.open", "panel.tab"]
+remember = ["explorer.size", "explorer.open", "panel.size", "panel.open", "panel.tab"]  # in settings.conf
 
 [[region]]
 id = "menu"
@@ -21,7 +21,7 @@ right = ["artist - title [difficulty]"]
 id = "status"
 dock = "bottom"
 size = 22
-items = ["cursor position", "selection count", "grid size", "distance spacing"]
+items = ["cursor position", "grid size", "distance spacing", "selection count or details of the object"]
 centre = ["message"]
 right = ["slider velocity", "BPM", "beat snap"]
 
@@ -62,7 +62,7 @@ id = "seek"
 dock = "bottom"
 size = 34
 items = ["time", "play", "seek bar"]
-right = ["25%", "50%", "75%", "100%", "Volume"]
+right = ["another speed, if chosen", "25%", "50%", "75%", "100%", "Volume"]
 
 [[region]]
 id = "panel"
@@ -103,3 +103,4 @@ text = "#b4b4b4"
 active = "#005c80"           # chosen tool, toggle or row
 accent = "#0092cc"           # line at the active tab
 selected = "#ffd23c"         # selected objects
+edge = "#5ab4ff"             # selected edges of a slider

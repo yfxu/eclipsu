@@ -66,7 +66,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
   keep theirs.
 - Repeats added to a slider with edge hitsounds use the slider's own hitsound and sample sets.
 - A spinner counts as number 1 in a copied timestamp.
-- Pasted objects keep their distances in whole milliseconds and sliders keep their length, so they can be
+- Within a map, pasted objects keep their distances in whole milliseconds and sliders keep their length, so they can be
   1 ms off the beat, or off the grid where the slider velocity differs.
 - Flips and quarter turns are around the playfield's centre, as in the osu! wiki. Objects may end up outside the
   playfield after rotating or scaling, as confirmed by a stable user.
@@ -91,6 +91,10 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Hitsounds quieter than 8% are played at 8%.
 - Slider ticks closer than 10 ms to the end are left out, and before format v8 their distance ignores slider
   velocity.
+- AiMod follows the messages on the osu! wiki. Its limits that the wiki does not give are in
+  [ASSUMPTIONS.md](ASSUMPTIONS.md).
+- Skins: 128 pixels are a full circle, numbers are drawn at 0.8 of their size and overlap by 2 pixels less if the skin
+  does not say, an approach circle starts at 4 times its size, and the sizes and speed of spinners.
 - The normal hitsound is always played, even if a skin turns `LayeredHitSounds` off.
 
 ## Deliberate differences
@@ -103,6 +107,13 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - An export contains every file in the map's folder, except hidden ones and packages. Unsaved changes have to be
   saved first. It replaces an older export of the same name.
 - The skin for hitsounds is chosen in the editor settings and is `User` at first. It does not follow stable's setting.
+- The look of the playfield comes from a skin chosen in the editor settings, `User` at first. Animations, the skin's
+  slider ball and `hitcircleselect` are not used, and the timeline keeps this editor's look.
+- Objects pasted into a map with other red lines keep their beats instead of milliseconds.
+- `Ctrl+Tab` switches tabs. In stable it is live mapping mode, which this editor does not have.
+- AiMod runs by itself, each kind of message can be hidden, and HP and OD suggestions are left out.
+- Every save is kept in the version history, in `~/.local/share/osu-stable-editor/history`.
+- Clicked `osu://edit` links can go to this editor instead of osu!. This is off by default.
 - `Shift` + click selects a range of objects.
 - Playback can show 30 frames per second to save power. This is off by default.
 - A map for a new song gets the folder `Artist - Title`, with a copy of the song called `audio.mp3` (or `.ogg`,

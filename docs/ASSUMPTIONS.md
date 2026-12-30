@@ -1,0 +1,103 @@
+# Assumptions made while building V2
+
+V2 was built in one go, without asking. Where [V2.md](V2.md) left something open, the choice made is listed here, to
+be looked at later. The ones most worth a look come first.
+
+## Worth a look first
+
+1. **`Ctrl+F4` and the middle mouse button close a tab.** `Ctrl+W` would be usual, but it is already the normal sample
+   set for additions, as in stable.
+2. **The playfield uses the skin `User` at first**, so it looks different from V1 right after the update. **Default**
+   in the editor settings brings the look of V1 back.
+3. **HP and OD suggestions of AiMod are left out**, although V2.md lists them. As far as known, stable shows them only
+   for osu!mania.
+4. **The offscreen area of AiMod** is x from -64 to 576 and y from -56 to 424, a 4:3 screen, measured at the visible
+   edge of the circle. These numbers are not confirmed.
+5. **Pasting by beats says when sliders do not fit.** It counts the sliders whose length in beats changed because the
+   slider velocity differs, and leaves them alone.
+6. **Clicked links are off** until they are turned on in the editor settings.
+
+## Tabs
+
+- A map in a preview tab becomes permanent when it is edited or has staged changes.
+- A narrow tab has at least 84 points. With more tabs than fit, the row scrolls with the wheel.
+- Closing the active tab shows its neighbour. Closing the last one leaves an empty window.
+- Tabs that were restored but not opened yet hold only their path and position.
+- Files of other game modes open as text.
+- Tabs are saved in `~/.local/state/osu-stable-editor/session`.
+
+## Explorer
+
+- It finds the songs folder as the open dialog does. Folders are sorted by artist and title.
+- Files next to the difficulties are listed too, down to six folders deep.
+- It is read again when the window gets the focus and after saving. Nothing watches the disk in between.
+
+## Layout
+
+- The status bar shows position, combo and other details of the selection as well, because V1 had them in the panel
+  that is gone. Messages are in its middle.
+- The percentage of the song is only in the tooltip of the time.
+- Playback speeds other than the four buttons are shown to the right of the seek bar.
+- Selected objects are yellow, as the layout file says. A selected slider edge is therefore blue now. In V1 it was
+  yellow.
+- `Ctrl+Shift+E` shows the explorer and `Ctrl+Shift+H` the history, as in VS Code or close to it.
+
+## Links
+
+- With several editors open, the one that was started or focused last gets the link.
+- While a question is open, a link does nothing but say so.
+- An unfinished drag is dropped when a link jumps.
+- Without a large desktop environment, `xdg-mime` ignores programs whose path has spaces or other unusual characters.
+  Turning links on then fails with a message, and changes nothing.
+- The desktop file has the path of the program that turned links on. If the program moves, turn it off and on again.
+
+## Pasting between maps
+
+- The beats are used if the red lines differ in time or BPM. Within a map, between difficulties with the same red
+  lines, and if one map has no red line, milliseconds are kept as in V1.
+- Object times are whole milliseconds. They are first moved to the nearest tick of 1/16, 1/12, 1/9, 1/7 or 1/5, if
+  one is at most 1.1 ms later or 0.6 ms earlier. Objects that are off the beat stay off by the same part of a beat.
+- The first object goes to the current time. The distances of the others are counted in beats from there, over all red
+  lines of both maps.
+- The end of a spinner moves by beats too.
+- `Ctrl+D` still counts in milliseconds.
+
+## AiMod
+
+- It runs 1.5 seconds after the last change, for the active tab only. Files are looked at in the background.
+- "Too close in time" means less than 10 ms after the end of the object before.
+- Snapped means at most 1 ms away from a tick of 1/16, 1/12, 1/9, 1/7 or 1/5. Objects on 1/24 or 1/32 are therefore
+  reported, although this editor has these divisors.
+- Spacing may differ by 10% or 3 pixels, and is not checked from one combo to the next.
+- A spinner is taken to appear 400 ms before its start.
+- The bitrate is estimated from the size and length of the song.
+- Difficulties are recognised by their names, such as Easy or Hard.
+- The largest upload is taken to be 5 MB plus 10 MB for each minute, and at most 100 MB.
+- The wording follows the osu! wiki.
+
+## Version history
+
+- Versions are in `~/.local/share/osu-stable-editor/history`, compressed. Nothing is recorded before the first save. At
+  that point the file from before is kept as **Original**.
+- After a rename, the history is found by the content, then by the difficulty's id on the osu! website, then by the
+  file name. This only looks at histories whose own file is gone, so a copy starts a new one.
+- With more than 1000 versions of a difficulty, the oldest ones without a name are removed.
+- If a version cannot be written, the map is saved anyway and a message says so.
+
+## Other files
+
+- Text can only be read, up to 64 MB. The text of an open map is the one on disk, without unsaved changes.
+- The waveform shows the loudest points of 2048 to 4096 parts of the song.
+- Playing an audio file pauses nothing else, because only the active tab can play.
+
+## Skins
+
+- The `@2x` images are used once a circle on screen is larger than 128 pixels, and stay in use from then on. Spinners
+  always use the normal ones, because they are large.
+- Combo numbers are drawn at 0.8 of their size.
+- A spinner is drawn in the old style if the skin has a `spinner-background`, even an empty one. It turns at 477 turns
+  per minute, as with auto. Its sizes are from memory of stable.
+- The slider ball stays the one of this editor, and `hitcircleselect` is not used.
+- Slider ticks are drawn only with a skin, because V1 had none.
+- A skin's combo colours are also used on the timeline. They are never written into the map.
+- Changed images are read after the skin is chosen again or the editor is restarted.
