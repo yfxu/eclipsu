@@ -1,0 +1,364 @@
+//! The window for the settings of this editor, in sections. Changes apply at once.
+
+use crate::links;
+use crate::settings::{
+    BLUR_RANGE, BRIGHTNESS_RANGE, FADE_RANGE, MEASURED_OFFSET, OFFSET_RANGE, REACH_RANGE, Settings,
+    SliderLook,
+};
+use egui::{Ui, vec2};
+use osu_core::editor::FADE_OUT;
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+
+const LIST: f32 = 104.0;
+const WIDTH: f32 = 380.0;
+/// Enough for the longest section, so that nothing has to scroll.
+const HEIGHT: f32 = 350.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Section {
+    #[default]
+    Behaviour,
+    Appearance,
+    Audio,
+    Performance,
+}
+
+impl Section {
+    pub const ALL: [Self; 4] = [Self::Behaviour, Self::Appearance, Self::Audio, Self::Performance];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Behaviour => "Behaviour",
+            Self::Appearance => "Appearance",
+            Self::Audio => "Audio",
+            Self::Performance => "Performance",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct SettingsWindow {
+    pub open: bool,
+    /// Kept while the window is closed.
+    pub section: Section,
+    /// Whether clicked timestamps come here. Asked for when the window is opened.
+    links_installed: Option<bool>,
+}
+
+/// What happened in the window.
+#[derive(Default)]
+pub struct Shown {
+    pub changed: bool,
+    pub message: Option<String>,
+}
+
+/// What happened to a setting.
+#[derive(Clone, Copy, Default)]
+struct Change {
+    changed: bool,
+    /// Whether it should be saved now, and not on every step of a drag.
+    finished: bool,
+}
+
+impl Change {
+    fn at_once(changed: bool) -> Self {
+        Self { changed, finished: changed }
+    }
+
+    fn of(response: &egui::Response, changed: bool) -> Self {
+        Self { changed, finished: response.drag_stopped() || (changed && !response.dragged()) }
+    }
+}
+
+impl std::ops::BitOrAssign for Change {
+    fn bitor_assign(&mut self, other: Self) {
+        self.changed |= other.changed;
+        self.finished |= other.finished;
+    }
+}
+
+impl SettingsWindow {
+    /// Shows the window if it is open, and saves the settings after a change.
+    pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings, corner: egui::Pos2) -> Shown {
+        let mut result = Shown::default();
+        let mut open = self.open;
+        let window = egui::Window::new("Editor settings")
+            .id(super::Popup::Settings.id())
+            .open(&mut open)
+            .default_pos(corner);
+        window.collapsible(false).resizable(false).show(ctx, |ui| {
+            let mut next = self.section;
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(LIST, HEIGHT),
+                    egui::Layout::top_down_justified(egui::Align::Min),
+                    |ui| {
+                        for section in Section::ALL {
+                            let button = egui::Button::selectable(self.section == section, section.name());
+                            if ui.add(button.min_size(vec2(LIST, 26.0))).clicked() {
+                                next = section;
+                            }
+                        }
+                    },
+                );
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.set_width(WIDTH);
+                    // Only scrolls if the font is unusually large.
+                    let area = egui::ScrollArea::vertical().id_salt(self.section).max_height(HEIGHT);
+                    area.min_scrolled_height(HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
+                        self.show_section(ui, settings, &mut result);
+                    });
+                });
+            });
+            if next != self.section {
+                // Only now, so that a field in the old section could take in what was typed.
+                self.section = next;
+                ctx.request_repaint();
+            }
+        });
+        self.open = open;
+        if !self.open {
+            self.links_installed = None;
+        }
+        result
+    }
+
+    fn show_section(&mut self, ui: &mut Ui, settings: &mut Settings, result: &mut Shown) {
+        let change = match self.section {
+            Section::Behaviour => {
+                let change = behaviour(ui, settings);
+                if let Some(system) = links::System::new() {
+                    ui.separator();
+                    result.message = show_links(ui, &system, &mut self.links_installed);
+                }
+                change
+            }
+            Section::Appearance => appearance(ui, settings),
+            Section::Audio => audio(ui, settings),
+            Section::Performance => performance(ui, settings),
+        };
+        result.changed = change.changed;
+        if change.finished
+            && let Err(e) = settings.save_or_explain()
+        {
+            result.message = Some(e);
+        }
+    }
+}
+
+fn behaviour(ui: &mut Ui, s: &mut Settings) -> Change {
+    let mut change = checkbox(
+        ui,
+        &mut s.clamp_to_playfield,
+        "Keep objects inside the playfield",
+        "Stops objects at the playfield's edge when they are placed, dragged or nudged, with or without \
+         distance snap. Moved sliders keep both ends inside, but new ones may be drawn to the outside. Stable \
+         always does this.",
+    );
+    ui.separator();
+    change |= number_field(
+        ui,
+        ("Snap to objects within", " px"),
+        &mut s.snap_reach,
+        REACH_RANGE,
+        0.1,
+        "Puts a new or dragged object exactly on a circle or slider end this close to it, in osu! pixels. \
+         0 turns it off. Distance snap comes first.",
+    );
+    ui.separator();
+    change |= checkbox(
+        ui,
+        &mut s.spacing_from_previous,
+        "Distance snap uses the previous object's velocity",
+        "Matters where the slider velocity changes between two objects. Stable uses the velocity at the object \
+         that is placed or dragged.",
+    );
+    change
+}
+
+fn appearance(ui: &mut Ui, s: &mut Settings) -> Change {
+    let mut change = number_field(
+        ui,
+        ("Object fade out", " ms"),
+        &mut s.fade_out,
+        FADE_RANGE,
+        5.0,
+        &format!(
+            "How long an object stays visible after its hit, or after its end for sliders and spinners. 0 hides \
+             it at once. The default is {FADE_OUT} ms."
+        ),
+    );
+    ui.separator();
+    change |= Change::at_once(ui.checkbox(&mut s.show_background, "Show the background image").changed());
+    let slider = egui::Slider::new(&mut s.background_brightness, BRIGHTNESS_RANGE).suffix("%");
+    let brightness = ui.add_enabled(s.show_background, slider.text("Brightness"));
+    change |= Change::of(&brightness, brightness.changed());
+    ui.separator();
+    let before = s.slider_look;
+    ui.horizontal(|ui| {
+        ui.label("Slider bodies");
+        let list = egui::ComboBox::from_id_salt("slider look").selected_text(before.name()).width(230.0);
+        list.show_ui(ui, |ui| {
+            for look in SliderLook::ALL {
+                ui.selectable_value(&mut s.slider_look, look, look.name());
+            }
+        });
+    });
+    change |= Change::at_once(s.slider_look != before);
+    let slider = egui::Slider::new(&mut s.slider_blur, BLUR_RANGE).suffix(" px");
+    let blur = ui.add_enabled(s.slider_look != SliderLook::Solid, slider.text("Blur"));
+    change |= Change::of(&blur, blur.changed());
+    note(
+        ui,
+        "Glass blurs the background image and the grid. With objects behind, it also shows other objects \
+         under a slider, but needs more of the graphics chip.",
+    );
+    ui.separator();
+    let folder = Skins::new(s);
+    change |= folder.choose(ui, "Look from skin", "Default", &mut s.skin);
+    note(ui, "What the skin lacks comes from this editor.");
+    change |= folder.choose_folder(ui, &mut s.skins_folder);
+    note(ui, "The skins for the look and for the hitsounds are found here.");
+    change
+}
+
+fn audio(ui: &mut Ui, s: &mut Settings) -> Change {
+    let mut change = number_field(
+        ui,
+        ("Song offset", " ms"),
+        &mut s.song_offset,
+        OFFSET_RANGE,
+        0.2,
+        &format!(
+            "Plays the song this much ahead of the editor's time. {MEASURED_OFFSET} ms is the offset measured in \
+             existing maps: their sounds come about that long after the objects in the song file. 0 plays the \
+             file as it is."
+        ),
+    );
+    ui.separator();
+    change |= Skins::new(s).choose(ui, "Hitsounds from skin", "osu! default", &mut s.hitsound_skin);
+    note(
+        ui,
+        "The map's own hitsounds come first. What the skin lacks comes from osu! itself. The folder with the \
+         skins is set under Appearance.",
+    );
+    change
+}
+
+fn performance(ui: &mut Ui, s: &mut Settings) -> Change {
+    checkbox(
+        ui,
+        &mut s.slow_playback,
+        "Save power during playback",
+        "Shows 30 frames per second instead of 60 while the song plays. It looks less smooth, but needs less of \
+         the processor and graphics chip. Sound and input stay as they are.",
+    )
+}
+
+/// Where the skins are.
+struct Skins {
+    own: Option<PathBuf>,
+    folder: Option<PathBuf>,
+}
+
+impl Skins {
+    fn new(s: &Settings) -> Self {
+        let own = crate::sounds::skins_folder(&super::open_dialog::songs_folder());
+        let folder = if s.skins_folder.is_empty() { own.clone() } else { Some((&s.skins_folder).into()) };
+        Self { own, folder }
+    }
+
+    /// A list of the skins. They are only read while it is open.
+    fn choose(&self, ui: &mut Ui, label: &str, built_in: &str, chosen: &mut String) -> Change {
+        let before = chosen.clone();
+        ui.horizontal(|ui| {
+            ui.label(label);
+            let shown = if chosen.is_empty() { built_in } else { chosen.as_str() }.to_string();
+            let list = egui::ComboBox::from_id_salt(label).selected_text(shown).width(150.0).truncate();
+            list.show_ui(ui, |ui| {
+                ui.selectable_value(chosen, String::new(), built_in);
+                let names = self.folder.as_deref().map(crate::rendering::skin::skins).unwrap_or_default();
+                for name in names {
+                    ui.selectable_value(chosen, name.clone(), name.as_str());
+                }
+            });
+        });
+        Change::at_once(*chosen != before)
+    }
+
+    fn choose_folder(&self, ui: &mut Ui, folder: &mut String) -> Change {
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label("Skins folder");
+            let hint = self.own.as_ref().map_or("Not found".into(), |f| f.to_string_lossy().into_owned());
+            // Taken over only when it is finished, because half a path is another folder.
+            let id = ui.make_persistent_id("skins folder");
+            let mut text = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| folder.clone());
+            let field = egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(f32::INFINITY);
+            let response = ui.add(field);
+            if response.lost_focus() {
+                changed = text.trim() != folder;
+                *folder = text.trim().into();
+                ui.data_mut(|d| d.remove::<String>(id));
+            } else if response.has_focus() {
+                ui.data_mut(|d| d.insert_temp(id, text));
+            }
+        });
+        Change::at_once(changed)
+    }
+}
+
+/// Lets clicked timestamps open here, or not. Returns what to tell the user.
+fn show_links(ui: &mut Ui, system: &links::System, installed: &mut Option<bool>) -> Option<String> {
+    let mut wanted = *installed.get_or_insert_with(|| system.is_installed());
+    let mut message = None;
+    if ui.checkbox(&mut wanted, "Clicked timestamps open here").changed() {
+        let result = if wanted { system.install() } else { system.undo() };
+        message = Some(match (result, wanted) {
+            (Ok(()), true) => "osu://edit links now open in this editor.".into(),
+            (Ok(()), false) => "osu:// links go to the program from before again.".into(),
+            (Err(e), _) => format!("The program for osu:// links was not changed: {e}"),
+        });
+        *installed = None;
+    }
+    note(
+        ui,
+        "osu://edit links jump in the active tab while this editor is running. All other osu:// links go to the \
+         program that opens them now. Turning this off gives them all back to it.",
+    );
+    message
+}
+
+fn note(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+}
+
+fn checkbox(ui: &mut Ui, value: &mut bool, name: &str, text: &str) -> Change {
+    let changed = ui.checkbox(value, name).changed();
+    note(ui, text);
+    Change::at_once(changed)
+}
+
+/// A number field with an explanation below it.
+fn number_field(
+    ui: &mut Ui,
+    (name, unit): (&str, &str),
+    value: &mut i32,
+    range: RangeInclusive<i32>,
+    speed: f64,
+    text: &str,
+) -> Change {
+    let before = *value;
+    let response = ui
+        .horizontal(|ui| {
+            ui.label(name);
+            // Otherwise typing 23 would first apply 2.
+            let field = egui::DragValue::new(&mut *value).range(range).suffix(unit).speed(speed);
+            ui.add(field.update_while_editing(false))
+        })
+        .inner;
+    note(ui, text);
+    Change::of(&response, *value != before)
+}

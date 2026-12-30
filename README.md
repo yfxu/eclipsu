@@ -29,7 +29,7 @@ Version 2 works more like an IDE:
 - The playfield can look like one of your osu! skins.
 - Clicked `osu://edit` timestamps jump in the open map, if this is turned on in the editor settings.
 
-**Editor settings** in the menu bar holds settings that stable does not have. They are saved in
+**Editor settings** in the menu bar holds settings that stable does not have, in sections. They are saved in
 `~/.config/osu-stable-editor/settings.conf`.
 
 - [Progress and next steps](docs/PROGRESS.md)

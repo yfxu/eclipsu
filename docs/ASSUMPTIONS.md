@@ -113,6 +113,8 @@ be looked at later. The ones most worth a look come first.
 - The `@2x` images are used once a circle on screen is larger than 128 pixels, and stay in use from then on. Spinners
   always use the normal ones, because they are large.
 - Slider bodies have the colours and opacity of osu!(lazer)'s copy of stable's sliders, also without a skin.
+- Slider bodies can look like frosted glass instead, which stable does not have. It is off at first. The cheaper kind
+  hides objects under a slider, because only the background and the grid are blurred, once per frame.
 - Combo numbers are drawn at 0.8 of their size.
 - A spinner is drawn in the old style if the skin has a `spinner-background`, even an empty one. It turns at 477 turns
   per minute, as with auto. Its sizes are from memory of stable.

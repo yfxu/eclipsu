@@ -8,6 +8,7 @@ pub mod icons;
 pub mod new_map_dialog;
 pub mod open_dialog;
 pub mod seek_bar;
+pub mod settings_window;
 pub mod setup_window;
 pub mod timing_window;
 pub mod transform_window;

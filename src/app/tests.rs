@@ -1,6 +1,7 @@
 //! Drives the whole window with simulated input, without a display.
 
 use super::*;
+use crate::ui::settings_window::Section;
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, pos2};
 
 const MAP: &str = "osu file format v14\n\n[Editor]\nBeatDivisor: 4\nGridSize: 4\n\n[Difficulty]\n\
@@ -525,7 +526,8 @@ fn changes_the_playback_speed_and_volume() {
 #[test]
 fn the_offset_can_be_typed_without_triggering_shortcuts() {
     let mut w = Window::new();
-    w.app.settings_open = true;
+    w.app.settings_window.open = true;
+    w.app.settings_window.section = Section::Audio;
     w.frame(vec![]);
     w.frame(vec![]);
     // The field is found by its text.
@@ -629,7 +631,8 @@ fn the_fade_out_setting_changes_what_is_visible() {
     w.editor().seek(1100.0);
     let shown = |w: &mut Window| w.editor().pick(Vec2::new(100.0, 100.0)).is_some();
     assert!(shown(&mut w));
-    w.app.settings_open = true;
+    w.app.settings_window.open = true;
+    w.app.settings_window.section = Section::Appearance;
     w.frame(vec![]);
     w.frame(vec![]);
     let field = w.text_position("Object fade out") + egui::vec2(85.0, 0.0);
@@ -997,7 +1000,7 @@ fn the_edge_setting_applies_with_and_without_distance_snap() {
 #[test]
 fn the_velocity_setting_reaches_the_editor() {
     let mut w = Window::new();
-    w.app.settings_open = true;
+    w.app.settings_window.open = true;
     w.frame(vec![]);
     w.frame(vec![]);
     let checkbox = w.text_position("Distance snap uses the previous object's velocity");
@@ -1358,13 +1361,13 @@ fn escape_closes_windows_from_front_to_back() {
     w.editor().select_all();
     w.key(NONE, Key::F6);
     w.key(NONE, Key::F4);
-    w.app.settings_open = true;
+    w.app.settings_window.open = true;
     w.frame(vec![]);
     w.frame(vec![]);
     // As a click on it does.
     w.ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Popup::Timing.id()));
     w.frame(vec![]);
-    let open = |w: &Window| (w.app.tab.timing.open, w.app.tab.setup.open, w.app.settings_open);
+    let open = |w: &Window| (w.app.tab.timing.open, w.app.tab.setup.open, w.app.settings_window.open);
     assert_eq!(open(&w), (true, true, true));
     w.key(NONE, Key::Escape);
     assert_eq!(open(&w), (false, true, true));
@@ -1411,24 +1414,24 @@ fn escape_closes_dialogs_and_menus_first() {
     ];
     for dialog in dialogs {
         let mut w = Window::new();
-        w.app.settings_open = true;
+        w.app.settings_window.open = true;
         w.app.dialog = dialog;
         for _ in 0..3 {
             w.frame(vec![]);
         }
         w.key(NONE, Key::Escape);
         assert!(matches!(w.app.dialog, Dialog::None));
-        assert!(w.app.settings_open, "one press closes one thing");
+        assert!(w.app.settings_window.open, "one press closes one thing");
     }
     let mut w = Window::new();
-    w.app.settings_open = true;
+    w.app.settings_window.open = true;
     w.frame(vec![]);
     click_text(&mut w, "Edit");
     w.text_position("Insert break");
     w.key(NONE, Key::Escape);
-    assert!(w.app.settings_open);
+    assert!(w.app.settings_window.open);
     w.key(NONE, Key::Escape);
-    assert!(!w.app.settings_open);
+    assert!(!w.app.settings_window.open);
 }
 
 #[test]
@@ -1996,7 +1999,7 @@ fn the_wheel_over_a_window_does_not_move_the_song() {
     w.wheel(-1.0);
     let before = w.editor().time;
     assert!(before > 0.0);
-    w.app.settings_open = true;
+    w.app.settings_window.open = true;
     for _ in 0..3 {
         w.frame(vec![]);
     }
@@ -2428,4 +2431,54 @@ fn the_explorer_works_with_the_keyboard() {
     w.click(256, 192, LEFT);
     assert_eq!(ctx.memory(|m| m.focused()), None);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_settings_are_in_sections() {
+    let mut w = Window::new();
+    w.size = egui::vec2(crate::layout::MINIMUM[0], crate::layout::MINIMUM[1]);
+    w.app.settings_window.open = true;
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    let area = |w: &Window| w.ctx.memory(|m| m.area_rect(Popup::Settings.id())).unwrap();
+    let before = area(&w);
+    let sections = [
+        ("Behaviour", vec!["Keep objects inside the playfield", "Snap to objects within"]),
+        (
+            "Appearance",
+            vec!["Object fade out", "Show the background image", "Look from skin", "Skins folder"],
+        ),
+        ("Audio", vec!["Song offset", "Hitsounds from skin"]),
+        ("Performance", vec!["Save power during playback"]),
+    ];
+    assert_eq!(sections.each_ref().map(|s| s.0), Section::ALL.map(Section::name));
+    for (name, _) in &sections {
+        click_text(&mut w, name);
+        w.frame(vec![]);
+        for (other, settings) in &sections {
+            for text in settings {
+                assert_eq!(w.has_text(text), name == other, "{text} in {name}");
+            }
+        }
+        assert_eq!(area(&w), before, "the window keeps its size and place");
+    }
+    // What is being typed counts when another section is clicked.
+    click_text(&mut w, "Audio");
+    w.frame(vec![]);
+    let field = w.text_position(" ms");
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Text("23".into())]);
+    click_text(&mut w, "Behaviour");
+    assert_eq!(w.app.settings.song_offset, 23);
+    // It opens where it was closed.
+    click_text(&mut w, "Performance");
+    w.key(NONE, Key::Escape);
+    assert!(!w.app.settings_window.open);
+    w.app.settings_window.open = true;
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.has_text("Save power during playback"));
 }

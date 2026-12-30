@@ -8,10 +8,36 @@ use std::path::{Path, PathBuf};
 /// Typical delay between an object and its sound in maps made with stable, in
 /// milliseconds. Measured with `crates/audio/examples/align.rs`.
 pub const MEASURED_OFFSET: i32 = 23;
-const OFFSET_RANGE: RangeInclusive<i32> = -500..=500;
-const BRIGHTNESS_RANGE: RangeInclusive<i32> = 5..=100;
-const FADE_RANGE: RangeInclusive<i32> = 0..=5000;
-const REACH_RANGE: RangeInclusive<i32> = 0..=50;
+pub const OFFSET_RANGE: RangeInclusive<i32> = -500..=500;
+pub const BRIGHTNESS_RANGE: RangeInclusive<i32> = 5..=100;
+pub const FADE_RANGE: RangeInclusive<i32> = 0..=5000;
+pub const REACH_RANGE: RangeInclusive<i32> = 0..=50;
+
+pub const BLUR_RANGE: RangeInclusive<i32> = 1..=20;
+
+/// What the bodies of sliders look like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliderLook {
+    #[default]
+    Solid,
+    /// Frosted glass in front of the background and the grid.
+    Glass,
+    /// Frosted glass that also shows the objects behind it.
+    DeepGlass,
+}
+
+impl SliderLook {
+    /// Their numbers in the file are their places here.
+    pub const ALL: [Self; 3] = [Self::Solid, Self::Glass, Self::DeepGlass];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Solid => "Normal",
+            Self::Glass => "Frosted glass",
+            Self::DeepGlass => "Frosted glass, with objects behind",
+        }
+    }
+}
 
 pub struct Settings {
     /// How far the song runs ahead of the editor's time, in milliseconds.
@@ -27,6 +53,9 @@ pub struct Settings {
     pub show_background: bool,
     /// How bright the background image is, in percent.
     pub background_brightness: i32,
+    pub slider_look: SliderLook,
+    /// How strongly frosted glass blurs, in osu! pixels.
+    pub slider_blur: i32,
     /// Whether playback shows only 30 frames per second.
     pub slow_playback: bool,
     /// Volumes in percent.
@@ -38,7 +67,7 @@ pub struct Settings {
     /// Folder name of the skin that the playfield looks like. Empty for this editor's look.
     pub skin: String,
     /// The folder with the skins. Empty for stable's own.
-    skins_folder: String,
+    pub skins_folder: String,
     pub explorer_open: bool,
     /// Width of the explorer in points.
     pub explorer_size: i32,
@@ -66,6 +95,8 @@ impl Default for Settings {
             snap_reach: SNAP_REACH as i32,
             show_background: true,
             background_brightness: 40,
+            slider_look: SliderLook::Solid,
+            slider_blur: 6,
             slow_playback: false,
             master: 100,
             music: 60,
@@ -118,6 +149,11 @@ impl Settings {
                 "snap_reach" => settings.snap_reach = within(REACH_RANGE),
                 "show_background" => settings.show_background = value != 0,
                 "background_brightness" => settings.background_brightness = within(BRIGHTNESS_RANGE),
+                "slider_look" => {
+                    let look = usize::try_from(value).ok().and_then(|i| SliderLook::ALL.get(i));
+                    settings.slider_look = look.copied().unwrap_or_default();
+                }
+                "slider_blur" => settings.slider_blur = within(BLUR_RANGE),
                 "slow_playback" => settings.slow_playback = value != 0,
                 "explorer_open" => settings.explorer_open = value != 0,
                 "explorer_size" => settings.explorer_size = value,
@@ -140,7 +176,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
@@ -148,6 +184,8 @@ impl Settings {
             self.snap_reach,
             i32::from(self.show_background),
             self.background_brightness,
+            self.slider_look as i32,
+            self.slider_blur,
             i32::from(self.slow_playback),
             self.master,
             self.music,
@@ -214,90 +252,6 @@ impl Settings {
         Ok(changed)
     }
 
-    /// Shows the settings and saves them after a change. Returns whether one changed,
-    /// or why it was not saved.
-    pub fn show(&mut self, ui: &mut egui::Ui) -> Result<bool, String> {
-        let offset = number_field(
-            ui,
-            ("Song offset", " ms"),
-            &mut self.song_offset,
-            OFFSET_RANGE,
-            0.2,
-            &format!(
-                "Plays the song this much ahead of the editor's time. {MEASURED_OFFSET} ms is the offset \
-                 measured in existing maps: their sounds come about that long after the objects in the song \
-                 file. 0 plays the file as it is."
-            ),
-        );
-        ui.separator();
-        let fade = number_field(
-            ui,
-            ("Object fade out", " ms"),
-            &mut self.fade_out,
-            FADE_RANGE,
-            5.0,
-            &format!(
-                "How long an object stays visible after its hit, or after its end for sliders and spinners. \
-                 0 hides it at once. The default is {FADE_OUT} ms."
-            ),
-        );
-        ui.separator();
-        let clamp = ui.checkbox(&mut self.clamp_to_playfield, "Keep objects inside the playfield").changed();
-        let note = "Stops objects at the playfield's edge when they are placed, dragged or nudged, with or \
-                    without distance snap. Moved sliders keep both ends inside, but new ones may be drawn \
-                    to the outside. Stable always does this.";
-        ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-        ui.separator();
-        let text = "Distance snap uses the previous object's velocity";
-        let spacing = ui.checkbox(&mut self.spacing_from_previous, text).changed();
-        let note = "Matters where the slider velocity changes between two objects. Stable uses the velocity at \
-                    the object that is placed or dragged.";
-        ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-        ui.separator();
-        let reach = number_field(
-            ui,
-            ("Snap to objects within", " px"),
-            &mut self.snap_reach,
-            REACH_RANGE,
-            0.1,
-            "Puts a new or dragged object exactly on a circle or slider end this close to it, in osu! pixels. \
-             0 turns it off. Distance snap comes first.",
-        );
-        ui.separator();
-        let shown = ui.checkbox(&mut self.show_background, "Show the background image").changed();
-        let slider = egui::Slider::new(&mut self.background_brightness, BRIGHTNESS_RANGE).suffix("%");
-        let brightness = ui.add_enabled(self.show_background, slider.text("Brightness"));
-        let bright = brightness.drag_stopped() || (brightness.changed() && !brightness.dragged());
-        ui.separator();
-        let skin = self.show_skins(ui);
-        ui.separator();
-        let slow = ui.checkbox(&mut self.slow_playback, "Save power during playback").changed();
-        let note = "Shows 30 frames per second instead of 60 while the song plays. It looks less smooth, but \
-                    needs less of the processor and graphics chip. Sound and input stay as they are.";
-        ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-        if offset.finished
-            || fade.finished
-            || reach.finished
-            || clamp
-            || spacing
-            || shown
-            || bright
-            || slow
-            || skin
-        {
-            self.save_or_explain()?;
-        }
-        Ok(offset.changed
-            || fade.changed
-            || reach.changed
-            || clamp
-            || spacing
-            || shown
-            || brightness.changed()
-            || slow
-            || skin)
-    }
-
     /// The folder of a skin, if there is one with this name.
     pub fn skin_folder(&self, name: &str) -> Option<PathBuf> {
         let is_name = !name.is_empty() && !name.contains(['/', '\\']) && !matches!(name, "." | "..");
@@ -310,80 +264,6 @@ impl Settings {
         };
         folder.filter(|_| is_name).map(|f| f.join(name)).filter(|f| f.is_dir())
     }
-
-    fn show_skins(&mut self, ui: &mut egui::Ui) -> bool {
-        let before = (self.skin.clone(), self.hitsound_skin.clone());
-        let own = crate::sounds::skins_folder(&crate::ui::open_dialog::songs_folder());
-        let folder =
-            if self.skins_folder.is_empty() { own.clone() } else { Some(PathBuf::from(&self.skins_folder)) };
-        let mut names = None;
-        let mut list = |ui: &mut egui::Ui, label: &str, built_in: &str, chosen: &mut String| {
-            ui.horizontal(|ui| {
-                ui.label(label);
-                let shown = if chosen.is_empty() { built_in } else { chosen.as_str() }.to_string();
-                let list = egui::ComboBox::from_id_salt(label).selected_text(shown).width(150.0).truncate();
-                list.show_ui(ui, |ui| {
-                    ui.selectable_value(chosen, String::new(), built_in);
-                    let read = || folder.as_deref().map(crate::rendering::skin::skins).unwrap_or_default();
-                    for name in names.get_or_insert_with(read) {
-                        ui.selectable_value(chosen, name.clone(), name.as_str());
-                    }
-                });
-            });
-        };
-        list(ui, "Look from skin", "Default", &mut self.skin);
-        list(ui, "Hitsounds from skin", "osu! default", &mut self.hitsound_skin);
-        let note = "The map's own hitsounds come first. What the skin lacks comes from osu! itself. A look that \
-                    the skin lacks comes from this editor.";
-        ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-        let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.label("Skins folder");
-            let hint = own.map_or("Not found".into(), |f| f.to_string_lossy().into_owned());
-            // Taken over only when it is finished, because half a path is another folder.
-            let id = ui.make_persistent_id("skins folder");
-            let mut text = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| self.skins_folder.clone());
-            let field = egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(f32::INFINITY);
-            let response = ui.add(field);
-            if response.lost_focus() {
-                changed = text.trim() != self.skins_folder;
-                self.skins_folder = text.trim().into();
-                ui.data_mut(|d| d.remove::<String>(id));
-            } else if response.has_focus() {
-                ui.data_mut(|d| d.insert_temp(id, text));
-            }
-        });
-        changed || (self.skin.clone(), self.hitsound_skin.clone()) != before
-    }
-}
-
-struct Change {
-    changed: bool,
-    /// Whether it should be saved now, and not on every step of a drag.
-    finished: bool,
-}
-
-/// A number field with an explanation below it.
-fn number_field(
-    ui: &mut egui::Ui,
-    (name, unit): (&str, &str),
-    value: &mut i32,
-    range: RangeInclusive<i32>,
-    speed: f64,
-    note: &str,
-) -> Change {
-    let before = *value;
-    let response = ui
-        .horizontal(|ui| {
-            ui.label(name);
-            // Otherwise typing 23 would first apply 2.
-            let field = egui::DragValue::new(&mut *value).range(range).suffix(unit).speed(speed);
-            ui.add(field.update_while_editing(false))
-        })
-        .inner;
-    ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-    let changed = *value != before;
-    Change { changed, finished: response.drag_stopped() || (changed && !response.dragged()) }
 }
 
 #[cfg(test)]
@@ -412,6 +292,7 @@ mod tests {
         (settings.show_background, settings.background_brightness) = (false, 70);
         assert!(!settings.slow_playback);
         settings.slow_playback = true;
+        (settings.slider_look, settings.slider_blur) = (SliderLook::DeepGlass, 11);
         (settings.explorer_open, settings.panel_size) = (false, 222);
         settings.hidden_checks = vec!["a".into(), "b_c".into()];
         settings.save().unwrap();
@@ -424,6 +305,7 @@ mod tests {
         assert_eq!((loaded.explorer_open, loaded.panel_size), (false, 222));
         assert_eq!(loaded.hidden_checks, ["a", "b_c"]);
         assert!(loaded.slow_playback);
+        assert_eq!((loaded.slider_look, loaded.slider_blur), (SliderLook::DeepGlass, 11));
         assert_eq!(loaded.hitsound_skin, "", "osu!'s own sounds stay chosen");
         assert_eq!(loaded.skin_folder(&loaded.skin), Some(folder.join("A B")));
         assert_eq!(
@@ -432,9 +314,10 @@ mod tests {
         );
         assert!(!loaded.clamp_to_playfield && loaded.spacing_from_previous);
         assert!((loaded.volume().effects - 0.35).abs() < 1e-6);
-        std::fs::write(&file, "future = 1\nsong_offset_ms = 99999\n").unwrap();
+        std::fs::write(&file, "future = 1\nsong_offset_ms = 99999\nslider_look = 9\n").unwrap();
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.fade_out), (500, 700), "missing ones use the default");
+        assert_eq!(loaded.slider_look, SliderLook::Solid);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -1,4 +1,5 @@
 pub mod background;
+mod glass;
 pub mod playfield;
 pub mod skin;
 pub mod sliders;

@@ -2,8 +2,9 @@
 
 use super::background::Background;
 use super::skin::{CIRCLE, Skin};
-use super::sliders::{Body, SliderRenderer};
+use super::sliders::{Blur, Body, SliderRenderer};
 use super::{EDGE, SELECTED, colour};
+use crate::settings::SliderLook;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use osu_core::beatmap::path::{SliderPath, Vec2};
 use osu_core::beatmap::{HitObject, Kind, ObjectId, Point};
@@ -56,6 +57,9 @@ pub struct Scene<'a> {
     pub previews: Option<&'a Previews>,
     /// `None` for the look of this editor.
     pub skin: Option<&'a Skin>,
+    pub slider_look: SliderLook,
+    /// How strongly glass blurs, in osu! pixels.
+    pub blur: f32,
 }
 
 impl Scene<'_> {
@@ -73,6 +77,12 @@ impl Scene<'_> {
             .objects_with(self.previews)
             .filter_map(|(o, d)| Some((o, d, self.editor.opacity(o, d)?)))
             .collect();
+        if self.slider_look == SliderLook::Glass
+            && let Some(sliders) = self.sliders
+            && (visible.iter().any(|(o, ..)| o.is_slider()) || ghosts.iter().any(|g| g.path.is_some()))
+        {
+            sliders.copy_backdrop(painter, self.area, self.blur * self.view.scale);
+        }
         self.paint_outlines(painter);
         for (o, d, opacity) in visible.iter().rev() {
             self.paint_object(painter, o, d, *opacity);
@@ -177,6 +187,11 @@ impl Scene<'_> {
             alpha,
             origin: view.origin,
             scale: view.scale,
+            glass: match self.slider_look {
+                SliderLook::Solid => None,
+                SliderLook::Glass => Some(Blur::Shared),
+                SliderLook::DeepGlass => Some(Blur::Own(self.blur * view.scale)),
+            },
         };
         if let Some(sliders) = self.sliders {
             sliders.paint(painter, self.area, body);

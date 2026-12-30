@@ -342,8 +342,8 @@ impl App {
                 ui.separator();
                 item(ui, "Set preview point", "", Action::SetPreviewPoint);
             });
-            if ui.selectable_label(self.settings_open, "Editor settings").clicked() {
-                self.settings_open = !self.settings_open;
+            if ui.selectable_label(self.settings_window.open, "Editor settings").clicked() {
+                self.settings_window.open = !self.settings_window.open;
             }
             if let Some(editor) = self.tab.editor.as_ref().filter(|_| has_map) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -1,6 +1,6 @@
 //! Lightweight osu!standard beatmap editor.
 
-// The only exception is the OpenGL code in `rendering::sliders`.
+// The only exceptions are the OpenGL code in `rendering::sliders` and `rendering::glass`.
 #![deny(unsafe_code)]
 
 mod aimod;

@@ -24,6 +24,7 @@ use crate::ui::{
     new_map_dialog::{self, NewMapDialog, is_song},
     open_dialog::{self, OpenDialog, find_songs_folder, is_image, songs_folder},
     seek_bar,
+    settings_window::SettingsWindow,
     setup_window::{self, SetupWindow},
     timing_window::{Request, TimingWindow},
     transform_window::{self, TransformWindow},
@@ -182,12 +183,10 @@ pub struct App {
     skin: Option<Skin>,
     /// Receives clicked timestamps. `None` in tests, or if it could not be started.
     links: Option<links::Listener>,
-    /// Whether clicked timestamps come here. Asked for when the settings are opened.
-    links_installed: Option<bool>,
     /// Gives the result of an export that is running, and its thread.
     export: Option<(mpsc::Receiver<String>, JoinHandle<()>)>,
     settings: Settings,
-    settings_open: bool,
+    settings_window: SettingsWindow,
     /// Whether the front window should be closed at the end of this frame. Its fields can
     /// then still take in what was being typed.
     closes_popup: bool,
@@ -265,10 +264,9 @@ impl App {
             background: Background::default(),
             skin: None,
             links: None,
-            links_installed: None,
             export: None,
             settings: Settings::default(),
-            settings_open: false,
+            settings_window: SettingsWindow::default(),
             closes_popup: false,
             explorer: Explorer::default(),
             explorer_request: None,
@@ -1241,8 +1239,21 @@ impl App {
         let Some(editor) = &self.tab.editor else { return };
         let sliders = self.sliders.as_ref();
         let skin = self.skin.as_ref();
-        Scene { editor, sliders, area, view, background, brightness, drag, previews, skin }
-            .paint(&painter, &ghosts);
+        let (slider_look, blur) = (self.settings.slider_look, self.settings.slider_blur as f32);
+        let scene = Scene {
+            editor,
+            sliders,
+            area,
+            view,
+            background,
+            brightness,
+            drag,
+            previews,
+            skin,
+            slider_look,
+            blur,
+        };
+        scene.paint(&painter, &ghosts);
         if let (Drag::Box { from }, Some(to)) = (self.tab.drag, cursor) {
             selection_box(&painter, Rect::from_two_pos(view.to_screen(from), view.to_screen(to)));
         }
@@ -1454,33 +1465,12 @@ impl App {
     fn show_settings(&mut self, ctx: &egui::Context) {
         // Over the playfield, so that it does not hide the timeline.
         let corner = self.playfield_area.min + egui::vec2(8.0, 8.0);
-        let window = egui::Window::new("Editor settings")
-            .id(Popup::Settings.id())
-            .open(&mut self.settings_open)
-            .default_pos(corner);
-        let shown = window.collapsible(false).resizable(false).default_width(360.0).show(ctx, |ui| {
-            ui.set_max_width(360.0);
-            // It is longer than small windows are high.
-            let height = ctx.content_rect().height() - 120.0;
-            let area = egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height);
-            let shown = area.show(ui, |ui| {
-                let result = self.settings.show(ui);
-                ui.separator();
-                (result, show_links(ui, &mut self.links_installed))
-            });
-            let (result, links) = shown.inner;
-            if let Some(links) = links {
-                self.message = links;
-            }
-            result
-        });
-        if !self.settings_open {
-            self.links_installed = None;
+        let shown = self.settings_window.show(ctx, &mut self.settings, corner);
+        if let Some(message) = shown.message {
+            self.message = message;
         }
-        match shown.and_then(|w| w.inner) {
-            Some(Ok(true)) => {}
-            Some(Err(e)) => self.message = e,
-            _ => return,
+        if !shown.changed {
+            return;
         }
         self.choose_skin();
         let Some(editor) = &mut self.tab.editor else { return };
@@ -1545,7 +1535,7 @@ impl App {
 
     fn popups(&self) -> impl Iterator<Item = Popup> {
         let all = [
-            (Popup::Settings, self.settings_open),
+            (Popup::Settings, self.settings_window.open),
             (Popup::Timing, self.tab.timing.open),
             (Popup::Setup, self.tab.setup.open),
             (Popup::Transform, self.tab.transform.is_some()),
@@ -1563,7 +1553,7 @@ impl App {
         let order: Vec<egui::Id> = ctx.memory(|m| m.layer_ids().map(|l| l.id).collect());
         let place = |popup: &Popup| order.iter().position(|id| *id == popup.id());
         match self.popups().max_by_key(place) {
-            Some(Popup::Settings) => self.settings_open = false,
+            Some(Popup::Settings) => self.settings_window.open = false,
             Some(Popup::Timing) => self.close_window(Staged::Timing),
             Some(Popup::Setup) => self.close_window(Staged::Setup),
             Some(Popup::Transform) => self.tab.transform = None,
@@ -1862,27 +1852,6 @@ fn until_next_frame(next: &mut Option<Instant>, now: Instant) -> Duration {
     };
     *next = Some(due);
     due - now
-}
-
-/// Chooses whether clicked timestamps come to this editor. Returns what to tell the user.
-fn show_links(ui: &mut egui::Ui, installed: &mut Option<bool>) -> Option<String> {
-    let system = links::System::new()?;
-    let is_installed = *installed.get_or_insert_with(|| system.is_installed());
-    let mut wanted = is_installed;
-    let mut message = None;
-    if ui.checkbox(&mut wanted, "Clicked timestamps open here").changed() {
-        let result = if wanted { system.install() } else { system.undo() };
-        message = Some(match (result, wanted) {
-            (Ok(()), true) => "osu://edit links now open in this editor.".into(),
-            (Ok(()), false) => "osu:// links go to the program from before again.".into(),
-            (Err(e), _) => format!("The program for osu:// links was not changed: {e}"),
-        });
-        *installed = None;
-    }
-    let note = "osu://edit links jump in the active tab while this editor is running. All other osu:// links go to \
-                the program that opens them now. Turning this off gives them all back to it.";
-    ui.add(egui::Label::new(egui::RichText::new(note).weak()).wrap());
-    message
 }
 
 struct Banner {
