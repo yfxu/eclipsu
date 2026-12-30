@@ -181,5 +181,5 @@ fn is_in_use(file: &Path) -> bool {
 
 /// FNV-1a. Unlike the standard library's, it is the same in every version.
 pub fn hash(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+    crate::history::hash(text.as_bytes())
 }

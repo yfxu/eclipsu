@@ -134,6 +134,16 @@ impl SliderRenderer {
         });
         painter.add(egui::PaintCallback { rect: area, callback: Arc::new(callback) });
     }
+
+    /// Queues the release of all meshes, when no map is shown.
+    pub fn release_all(&self, painter: &egui::Painter, area: Rect) {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !inner.meshes.is_empty() {
+            inner.frame += KEEP_FRAMES;
+            drop(inner);
+            self.end_frame(painter, area);
+        }
+    }
 }
 
 impl Inner {

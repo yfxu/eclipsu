@@ -10,6 +10,7 @@ pub mod decode;
 pub mod mix;
 pub mod playback;
 pub mod stretch;
+pub mod waveform;
 
 pub use mix::{Sample, Sound, Source, Volume};
 pub use playback::Player;

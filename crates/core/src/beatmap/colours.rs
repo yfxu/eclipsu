@@ -20,7 +20,7 @@ impl Beatmap {
         self.custom_colours().unwrap_or_else(|| DEFAULT.to_vec())
     }
 
-    pub(super) fn custom_colours(&self) -> Option<Vec<Rgb>> {
+    pub(crate) fn custom_colours(&self) -> Option<Vec<Rgb>> {
         let custom: Vec<Rgb> = (1..=8)
             .filter_map(|i| {
                 let mut parts = self.get("Colours", &format!("Combo{i}"))?.split(',');

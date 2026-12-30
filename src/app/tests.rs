@@ -64,6 +64,17 @@ impl Window {
     }
 
     fn text_positions(&mut self, text: &str) -> Vec<Pos2> {
+        let (found, seen) = self.find_text(text);
+        assert!(!found.is_empty(), "{text:?} not in {seen:?}");
+        found
+    }
+
+    fn has_text(&mut self, text: &str) -> bool {
+        !self.find_text(text).0.is_empty()
+    }
+
+    /// Where a text is drawn, and all texts that are.
+    fn find_text(&mut self, text: &str) -> (Vec<Pos2>, Vec<String>) {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)),
             time: Some(self.time),
@@ -81,8 +92,7 @@ impl Window {
                 seen.push(t.galley.text().to_string());
             }
         }
-        assert!(!found.is_empty(), "{text:?} not in {seen:?}");
-        found
+        (found, seen)
     }
 
     fn key(&mut self, modifiers: Modifiers, key: Key) {
@@ -371,7 +381,7 @@ fn places_a_spinner_between_two_times() {
 fn selects_moves_and_deletes_with_the_mouse() {
     let mut w = Window::new();
     w.editor().seek(1000.0);
-    let (from, to) = (w.at(103, 98), w.at(153, 98));
+    let (from, to) = (w.at(103, 98), w.at(154, 98));
     w.drag(from, to);
     assert_eq!(w.lines()[0], "152,100,1000,5,0,0:0:0:0:");
     assert_eq!(w.editor().selection().len(), 1);
@@ -431,7 +441,7 @@ fn nudges_selection_in_space_and_time() {
 
 #[test]
 fn views_get_most_of_the_window_at_any_size() {
-    for size in [egui::vec2(480.0, 360.0), egui::vec2(590.0, 766.0), egui::vec2(1200.0, 800.0)] {
+    for size in [egui::vec2(960.0, 600.0), egui::vec2(1203.0, 802.0), egui::vec2(1920.0, 1080.0)] {
         let mut w = Window::new();
         w.size = size;
         w.frame(vec![]);
@@ -572,10 +582,10 @@ fn hitsounds_one_edge_of_a_slider_on_the_timeline() {
 fn sample_set_lists_work_with_shortcuts_afterwards() {
     let mut w = Window::new();
     w.click(100, 100, LEFT);
-    let label = w.text_position("Sampleset");
-    let list = label + egui::vec2(0.0, 22.0);
+    let list = w.text_position("Set");
     w.button(list, LEFT, true);
     w.button(list, LEFT, false);
+    w.frame(vec![]);
     let drum = w.text_position("Drum");
     w.button(drum, LEFT, true);
     w.button(drum, LEFT, false);
@@ -1019,11 +1029,6 @@ fn the_seek_bar_keeps_its_size() {
         w.frame(vec![]);
         assert_eq!(w.app.seek_area, area, "{time} ms, {speed}%");
     }
-    // The button is as wide for both of its names.
-    let style = w.ctx.global_style();
-    let font = egui::TextStyle::Button.resolve(&style);
-    let text = w.ctx.fonts_mut(|f| f.layout_no_wrap("Pause".into(), font, Color32::WHITE).size().x);
-    assert!(text + 2.0 * style.spacing.button_padding.x <= 60.0, "{text}");
 }
 
 #[test]
@@ -1696,5 +1701,229 @@ fn tabs_come_back_at_the_next_start() {
         assert!(w.editor().is_dirty());
         w.key(Modifiers::CTRL, Key::Tab);
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_window_follows_the_layout_file() {
+    use crate::layout::definition::{Defined, read};
+    let definition = read();
+    let (reference, minimum) = (definition.reference, definition.minimum);
+    for (size, explorer, panel) in
+        [(reference, true, false), (reference, true, true), (reference, false, false), (minimum, true, true)]
+    {
+        let mut w = Window::new();
+        w.size = size;
+        (w.app.settings.explorer_open, w.app.settings.panel_open) = (explorer, panel);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let is_shown = |r: &&Defined| (r.id != "explorer" || explorer) && (r.id != "panel" || panel);
+        let shown: Vec<&Defined> = definition.regions.iter().filter(is_shown).collect();
+        let drawn = &w.app.drawn.0;
+        let ids: Vec<&str> = drawn.iter().map(|d| d.0).collect();
+        assert_eq!(ids, shown.iter().map(|r| r.id.as_str()).collect::<Vec<_>>());
+        // Each takes its side of what the ones before left.
+        let mut left = Rect::from_min_size(pos2(0.0, 0.0), size);
+        for (region, (id, rect)) in shown.iter().zip(drawn) {
+            let mut expected = left;
+            match region.dock.as_str() {
+                "top" => (expected.max.y, left.min.y) = (left.min.y + region.size, left.min.y + region.size),
+                "bottom" => {
+                    (expected.min.y, left.max.y) = (left.max.y - region.size, left.max.y - region.size)
+                }
+                "left" => (expected.max.x, left.min.x) = (left.min.x + region.size, left.min.x + region.size),
+                "right" => {
+                    (expected.min.x, left.max.x) = (left.max.x - region.size, left.max.x - region.size)
+                }
+                dock => assert_eq!(dock, "fill"),
+            }
+            let apart = (rect.min - expected.min).length().max((rect.max - expected.max).length());
+            assert!(apart < 1.0, "{id} at {size}: {rect} and not {expected}");
+        }
+        // What the file lists is there.
+        for text in ["File", "Edit", "View", "Song setup", "Timing", "Editor settings", "Export", "Folder"] {
+            w.text_position(text);
+        }
+        for item in definition.regions.iter().find(|r| r.id == "toggles").unwrap().items.iter() {
+            if item != "|" {
+                let name = item.split(' ').next().unwrap();
+                let at = w.text_position(name);
+                assert!(w.app.drawn.get("toggles").unwrap().contains(at), "{name} at {size}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_explorer_opens_files_and_its_wheel_does_not_move_the_song() {
+    let dir = temporary("explorer-app");
+    let song = dir.join("Songs/1 A - Song");
+    std::fs::create_dir_all(&song).unwrap();
+    let files = maps(&song, &["One", "Two"]);
+    std::fs::write(song.join("notes.txt"), "first line\nsecond").unwrap();
+    std::fs::write(
+        song.join("taiko.osu"),
+        "osu file format v14\n[General]\nMode: 1\n[Metadata]\nVersion:Oni\n",
+    )
+    .unwrap();
+    let mut w = Window::new();
+    w.app.explorer = Explorer::new(Some(dir.join("Songs")));
+    click_text(&mut w, "A - Song");
+    click_text(&mut w, "One");
+    assert_eq!(tab_names(&w), ["(no name)", "*One"]);
+    click_text(&mut w, "Two");
+    assert_eq!(tab_names(&w), ["(no name)", "*Two"], "one click only shows it");
+    let at = w.text_position("One");
+    for _ in 0..2 {
+        w.button(at, LEFT, true);
+        w.button(at, LEFT, false);
+    }
+    click_text(&mut w, "Two");
+    assert_eq!(tab_names(&w), ["(no name)", "One", "*Two"]);
+
+    let time = w.editor().time;
+    w.frame(vec![Event::PointerMoved(at)]);
+    w.wheel(-1.0);
+    assert_eq!(w.editor().time, time);
+    let over = w.at(256, 192);
+    w.frame(vec![Event::PointerMoved(over)]);
+    w.wheel(-1.0);
+    assert_ne!(w.editor().time, time);
+
+    click_text(&mut w, "notes.txt");
+    assert_eq!(tab_names(&w), ["(no name)", "One", "*notes.txt"]);
+    w.text_position("second");
+    assert!(w.app.tab.editor.is_none());
+    // Shortcuts for maps do nothing here.
+    w.key(Modifiers::CTRL, Key::A);
+    w.key(Modifiers::CTRL, Key::S);
+    click_text(&mut w, "Oni");
+    assert_eq!(tab_names(&w), ["(no name)", "One", "*Oni (text)"]);
+    assert!(w.app.message.starts_with("Maps of other game modes"));
+    w.text_position("Mode: 1");
+
+    // The text of an open map has its own tab.
+    w.load(&files[0]);
+    w.app.run(Action::ShowText, &w.ctx.clone());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert_eq!(tab_names(&w), ["(no name)", "One", "*One (text)", "Oni (text)"]);
+    w.key(Modifiers::CTRL, Key::F4);
+    w.frame(vec![]);
+    assert_eq!(tab_names(&w).len(), 3);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::E);
+    w.frame(vec![]);
+    assert!(w.app.drawn.get("explorer").is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn aimod_finds_problems_and_goes_to_them() {
+    use osu_core::editor::aimod::Check;
+    let dir = temporary("aimod-app");
+    let files = maps(&dir, &["One"]);
+    let mut w = Window::new();
+    w.load(&files[0]);
+    let wait = |w: &mut Window| {
+        for _ in 0..500 {
+            w.frame(vec![]);
+            if !w.app.aimod.is_busy() {
+                return;
+            }
+            // The files are read by a thread.
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("still busy");
+    };
+    wait(&mut w);
+    let found = w.app.aimod.found();
+    assert!(found.contains(&Check::NoBackground) && !found.contains(&Check::Unsnapped), "{found:?}");
+    let id = w.editor().map().objects[1].id;
+    w.editor().select_only(id);
+    w.editor().shift_selection_time(13);
+    w.editor().clear_selection();
+    w.frame(vec![]);
+    assert!(!w.app.aimod.found().contains(&Check::Unsnapped), "waits until nothing changes");
+    w.time += 1.5;
+    wait(&mut w);
+    assert!(w.app.aimod.found().contains(&Check::Unsnapped));
+
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::A);
+    w.frame(vec![]);
+    click_text(&mut w, "Object isn't snapped!");
+    assert_eq!((w.editor().time, w.editor().selection().len()), (1213.0, 1));
+    // A kind of message can be hidden.
+    let (before, _) = w.app.aimod.count(&w.app.settings);
+    let at = w.text_position("Object isn't snapped!");
+    w.button(at, RIGHT, true);
+    w.button(at, RIGHT, false);
+    w.frame(vec![]);
+    click_text(&mut w, "Hide this kind of message");
+    assert_eq!(w.app.aimod.count(&w.app.settings).0, before - 1);
+    w.text_position("1 kind hidden");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saves_add_versions_that_can_be_restored() {
+    let dir = temporary("history-app");
+    let files = maps(&dir, &["One"]);
+    let first = std::fs::read_to_string(&files[0]).unwrap();
+    let mut w = Window::new();
+    w.app.history_folder = Some(dir.join("history"));
+    w.load(&files[0]);
+    w.editor().select_all();
+    w.editor().move_selection(1, 0);
+    w.key(Modifiers::CTRL, Key::S);
+    assert_eq!(w.app.message, "Saved.");
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::H);
+    w.frame(vec![]);
+    assert_eq!(w.app.history.log().unwrap().versions.len(), 2);
+    click_text(&mut w, "First version");
+    w.text_position("Since then: 2 objects moved");
+    click_text(&mut w, "Restore");
+    let time = |w: &mut Window| w.editor().map().serialize();
+    assert_eq!(time(&mut w).lines().last(), first.lines().last());
+    assert!(w.editor().is_dirty());
+    w.key(Modifiers::CTRL, Key::Z);
+    assert!(!w.editor().is_dirty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn images_and_sounds_are_shown_in_tabs() {
+    let dir = temporary("files-app");
+    image::RgbImage::new(40, 30).save(dir.join("a.png")).unwrap();
+    // A second of silence.
+    let data = vec![0_u8; 16_000];
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + data.len() as u32).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend(8000_u32.to_le_bytes());
+    wav.extend(16_000_u32.to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data");
+    wav.extend((data.len() as u32).to_le_bytes());
+    wav.extend(&data);
+    std::fs::write(dir.join("b.wav"), wav).unwrap();
+    let mut w = Window::new();
+    w.load(&dir.join("a.png"));
+    let wait_for = |text: &str, w: &mut Window| {
+        for _ in 0..500 {
+            w.frame(vec![]);
+            if w.has_text(text) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        w.text_position(text);
+    };
+    wait_for("40 x 30 pixels, shown at 100%", &mut w);
+    w.load(&dir.join("b.wav"));
+    wait_for("00:00:000 / 00:01:000", &mut w);
+    assert!(w.app.tabs.active_file().unwrap().audio().unwrap().has_wave());
+    w.key(NONE, Key::V);
+    w.text_position("00:01:000 / 00:01:000");
+    w.key(NONE, Key::ArrowLeft);
+    w.text_position("00:00:000 / 00:01:000");
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -1,4 +1,4 @@
-//! The background image of the open map.
+//! Reads and shows an image: the background of the open map, or an image in a tab.
 
 use egui::{Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use std::path::{Path, PathBuf};
@@ -7,12 +7,17 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 /// Larger images are made smaller, to save memory.
 const MAX_SIZE: (u32, u32) = (1920, 1080);
 
+/// An image and its size in the file.
+type Read = (ColorImage, (u32, u32));
+
 #[derive(Default)]
 pub struct Background {
     /// The image that is shown or being read.
     file: Option<PathBuf>,
-    reading: Option<Receiver<Result<ColorImage, String>>>,
+    reading: Option<Receiver<Result<Read, String>>>,
     texture: Option<TextureHandle>,
+    /// The size in the file, in pixels.
+    size: Option<(u32, u32)>,
 }
 
 impl Background {
@@ -40,7 +45,9 @@ impl Background {
             Ok(result) => result,
         };
         self.reading = None;
-        self.texture = Some(ctx.load_texture("background", result?, TextureOptions::LINEAR));
+        let (image, size) = result?;
+        self.texture = Some(ctx.load_texture("image", image, TextureOptions::LINEAR));
+        self.size = Some(size);
         Ok(())
     }
 
@@ -49,6 +56,11 @@ impl Background {
         let Some(texture) = &self.texture else { return };
         let part = visible_part(texture.resolution_vec2(), area.size());
         painter.image(texture.id(), area, part, Color32::from_gray((brightness * 255.0).round() as u8));
+    }
+
+    /// The image and its size in the file, once it was read.
+    pub fn image(&self) -> Option<(egui::TextureId, (u32, u32))> {
+        Some((self.texture.as_ref()?.id(), self.size?))
     }
 
     #[cfg(test)]
@@ -64,16 +76,21 @@ fn visible_part(image: egui::Vec2, area: egui::Vec2) -> Rect {
     Rect::from_center_size(pos2(0.5, 0.5), size)
 }
 
-fn read(file: &Path) -> Result<ColorImage, String> {
+fn read(file: &Path) -> Result<Read, String> {
     // Files with the wrong extension exist.
     let reader = image::ImageReader::open(file).and_then(|r| r.with_guessed_format());
     let mut image = reader.map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string())?;
+    let original = (image.width(), image.height());
     if image.width() > MAX_SIZE.0 || image.height() > MAX_SIZE.1 {
         image = image.thumbnail(MAX_SIZE.0, MAX_SIZE.1);
     }
-    let image = image.into_rgb8();
     let size = [image.width() as usize, image.height() as usize];
-    Ok(ColorImage::from_rgb(size, image.as_raw()))
+    let image = if image.color().has_alpha() {
+        ColorImage::from_rgba_unmultiplied(size, image.into_rgba8().as_raw())
+    } else {
+        ColorImage::from_rgb(size, image.into_rgb8().as_raw())
+    };
+    Ok((image, original))
 }
 
 #[cfg(test)]

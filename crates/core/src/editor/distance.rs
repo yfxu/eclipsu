@@ -28,12 +28,10 @@ impl Editor {
             ((spacing * 100.0).round() / 100.0).clamp(*SPACING_RANGE.start(), *SPACING_RANGE.end());
     }
 
-    /// The point in the direction of `at` that has the snapped distance from the end of the
-    /// object before `time`. It may lie outside the playfield. `None` if there is nothing to
-    /// measure from: no earlier object, a spinner, or one that has not ended yet.
-    pub fn snap_distance(&self, at: Vec2, time: i32) -> Option<Point> {
-        let i = self.map.objects.partition_point(|o| o.time < time).checked_sub(1)?;
-        let (before, derived) = (&self.map.objects[i], &self.derived[i]);
+    /// Where an object ends, and how far from there distance snap puts the next one at `time`.
+    /// `None` if there is nothing to measure from.
+    pub(super) fn snapped_from(&self, index: usize, time: i32) -> Option<(Vec2, f32)> {
+        let (before, derived) = (&self.map.objects[index], &self.derived[index]);
         let elapsed = f64::from(time) - derived.end_time;
         if before.is_spinner() || elapsed <= 0.0 {
             return None;
@@ -50,6 +48,15 @@ impl Editor {
         let per_beat =
             timing::pixels_per_beat(points, f64::from(velocity_time), self.difficulty.slider_multiplier);
         let distance = (per_beat * beats * self.spacing) as f32;
+        Some((from, distance))
+    }
+
+    /// The point in the direction of `at` that has the snapped distance from the end of the
+    /// object before `time`. It may lie outside the playfield. `None` if there is nothing to
+    /// measure from: no earlier object, a spinner, or one that has not ended yet.
+    pub fn snap_distance(&self, at: Vec2, time: i32) -> Option<Point> {
+        let i = self.map.objects.partition_point(|o| o.time < time).checked_sub(1)?;
+        let (from, distance) = self.snapped_from(i, time)?;
         let away = at - from;
         let length = away.length();
         let (x, y) = if length > 0.0 { (away.x / length, away.y / length) } else { (1.0, 0.0) };

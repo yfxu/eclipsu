@@ -32,6 +32,17 @@ pub struct Settings {
     pub effects: i32,
     /// Folder name of the skin whose hitsounds are used. Empty for only osu!'s own.
     pub hitsound_skin: String,
+    pub explorer_open: bool,
+    /// Width of the explorer in points.
+    pub explorer_size: i32,
+    /// The panel for AiMod and the history.
+    pub panel_open: bool,
+    pub panel_size: i32,
+    pub panel_history: bool,
+    /// Kinds of AiMod messages that are not shown, by `Check::id`.
+    pub hidden_checks: Vec<String>,
+    /// Whether AiMod compares distances with distance snap.
+    pub check_spacing: bool,
     /// The creator of the last new beatmap.
     pub creator: String,
     /// `None` if there is no place to save to.
@@ -52,6 +63,13 @@ impl Default for Settings {
             music: 60,
             effects: 80,
             hitsound_skin: "User".into(),
+            explorer_open: true,
+            explorer_size: crate::layout::EXPLORER.size as i32,
+            panel_open: false,
+            panel_size: crate::layout::PANEL.size as i32,
+            panel_history: false,
+            hidden_checks: vec![],
+            check_spacing: false,
             creator: String::new(),
             file: None,
         }
@@ -72,6 +90,9 @@ impl Settings {
             match name.trim() {
                 "creator" => settings.creator = value.trim().into(),
                 "hitsound_skin" => settings.hitsound_skin = value.trim().into(),
+                "hidden_checks" => {
+                    settings.hidden_checks = value.split_whitespace().map(str::to_string).collect();
+                }
                 _ => {}
             }
             let Ok(value) = value.trim().parse::<i32>() else { continue };
@@ -85,6 +106,12 @@ impl Settings {
                 "show_background" => settings.show_background = value != 0,
                 "background_brightness" => settings.background_brightness = within(BRIGHTNESS_RANGE),
                 "slow_playback" => settings.slow_playback = value != 0,
+                "explorer_open" => settings.explorer_open = value != 0,
+                "explorer_size" => settings.explorer_size = value,
+                "panel_open" => settings.panel_open = value != 0,
+                "panel_size" => settings.panel_size = value,
+                "panel_history" => settings.panel_history = value != 0,
+                "check_spacing" => settings.check_spacing = value != 0,
                 "master_volume" => settings.master = percent,
                 "music_volume" => settings.music = percent,
                 "effects_volume" => settings.effects = percent,
@@ -100,7 +127,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nshow_background = {}\nbackground_brightness = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
@@ -112,12 +139,19 @@ impl Settings {
             self.music,
             self.effects,
             self.hitsound_skin,
+            i32::from(self.explorer_open),
+            self.explorer_size,
+            i32::from(self.panel_open),
+            self.panel_size,
+            i32::from(self.panel_history),
+            self.hidden_checks.join(" "),
+            i32::from(self.check_spacing),
             self.creator
         );
         std::fs::write(file, text)
     }
 
-    fn save_or_explain(&self) -> Result<(), String> {
+    pub fn save_or_explain(&self) -> Result<(), String> {
         self.save().map_err(|e| format!("The settings were not saved: {e}"))
     }
 
@@ -302,12 +336,16 @@ mod tests {
         (settings.show_background, settings.background_brightness) = (false, 70);
         assert!(!settings.slow_playback);
         settings.slow_playback = true;
+        (settings.explorer_open, settings.panel_size) = (false, 222);
+        settings.hidden_checks = vec!["a".into(), "b_c".into()];
         settings.save().unwrap();
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
         assert_eq!((settings.fade_out, loaded.fade_out), (0, 0));
         assert_eq!((loaded.show_background, loaded.background_brightness), (false, 70));
         assert_eq!(loaded.creator, "a = b");
+        assert_eq!((loaded.explorer_open, loaded.panel_size), (false, 222));
+        assert_eq!(loaded.hidden_checks, ["a", "b_c"]);
         assert!(loaded.slow_playback);
         assert_eq!(loaded.hitsound_skin, "", "osu!'s own sounds stay chosen");
         assert!(!loaded.clamp_to_playfield && loaded.spacing_from_previous);

@@ -1859,6 +1859,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_glow",
+ "flate2",
  "image",
  "osu-audio",
  "osu-core",

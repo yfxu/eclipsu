@@ -10,7 +10,7 @@ pub fn colour([r, g, b]: Rgb) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-pub const SELECTED: Color32 = Color32::from_rgb(90, 180, 255);
+pub use crate::layout::SELECTED;
 
 /// Outline of the selected edge of a slider.
-pub const EDGE: Color32 = Color32::from_rgb(255, 220, 80);
+pub const EDGE: Color32 = Color32::from_rgb(90, 180, 255);

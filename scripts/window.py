@@ -3,11 +3,12 @@
 
     scripts/window.py copy-of-a-map.osu 'key F4' 'wait 0.5' 'shot /tmp/a.png'
 
-Steps: key NAME (with ctrl+, shift+ or alt+ in front), click X Y, rclick X Y, move X Y,
+Steps: key NAME (with ctrl+, shift+ or alt+ in front), click X Y, dclick X Y, rclick X Y, move X Y,
 wheel UP_OR_DOWN, wait SECONDS, shot FILE. Names of keys are those of X11, such as Escape.
 Settings, recovery files and exports go to a temporary folder. The map is opened as it is, so
-pass a copy and never a file in the real songs folder. The window is 1200x800, about the size
-of the user's screen in points. It draws without the graphics chip, so do not measure speed here.
+pass a copy and never a file in the real songs folder. If the copy is in SOMEWHERE/Songs/map-folder,
+that Songs folder is shown in the explorer. The window is 1203x802, the size of the user's screen in
+points. It draws without the graphics chip, so do not measure speed here.
 Needs Xephyr and ImageMagick.
 """
 import ctypes, os, subprocess, sys, tempfile, time
@@ -80,9 +81,10 @@ class Screen:
             self.key(*args)
         elif name == "move":
             self.move(*args)
-        elif name in ("click", "rclick"):
+        elif name in ("click", "dclick", "rclick"):
             self.move(*args)
-            self.button(1 if name == "click" else 3)
+            for _ in range(2 if name == "dclick" else 1):
+                self.button(3 if name == "rclick" else 1)
         elif name == "wheel":
             self.button({"up": 4, "down": 5}[args[0]])
         elif name == "wait":
@@ -102,10 +104,15 @@ def main():
         sys.exit("Pass a copy, not a real map.")
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     with tempfile.TemporaryDirectory() as home:
-        env = dict(os.environ, DISPLAY=DISPLAY, WAYLAND_DISPLAY="", OSU_SONGS_DIR=home + "/Songs")
+        songs = os.path.dirname(os.path.dirname(map_file))
+        if os.path.basename(songs) != "Songs":
+            songs = home + "/Songs"
+            os.mkdir(songs)
+        env = dict(os.environ, DISPLAY=DISPLAY, WAYLAND_DISPLAY="", OSU_SONGS_DIR=songs)
         env.update(XDG_CONFIG_HOME=home + "/config", XDG_STATE_HOME=home + "/state")
-        os.mkdir(home + "/Songs")
-        server = subprocess.Popen(["Xephyr", DISPLAY, "-screen", "1200x800"], **quiet)
+        # The runtime folder is where a running editor listens for links.
+        env.update(XDG_DATA_HOME=home + "/data", XDG_RUNTIME_DIR=home)
+        server = subprocess.Popen(["Xephyr", DISPLAY, "-screen", "1203x802"], **quiet)
         editor = None
         try:
             time.sleep(1)

@@ -1,7 +1,10 @@
 //! Application state and the main window.
 
+use crate::aimod::AiMod;
 use crate::export;
+use crate::history;
 use crate::input::{self, Action, Keys, Tool, Wheel, quarter_turn};
+use crate::layout::{self, Drawn};
 use crate::recovery::{self, Found};
 use crate::rendering::background::Background;
 use crate::rendering::playfield::{Ghost, Scene, View};
@@ -13,6 +16,8 @@ use crate::settings::Settings;
 use crate::sounds::SoundLibrary;
 use crate::ui::{
     Popup,
+    explorer::Explorer,
+    file_view::FileView,
     generate_window::{self, GenerateWindow},
     new_map_dialog::{self, NewMapDialog, is_song},
     open_dialog::{self, OpenDialog, find_songs_folder, is_image, songs_folder},
@@ -34,6 +39,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod panels;
 mod tabs;
 use tabs::{MapTab, TabId, TabRequest, Tabs, difficulty_names};
 
@@ -177,6 +183,16 @@ pub struct App {
     /// Whether the front window should be closed at the end of this frame. Its fields can
     /// then still take in what was being typed.
     closes_popup: bool,
+    explorer: Explorer,
+    /// A file to open at the end of this frame, whether to keep its tab, and whether to show
+    /// a map as text.
+    explorer_request: Option<(PathBuf, bool, bool)>,
+    aimod: AiMod,
+    history: history::Panel,
+    /// Where versions are kept. `None` in tests.
+    history_folder: Option<PathBuf>,
+    /// Where the regions of the window were last drawn.
+    drawn: Drawn,
     message: String,
     quitting: bool,
     /// Where the views were last drawn.
@@ -192,7 +208,7 @@ const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.03..=2.0;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, path: Option<&Path>) -> Result<Self, String> {
-        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        layout::apply_theme(&cc.egui_ctx);
         // Ctrl with + and - would otherwise scale the interface.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let gl = cc.gl.as_ref().ok_or("OpenGL is not available")?;
@@ -200,8 +216,11 @@ impl App {
         app.settings = Settings::load();
         app.recovery_folder = recovery::folder();
         app.session_file = session::file();
+        app.history_folder = history::folder();
+        app.explorer = Explorer::new(find_songs_folder());
         app.restore_tabs(path, &cc.egui_ctx);
-        if app.tabs.is_empty() {
+        // Otherwise maps are chosen in the explorer.
+        if app.tabs.is_empty() && find_songs_folder().is_none() {
             app.dialog = Dialog::Open(OpenDialog::new(None));
         }
         Ok(app)
@@ -236,6 +255,12 @@ impl App {
             settings: Settings::default(),
             settings_open: false,
             closes_popup: false,
+            explorer: Explorer::default(),
+            explorer_request: None,
+            aimod: AiMod::default(),
+            history: history::Panel::default(),
+            history_folder: None,
+            drawn: Drawn::default(),
             message: String::new(),
             quitting: false,
             playfield_area: Rect::ZERO,
@@ -263,6 +288,7 @@ impl App {
         match new.create(songs) {
             Ok(path) => {
                 let remembered = self.settings.remember_creator(&new.creator);
+                self.explorer.refresh();
                 self.open_file(&path, true, ctx);
                 if self.message.is_empty() {
                     self.message = match remembered {
@@ -281,6 +307,7 @@ impl App {
         let Some(editor) = &self.tab.editor else { return };
         match editor.create_difficulty(name, copy_objects) {
             Ok(path) => {
+                self.files_changed();
                 self.open_file(&path, true, ctx);
                 if self.message.is_empty() {
                     self.message = format!("Created {}.", name.trim());
@@ -294,8 +321,12 @@ impl App {
         let staged = self.tab.staged().is_some();
         let Some(editor) = &mut self.tab.editor else { return };
         self.dialog = Dialog::None;
+        let old_path = editor.path().to_path_buf();
+        // Another program may have written it.
+        let before = self.history_folder.as_ref().and_then(|_| std::fs::read(&old_path).ok());
         match editor.save(overwrite) {
             Ok(saved) => {
+                let path = editor.path().to_path_buf();
                 self.message = if staged { "Saved, without the staged changes." } else { "Saved." }.into();
                 match saved {
                     Saved::SameName => {}
@@ -304,6 +335,12 @@ impl App {
                         self.message = format!("Saved, but the file keeps its old name: {why}");
                     }
                 }
+                if let Some(folder) = &self.history_folder
+                    && let Err(e) = history::record(folder, &old_path, before.as_deref(), &path)
+                {
+                    self.message = e;
+                }
+                self.files_changed();
                 self.update_title(ctx);
                 if let Some(next) = next {
                     self.request(next, ctx);
@@ -314,6 +351,32 @@ impl App {
                 self.cancel_dialog();
                 self.message = format!("Not saved: {e}");
             }
+        }
+    }
+
+    /// Looks at the files again that are shown or checked.
+    fn files_changed(&mut self) {
+        self.explorer.refresh();
+        self.aimod.look_again();
+        self.history.look_again();
+    }
+
+    fn history_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(editor) = &self.tab.editor else { return };
+        match self.history.show(ui, self.history_folder.as_deref(), editor) {
+            Ok(None) => {}
+            Ok(Some(_)) if self.tab.staged().is_some() => {
+                self.message = "Apply or discard the changes in the open windows first.".into();
+            }
+            Ok(Some(version)) => {
+                let restored = self.tab.editor.as_mut().is_some_and(|e| e.restore(&version));
+                let text =
+                    if restored { "Restored. Undo goes back." } else { "The map is already like this." };
+                self.message = text.into();
+                self.update_title(ui.ctx());
+                ui.ctx().request_repaint();
+            }
+            Err(e) => self.message = e,
         }
     }
 
@@ -383,7 +446,8 @@ impl App {
     }
 
     fn update_title(&self, ctx: &egui::Context) {
-        let title = self.tab.editor.as_ref().map_or("osu! editor".into(), |e| {
+        let other = self.tabs.active().map_or("osu! editor", |t| &t.name).to_string();
+        let title = self.tab.editor.as_ref().map_or(other, |e| {
             let get = |key| e.map().get("Metadata", key).unwrap_or("");
             format!("{} - {} [{}]", get("Artist"), get("Title"), get("Version"))
         });
@@ -407,6 +471,48 @@ impl App {
             self.tab_request = self.tabs.beside(by).map(TabRequest::Activate);
             return;
         }
+        match &action {
+            Action::CloseTab => {
+                ctx.memory_mut(|m| m.stop_text_input());
+                self.tab_request = self.tabs.active().map(|t| TabRequest::Close(t.id));
+                return;
+            }
+            Action::Explorer => return self.toggle_explorer(),
+            Action::AiMod => return self.toggle_panel(false),
+            Action::History => return self.toggle_panel(true),
+            Action::ShowFolder => {
+                if let Some(path) = self.tabs.active().map(|t| t.path.clone()) {
+                    self.show_folder(&path);
+                }
+                return;
+            }
+            Action::ShowText => {
+                self.explorer_request = self.tabs.active().map(|t| (t.path.clone(), true, true));
+                return;
+            }
+            Action::ChangeVolume(percent) => {
+                let saved = self.settings.change_master(*percent);
+                self.message = format!("Volume {}%", self.settings.master);
+                self.apply_volume(saved.map(|()| true));
+                return;
+            }
+            _ => {}
+        }
+        if let Some(audio) = self.tabs.active_file().and_then(FileView::audio) {
+            const STEP: f64 = 1000.0;
+            match action {
+                Action::TogglePlay => audio.toggle(),
+                Action::PlayFromStart | Action::JumpToStart => audio.seek(0.0),
+                Action::JumpToEnd => audio.seek(f64::INFINITY),
+                Action::SeekTicks(n) => audio.seek(audio.time + f64::from(n) * STEP),
+                _ => {}
+            }
+            if action == Action::PlayFromStart && !audio.is_playing() {
+                audio.toggle();
+            }
+            ctx.request_repaint();
+            return;
+        }
         if action == Action::NewMap {
             self.dialog = Dialog::Open(OpenDialog::song());
             return;
@@ -427,7 +533,17 @@ impl App {
         }
         let Some(editor) = &mut self.tab.editor else { return };
         match action {
-            Action::Open | Action::NewMap | Action::Save | Action::SwitchTab(_) => {}
+            Action::Open
+            | Action::NewMap
+            | Action::Save
+            | Action::SwitchTab(_)
+            | Action::CloseTab
+            | Action::Explorer
+            | Action::AiMod
+            | Action::History
+            | Action::ShowFolder
+            | Action::ShowText
+            | Action::ChangeVolume(_) => {}
             Action::Export => self.start_export(ctx),
             Action::SetBackground => self.dialog = Dialog::Open(OpenDialog::image()),
             Action::AddBreak => {
@@ -622,11 +738,6 @@ impl App {
             Action::PlayFromStart => {
                 editor.seek(0.0);
                 self.play();
-            }
-            Action::ChangeVolume(percent) => {
-                let saved = self.settings.change_master(percent);
-                self.message = format!("Volume {}%", self.settings.master);
-                self.apply_volume(saved.map(|()| true));
             }
             Action::ChangeSpeed(percent) => self.set_speed(self.speed + percent),
             Action::NudgeTime(n) => {
@@ -856,17 +967,7 @@ impl App {
     fn playfield(&mut self, ui: &mut egui::Ui) {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         self.playfield_area = area;
-        let Some(editor) = &mut self.tab.editor else {
-            let text = "Press Ctrl+O to open a beatmap";
-            ui.painter().text(
-                area.center(),
-                egui::Align2::CENTER_CENTER,
-                text,
-                egui::FontId::proportional(18.0),
-                Color32::GRAY,
-            );
-            return;
-        };
+        let Some(editor) = &mut self.tab.editor else { return };
         let view = View::fit(area);
         let (pointer, modifiers) = ui.input(|i| (i.pointer.clone(), i.modifiers));
         let hover = response.contains_pointer().then(|| pointer.latest_pos()).flatten();
@@ -1109,8 +1210,7 @@ impl App {
 
     // --- Timeline ---
 
-    fn timeline(&mut self, ui: &mut egui::Ui, width: f32) {
-        let size = egui::vec2(width, 64.0);
+    fn timeline(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
         let (area, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         self.timeline_area = area;
         let Some(editor) = &mut self.tab.editor else { return };
@@ -1255,8 +1355,8 @@ impl App {
     }
 
     fn handle_wheel(&mut self, ctx: &egui::Context) {
-        let modifiers = ctx.input(|i| i.modifiers);
-        if modifiers.alt {
+        let (modifiers, pointer) = ctx.input(|i| (i.modifiers, i.pointer.latest_pos()));
+        if modifiers.alt || self.is_wheel_taken(pointer) {
             return;
         }
         let steps = self.wheel.steps(ctx);
@@ -1268,273 +1368,7 @@ impl App {
         }
     }
 
-    // --- Panels ---
-
-    fn menu(&mut self, ui: &mut egui::Ui) {
-        let mut action = None;
-        let mut paste = false;
-        egui::MenuBar::new().ui(ui, |ui| {
-            let mut item = |ui: &mut egui::Ui, text: &str, shortcut: &str, value: Action| {
-                if ui.add(egui::Button::new(text).shortcut_text(shortcut)).clicked() {
-                    action = Some(value);
-                    ui.close();
-                }
-            };
-            ui.menu_button("File", |ui| {
-                item(ui, "Open…", "Ctrl+O", Action::Open);
-                item(ui, "Save", "Ctrl+S", Action::Save);
-                ui.separator();
-                item(ui, "New beatmap…", "", Action::NewMap);
-                item(ui, "New difficulty…", "", Action::NewDifficulty);
-                ui.separator();
-                item(ui, "Set background image…", "", Action::SetBackground);
-                item(ui, "Export as .osz", "", Action::Export);
-            });
-            ui.menu_button("Edit", |ui| {
-                item(ui, "Undo", "Ctrl+Z", Action::Undo);
-                item(ui, "Redo", "Ctrl+Y", Action::Redo);
-                ui.separator();
-                item(ui, "Cut", "Ctrl+X", Action::Cut);
-                item(ui, "Copy", "Ctrl+C", Action::Copy);
-                if ui.add(egui::Button::new("Paste").shortcut_text("Ctrl+V")).clicked() {
-                    paste = true;
-                    ui.close();
-                }
-                item(ui, "Clone", "Ctrl+D", Action::Clone);
-                ui.separator();
-                item(ui, "Select all", "Ctrl+A", Action::SelectAll);
-                item(ui, "Delete", "Delete", Action::Delete);
-                ui.separator();
-                item(ui, "Reverse selection", "Ctrl+G", Action::Reverse);
-                item(ui, "Flip horizontally", "Ctrl+H", Action::Transform(Transform::FlipHorizontally));
-                item(ui, "Flip vertically", "Ctrl+J", Action::Transform(Transform::FlipVertically));
-                item(ui, "Rotate 90° clockwise", "Ctrl+.", quarter_turn(90.0));
-                item(ui, "Rotate 90° anticlockwise", "Ctrl+,", quarter_turn(-90.0));
-                let (rotate, scale) = (transform_window::Kind::Rotate, transform_window::Kind::Scale);
-                item(ui, "Rotate by…", "Ctrl+Shift+R", Action::TransformBy(rotate));
-                item(ui, "Scale by…", "Ctrl+Shift+S", Action::TransformBy(scale));
-                ui.separator();
-                let (polygon, stream) = (generate_window::Kind::Polygon, generate_window::Kind::Stream);
-                item(ui, "Create polygon circles…", "Ctrl+Shift+D", Action::Generate(polygon));
-                item(ui, "Convert slider to stream…", "Ctrl+Shift+F", Action::Generate(stream));
-                ui.separator();
-                item(ui, "Insert break", "", Action::AddBreak);
-                item(ui, "Remove break", "", Action::RemoveBreak);
-                item(ui, "Reset breaks", "", Action::ResetBreaks);
-            });
-            item(ui, "Song setup", "F4", Action::SetupWindow);
-            ui.menu_button("Timing", |ui| {
-                item(ui, "Timing and control points", "F6", Action::TimingWindow);
-                ui.separator();
-                item(ui, "Add red line", "Ctrl+P", Action::AddTimingPoint(true));
-                item(ui, "Add green line", "Ctrl+Shift+P", Action::AddTimingPoint(false));
-                item(ui, "Delete current line", "Ctrl+I", Action::DeleteTimingPoint);
-                ui.separator();
-                item(ui, "Add bookmark", "Ctrl+B", Action::AddBookmark);
-                item(ui, "Remove nearest bookmark", "Ctrl+Shift+B", Action::RemoveBookmark);
-                ui.separator();
-                item(ui, "Set preview point", "", Action::SetPreviewPoint);
-            });
-            if ui.selectable_label(self.settings_open, "Editor settings").clicked() {
-                self.settings_open = !self.settings_open;
-            }
-            if let Some(editor) = &self.tab.editor {
-                let get = |key| editor.map().get("Metadata", key).unwrap_or("");
-                let dirty = if editor.is_dirty() { " *" } else { "" };
-                ui.weak(format!("{} - {} [{}]{dirty}", get("Artist"), get("Title"), get("Version")));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(&self.message));
-        });
-        if paste {
-            self.keys.request_paste(ui.ctx());
-        }
-        if let Some(action) = action {
-            self.run(action, ui.ctx());
-        }
-    }
-
-    fn top(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                if ui.small_button("+").on_hover_text("Zoom in (Alt+wheel)").clicked() {
-                    self.zoom_timeline(1);
-                }
-                if ui.small_button("−").on_hover_text("Zoom out (Alt+wheel)").clicked() {
-                    self.zoom_timeline(-1);
-                }
-            });
-            const SNAP_WIDTH: f32 = 130.0;
-            self.timeline(ui, (ui.available_width() - SNAP_WIDTH).max(50.0));
-            let Some(editor) = &mut self.tab.editor else { return };
-            ui.vertical(|ui| {
-                // As in stable, Alt turns it into the slider for distance snap.
-                let modifiers = ui.input(|i| i.modifiers);
-                if modifiers.alt {
-                    ui.label(format!("Distance {:.2}x", editor.spacing()));
-                    let mut spacing = editor.spacing();
-                    let slider = egui::Slider::new(&mut spacing, SPACING_RANGE)
-                        .show_value(false)
-                        // Otherwise showing it would change a value outside the range.
-                        .clamping(egui::SliderClamping::Never);
-                    if ui.add(slider).changed() {
-                        let digits = if modifiers.shift { 100.0 } else { 10.0 };
-                        editor.set_spacing((spacing * digits).round() / digits);
-                    }
-                    return;
-                }
-                ui.label(format!("Beat snap 1/{}", editor.divisor));
-                let mut i = DIVISORS.iter().position(|&d| d == editor.divisor).unwrap_or(3);
-                let slider = egui::Slider::new(&mut i, 0..=DIVISORS.len() - 1).show_value(false);
-                if ui.add(slider).changed() {
-                    editor.divisor = DIVISORS[i];
-                }
-            });
-        });
-    }
-
-    fn tools(&mut self, ui: &mut egui::Ui) {
-        for (tool, name, key) in [
-            (Tool::Select, "Select", "1"),
-            (Tool::Circle, "Circle", "2"),
-            (Tool::Slider, "Slider", "3"),
-            (Tool::Spinner, "Spinner", "4"),
-        ] {
-            if wide_button(ui, self.tab.tool == tool, name, key) {
-                self.run(Action::Tool(tool), ui.ctx());
-            }
-        }
-        ui.separator();
-        self.sample_set(ui, Part::Normal, "Sampleset", "Shift+Q W E R");
-        self.sample_set(ui, Part::Additions, "Additions", "Ctrl+Q W E R");
-    }
-
-    fn sample_set(&mut self, ui: &mut egui::Ui, part: Part, name: &str, keys: &str) {
-        let Some(editor) = &self.tab.editor else { return };
-        let mut sets = editor.current_hitsounds().into_iter().map(|h| h.sample_set(part));
-        let first = sets.next().unwrap_or(0);
-        let current = sets.all(|s| s == first).then_some(SampleSet::from_number(first));
-        let choices = [
-            ("Auto", None),
-            ("Normal", Some(SampleSet::Normal)),
-            ("Soft", Some(SampleSet::Soft)),
-            ("Drum", Some(SampleSet::Drum)),
-        ];
-        let text = choices.iter().find(|(_, set)| current == Some(*set)).map_or("Mixed", |(text, _)| text);
-        let mut chosen = None;
-        ui.label(name);
-        let list = egui::ComboBox::from_id_salt(name).width(ui.available_width()).selected_text(text);
-        let shown = list.show_ui(ui, |ui| {
-            for (text, set) in choices {
-                if ui.selectable_label(current == Some(set), text).clicked() {
-                    chosen = Some(set);
-                }
-            }
-        });
-        shown.response.on_hover_text(keys);
-        if let Some(set) = chosen {
-            self.run(Action::SampleSet(part, set), ui.ctx());
-        }
-    }
-
-    fn toggles(&mut self, ui: &mut egui::Ui) {
-        let combo = self.tab.editor.as_ref().map_or(self.tab.new_combo, |e| {
-            let mut selected = e.selected_objects().peekable();
-            if selected.peek().is_none() { self.tab.new_combo } else { selected.all(|o| o.new_combo) }
-        });
-        let hitsounds = self.tab.editor.as_ref().map(Editor::current_hitsounds).unwrap_or_default();
-        let all = |a| !hitsounds.is_empty() && hitsounds.iter().all(|h| h.has(a));
-        for (on, name, key, action) in [
-            (combo, "New combo", "Q", Action::NewCombo),
-            (all(Addition::Whistle), "Whistle", "W", Action::Addition(Addition::Whistle)),
-            (all(Addition::Finish), "Finish", "E", Action::Addition(Addition::Finish)),
-            (all(Addition::Clap), "Clap", "R", Action::Addition(Addition::Clap)),
-            (self.grid_snap, "Grid snap", "T", Action::GridSnap),
-            (self.distance_snap, "Dist. snap", "Y", Action::DistanceSnap),
-            (self.locked, "Lock notes", "L", Action::LockNotes),
-        ] {
-            let warn = self.tab.snaps_outside && action == Action::DistanceSnap;
-            let name = egui::RichText::new(name);
-            let name = if warn { name.color(ui.visuals().error_fg_color) } else { name };
-            if wide_button(ui, on, name, key) {
-                self.run(action, ui.ctx());
-            }
-        }
-        let Some(editor) = &self.tab.editor else { return };
-        ui.separator();
-        ui.label(format!("Grid {}", editor.grid_size));
-        ui.label(format!("Distance {:.2}x", editor.spacing()));
-        let previews = self.previews();
-        let mut selected = editor.selected_objects();
-        match (selected.next(), selected.next()) {
-            (Some(o), None) => {
-                let o = previews.and_then(|p| p.get(o.id)).map_or(o, |p| &p.object);
-                ui.label(format!("x {}  y {}", o.pos.x, o.pos.y));
-                ui.label(timestamp(f64::from(o.time)));
-                if let Some(s) = o.slider() {
-                    ui.label(format!("Length {:.1}", s.length));
-                    ui.label(format!("Repeats {}", s.slides - 1));
-                    match editor.selected_edges() {
-                        Some(Edges::AtHead) => drop(ui.label("All at the head selected")),
-                        Some(Edges::AtTail) => drop(ui.label("All at the tail selected")),
-                        Some(Edges::One(0)) => drop(ui.label("Head selected")),
-                        Some(Edges::One(e)) if e == s.slides.max(1) as usize => {
-                            drop(ui.label("End selected"))
-                        }
-                        Some(Edges::One(e)) => drop(ui.label(format!("Repeat {e} selected"))),
-                        None => {}
-                    }
-                }
-                if let Some((_, d)) = editor.objects().find(|(other, _)| other.id == o.id) {
-                    ui.colored_label(colour(editor.colour(d.combo)), format!("Combo {}", d.combo.number));
-                }
-            }
-            (Some(_), Some(_)) => drop(ui.label(format!("{} selected", editor.selection().len()))),
-            _ => {}
-        }
-    }
-
-    fn bottom(&mut self, ui: &mut egui::Ui) {
-        let mut action = None;
-        let mut speed = self.speed;
-        let mut volume = Ok(false);
-        let playing = self.is_playing();
-        let Some(editor) = &mut self.tab.editor else { return };
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(timestamp(editor.time)).monospace().size(16.0));
-            // Everything here has a constant width, so that the seek bar does not change its size.
-            let percent = format!("{:>5.1}%", editor.time / editor.length().max(1.0) * 100.0);
-            ui.label(egui::RichText::new(percent).monospace().weak());
-            let (name, hint) = if playing { ("Pause", "Space or C") } else { ("Play", "Space or C") };
-            if ui.add(egui::Button::new(name).min_size(egui::vec2(60.0, 0.0))).on_hover_text(hint).clicked() {
-                action = Some(Action::TogglePlay);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for percent in [100, 75, 50, 25] {
-                    if ui.selectable_label(speed == percent, format!("{percent}%")).clicked() {
-                        speed = percent;
-                    }
-                }
-                let is_other = speed % 25 != 0 || speed > 100;
-                let other = if is_other { format!("{speed}%") } else { String::new() };
-                ui.add_sized([36.0, ui.available_height()], egui::Label::new(other));
-                // Stays open while the sliders are used.
-                let config = egui::containers::menu::MenuConfig::new()
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-                let button = egui::containers::menu::MenuButton::new("Volume").config(config);
-                let (response, shown) = button.ui(ui, |ui| self.settings.show_volume(ui));
-                response.on_hover_text("Alt+Up / Alt+Down");
-                volume = shown.map_or(Ok(false), |s| s.inner);
-                self.seek_area = seek_bar::show(ui, editor);
-            });
-        });
-        if let Some(action) = action {
-            self.run(action, ui.ctx());
-        }
-        self.apply_volume(volume);
-        if speed != self.speed {
-            self.set_speed(speed);
-        }
-    }
+    // --- Windows ---
 
     /// Settings that stable does not have. The rest of the editor stays usable, so that
     /// a change can be heard while the song plays.
@@ -1614,7 +1448,6 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Closes a window, asking first if it would lose changes.
     fn popups(&self) -> impl Iterator<Item = Popup> {
         let all = [
             (Popup::Settings, self.settings_open),
@@ -1646,6 +1479,7 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Closes a window, asking first if it would lose changes.
     fn close_window(&mut self, window: Staged) {
         let staged = match window {
             Staged::Timing => self.tab.timing.is_staged(),
@@ -1743,13 +1577,7 @@ impl App {
             Dialog::Recover(found) => modal.show(ctx, |ui| {
                 ui.heading("Restore unsaved changes?");
                 ui.label(&map_name);
-                let age = found.written.elapsed().map_or(0, |t| t.as_secs() / 60);
-                let ago = match age {
-                    0 => "less than a minute ago".into(),
-                    1..120 => format!("{age} min ago"),
-                    120..2880 => format!("{} hours ago", age / 60),
-                    _ => format!("{} days ago", age / 1440),
-                };
+                let ago = history::ago(found.written);
                 ui.label(format!(
                     "The editor stopped before this difficulty was saved. The last changes are from {ago}."
                 ));
@@ -1835,8 +1663,22 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// What the regions around the playfield show, except for the time during playback.
+    fn shown_state(&self) -> impl PartialEq + use<> {
+        let editor = self.tab.editor.as_ref().map(|e| {
+            let first = e.selected_objects().next().map(|o| o.id);
+            let shown = (e.revision(), e.selection().len(), first, e.selected_edges());
+            (shown, e.time.to_bits(), e.divisor, e.grid_size, e.spacing().to_bits())
+        });
+        (editor, self.message.clone())
+    }
+
     fn window(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            // Another program may have changed them.
+            self.files_changed();
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.has_changes() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.cancel_dialog();
@@ -1868,13 +1710,8 @@ impl App {
             self.handle_wheel(&ctx);
         }
         self.follow_background();
-        egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
-        egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
-        egui::Panel::top("timeline").show(ui, |ui| self.top(ui));
-        egui::Panel::bottom("seek").show(ui, |ui| self.bottom(ui));
-        egui::Panel::left("tools").resizable(false).exact_size(96.0).show(ui, |ui| self.tools(ui));
-        egui::Panel::right("toggles").resizable(false).exact_size(120.0).show(ui, |ui| self.toggles(ui));
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.playfield(ui));
+        let before = self.shown_state();
+        self.regions(ui);
         self.finish_click(&ctx);
         self.show_settings(&ctx);
         self.show_timing(&ctx);
@@ -1886,7 +1723,18 @@ impl App {
         }
         self.show_dialog(&ctx);
         self.finish_tab_request(&ctx);
+        if let Some((path, keep, as_text)) = self.explorer_request.take()
+            && matches!(self.dialog, Dialog::None)
+        {
+            self.open(&path, keep, as_text, &ctx);
+            ctx.request_repaint();
+        }
         self.follow_editor();
+        self.aimod.follow(self.tab.editor.as_ref(), &self.settings, &ctx);
+        if self.shown_state() != before {
+            // The menu and the bars were drawn before the playfield changed something.
+            ctx.request_repaint();
+        }
         if let Some(editor) = self.tab.editor.as_ref().filter(|_| !self.quitting)
             && let Err(e) = self.tab.recovery.follow(editor, &ctx)
         {
@@ -1907,11 +1755,6 @@ fn until_next_frame(next: &mut Option<Instant>, now: Instant) -> Duration {
     };
     *next = Some(due);
     due - now
-}
-
-fn wide_button(ui: &mut egui::Ui, on: bool, name: impl Into<egui::WidgetText>, key: &str) -> bool {
-    let button = egui::Button::selectable(on, name.into()).shortcut_text(key).min_size(egui::vec2(0.0, 30.0));
-    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| ui.add(button)).inner.clicked()
 }
 
 fn selection_box(painter: &egui::Painter, rect: Rect) {

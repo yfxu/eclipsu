@@ -1,5 +1,6 @@
 //! Editing state for one open difficulty.
 
+pub mod aimod;
 mod background;
 mod bookmarks;
 mod breaks;
@@ -15,11 +16,12 @@ mod sliders;
 mod sounds;
 mod transform;
 mod undo;
+mod versions;
 
 pub use breaks::Break;
 pub use clipboard::{Copied, Timestamp, timestamp};
 pub use distance::{SPACING_RANGE, is_outside};
-pub use file::{SaveError, Saved, safe_name};
+pub use file::{SaveError, Saved, find_file, safe_name};
 pub use generate::{Generate, NewCircle};
 pub use hitsounds::{Addition, Edges, Hitsound, Part};
 pub use new_map::{NewMap, is_romanised};
@@ -29,6 +31,7 @@ pub use sliders::{Preview, Previews};
 pub use sounds::{HitSound, SampleName, SampleSet};
 pub use transform::{Origin, Transform};
 use undo::{Edit, History, SectionEdit};
+pub use versions::Changes;
 
 use crate::beatmap::colours::{self, Combo, Rgb};
 use crate::beatmap::path::{SliderPath, Vec2};
@@ -77,6 +80,8 @@ pub struct Editor {
     revision: u64,
     difficulty: Difficulty,
     colours: Vec<Rgb>,
+    /// Whether the map chooses its combo colours.
+    has_own_colours: bool,
     /// Current position in the song, in milliseconds.
     pub time: f64,
     /// Length of the song in milliseconds, once it was opened.
@@ -105,6 +110,7 @@ impl Editor {
         let mut editor = Self {
             difficulty: map.difficulty(),
             colours: map.combo_colours(),
+            has_own_colours: map.custom_colours().is_some(),
             file_name: map.file_name(),
             map,
             path,
@@ -162,6 +168,11 @@ impl Editor {
             Some(p) => (&p.object, &p.derived),
             None => (o, d),
         })
+    }
+
+    /// Whether the map chooses its combo colours, so that those of a skin are not used.
+    pub fn has_own_colours(&self) -> bool {
+        self.has_own_colours
     }
 
     pub fn colour(&self, combo: Combo) -> Rgb {
@@ -282,6 +293,15 @@ impl Editor {
     pub fn clear_selection(&mut self) {
         self.selection.clear();
     }
+    /// Selects these objects and goes to `time`, for a message about them.
+    pub fn show(&mut self, objects: &[ObjectId], time: Option<f64>) {
+        self.clear_selection();
+        self.selection = objects.iter().copied().filter(|&id| self.map.index_of(id).is_some()).collect();
+        if let Some(time) = time {
+            self.seek(time);
+        }
+    }
+
     pub fn select_all(&mut self) {
         self.selection = self.map.objects.iter().map(|o| o.id).collect();
         self.edges = None;
@@ -464,7 +484,16 @@ impl Editor {
     }
 
     /// Finishes an edit: removes `edit.removed` and inserts `new` in time order.
-    fn commit(&mut self, mut edit: Edit, mut new: Vec<HitObject>) {
+    fn commit(&mut self, edit: Edit, new: Vec<HitObject>) {
+        self.commit_with(edit, new, true);
+    }
+
+    /// Like `commit`, but does not move breaks out of the way of new objects.
+    fn commit_as_is(&mut self, edit: Edit, new: Vec<HitObject>) {
+        self.commit_with(edit, new, false);
+    }
+
+    fn commit_with(&mut self, mut edit: Edit, mut new: Vec<HitObject>, moves_breaks: bool) {
         for (i, _) in edit.removed.iter().rev() {
             self.map.objects.remove(*i);
         }
@@ -480,7 +509,7 @@ impl Editor {
             edit.inserted.push((i, o));
         }
         self.after_change(&edit);
-        let breaks = self.make_room(&edit.inserted);
+        let breaks = if moves_breaks { self.make_room(&edit.inserted) } else { vec![] };
         breaks.iter().for_each(|s| s.apply(&mut self.map));
         edit.settings.extend(breaks);
         self.history.push(edit);
@@ -492,6 +521,7 @@ impl Editor {
         if !edit.settings.is_empty() {
             self.difficulty = self.map.difficulty();
             self.colours = self.map.combo_colours();
+            self.has_own_colours = self.map.custom_colours().is_some();
         }
         self.derive(&changed);
         let objects = &self.map.objects;

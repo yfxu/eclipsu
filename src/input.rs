@@ -84,6 +84,17 @@ pub enum Action {
     ChangeVolume(i32),
     /// Goes to the next (`1`) or previous (`-1`) tab.
     SwitchTab(i32),
+    CloseTab,
+    /// Shows or hides the file explorer.
+    Explorer,
+    /// Shows or hides the lower panel with AiMod's messages.
+    AiMod,
+    /// The same with the versions of the map.
+    History,
+    /// Opens the text of the difficulty in its own tab.
+    ShowText,
+    /// Opens the folder of the active tab's file in the file manager.
+    ShowFolder,
 }
 
 /// Ticks moved per step while Shift is held.
@@ -158,6 +169,7 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
         },
         (true, false, false) => match key {
             Key::Tab => SwitchTab(1),
+            Key::F4 => CloseTab,
             Key::O => Open,
             Key::S => Save,
             Key::Z => Undo,
@@ -186,6 +198,9 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
         },
         (true, true, false) => match key {
             Key::Tab => SwitchTab(-1),
+            Key::E => Explorer,
+            Key::A => AiMod,
+            Key::H => History,
             Key::P => AddTimingPoint(false),
             Key::B => RemoveBookmark,
             Key::D => Generate(generate_window::Kind::Polygon),

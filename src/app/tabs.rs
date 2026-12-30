@@ -3,6 +3,8 @@
 use super::*;
 use crate::recovery::Recovery;
 use crate::session::Entry;
+use crate::ui::explorer::read_head;
+use crate::ui::file_view::{TextView, is_map};
 use osu_core::beatmap::Beatmap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +112,7 @@ enum Content {
     Unread(f64),
     /// While the tab is active, its map is in `App::tab` and this one is empty.
     Map(Box<MapTab>),
+    File(FileView),
 }
 
 pub struct Tab {
@@ -117,6 +120,8 @@ pub struct Tab {
     pub path: PathBuf,
     /// Whether the next file opened from the explorer replaces it.
     pub preview: bool,
+    /// Whether a map is shown as text.
+    as_text: bool,
     /// Name of the difficulty or file.
     pub name: String,
     /// Title of the song.
@@ -141,12 +146,20 @@ impl Tabs {
         self.list.get(self.active)
     }
 
+    /// The file that is shown if the active tab is no map.
+    pub fn active_file(&mut self) -> Option<&mut FileView> {
+        match &mut self.list.get_mut(self.active)?.content {
+            Content::File(file) => Some(file),
+            _ => None,
+        }
+    }
+
     fn index(&self, id: TabId) -> Option<usize> {
         self.list.iter().position(|t| t.id == id)
     }
 
-    fn find(&self, path: &Path) -> Option<usize> {
-        self.list.iter().position(|t| same_file(&t.path, path))
+    fn find(&self, path: &Path, as_text: bool) -> Option<usize> {
+        self.list.iter().position(|t| t.as_text == as_text && same_file(&t.path, path))
     }
 
     /// The tab this many places to the right, going around at the ends.
@@ -178,6 +191,20 @@ fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
+fn open_view(path: &Path, as_text: bool) -> Result<FileView, String> {
+    if as_text { TextView::open(path).map(FileView::Text) } else { FileView::open(path) }
+}
+
+/// What the tab of a file that is no map says.
+fn file_labels(path: &Path, as_text: bool) -> (String, String) {
+    let name = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    if as_text {
+        let head = read_head(path);
+        return (format!("{} (text)", head.version), head.title);
+    }
+    (name(path.file_name()), name(path.parent().and_then(Path::file_name)))
+}
+
 fn labels(map: &Beatmap) -> (String, String) {
     let get = |key| map.get("Metadata", key).unwrap_or("").to_string();
     (Some(get("Version")).filter(|v| !v.is_empty()).unwrap_or_else(|| "(no name)".into()), get("Title"))
@@ -189,15 +216,38 @@ impl App {
     /// Shows a file in its tab, or in a new one. Unless `keep` is set, that is the preview
     /// tab, which the next file replaces.
     pub(super) fn open_file(&mut self, path: &Path, keep: bool, ctx: &egui::Context) {
+        self.open(path, keep, false, ctx);
+    }
+
+    /// The same, or shows a map as text.
+    pub(super) fn open(&mut self, path: &Path, keep: bool, as_text: bool, ctx: &egui::Context) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        if let Some(i) = self.tabs.find(&path) {
+        // Those of other game modes cannot be edited.
+        let other_mode = !as_text && is_map(&path) && read_head(&path).mode != 0;
+        let as_text = is_map(&path) && (as_text || other_mode);
+        if let Some(i) = self.tabs.find(&path, as_text) {
             self.tabs.list[i].preview &= !keep;
             self.activate(i, ctx);
-            return;
+        } else if is_map(&path) && !as_text {
+            match Editor::open(&path) {
+                Ok(editor) => self.show_map(editor, &path, keep, ctx),
+                Err(e) => self.message = e,
+            }
+        } else {
+            match open_view(&path, as_text) {
+                Ok(view) => {
+                    let (name, song) = file_labels(&path, as_text);
+                    self.add_tab(&path, keep, name, song, Content::File(view), ctx);
+                    if let Some(tab) = self.tabs.list.get_mut(self.tabs.active) {
+                        tab.as_text = as_text;
+                    }
+                    self.save_session();
+                }
+                Err(e) => self.message = e,
+            }
         }
-        match Editor::open(&path) {
-            Ok(editor) => self.show_map(editor, &path, keep, ctx),
-            Err(e) => self.message = e,
+        if other_mode {
+            self.message = "Maps of other game modes cannot be edited. This is the text.".into();
         }
     }
 
@@ -231,7 +281,8 @@ impl App {
         ctx: &egui::Context,
     ) {
         self.hide_active();
-        let tab = Tab { id: self.tabs.new_id(), path: path.into(), preview: !keep, name, song, content };
+        let (id, path) = (self.tabs.new_id(), path.to_path_buf());
+        let tab = Tab { id, path, preview: !keep, as_text: false, name, song, content };
         let replaced = if keep { None } else { self.tabs.list.iter().position(|t| t.preview) };
         self.tabs.active = match replaced {
             Some(i) => {
@@ -278,7 +329,7 @@ impl App {
     /// After a crash, goes on with the next map that has changes.
     pub(super) fn offer_next(&mut self, ctx: &egui::Context) {
         while let Some(path) = self.left_behind.pop() {
-            if let Some(i) = self.tabs.find(&path)
+            if let Some(i) = self.tabs.find(&path, false)
                 && matches!(self.tabs.list[i].content, Content::Unread(_))
             {
                 let message = std::mem::take(&mut self.message);
@@ -313,8 +364,10 @@ impl App {
             self.message = e;
         }
         self.label_active();
-        if let Some(Tab { content: Content::Map(map), .. }) = self.tabs.list.get_mut(self.tabs.active) {
-            std::mem::swap(&mut **map, &mut self.tab);
+        match self.tabs.list.get_mut(self.tabs.active).map(|t| &mut t.content) {
+            Some(Content::Map(map)) => std::mem::swap(&mut **map, &mut self.tab),
+            Some(Content::File(file)) => file.hide(),
+            _ => {}
         }
         self.tab = MapTab::default();
     }
@@ -327,8 +380,18 @@ impl App {
         if let Some(tab) = self.tabs.list.get_mut(self.tabs.active)
             && let Content::Unread(time) = tab.content
         {
-            match Editor::open(&tab.path) {
-                Ok(mut editor) => {
+            let as_file = !is_map(&tab.path) || tab.as_text;
+            let opened =
+                if as_file { Err(open_view(&tab.path, tab.as_text)) } else { Ok(Editor::open(&tab.path)) };
+            match opened {
+                Err(Ok(mut view)) => {
+                    if let Some(audio) = view.audio() {
+                        audio.time = time;
+                    }
+                    tab.content = Content::File(view);
+                    self.show_active_map();
+                }
+                Ok(Ok(mut editor)) => {
                     editor.time = time;
                     let recovery = Recovery::new(self.recovery_folder.clone());
                     let map = MapTab { editor: Some(editor), recovery, ..MapTab::default() };
@@ -337,7 +400,7 @@ impl App {
                     self.show_active_map();
                     self.offer_recovery();
                 }
-                Err(e) => {
+                Err(Err(e)) | Ok(Err(e)) => {
                     let active = self.tabs.active;
                     self.tabs.list.remove(active);
                     self.tabs.active = active.min(self.tabs.list.len().saturating_sub(1));
@@ -347,6 +410,9 @@ impl App {
                 }
             }
         } else {
+            if let Some(FileView::Text(text)) = self.tabs.active_file() {
+                text.refresh();
+            }
             self.take_active_map();
             self.show_active_map();
         }
@@ -428,7 +494,7 @@ impl App {
         self.tabs.list.iter().enumerate().filter_map(|(i, tab)| match &tab.content {
             Content::Map(_) if i == self.tabs.active => Some((i, &self.tab)),
             Content::Map(map) => Some((i, &**map)),
-            Content::Unread(_) => None,
+            Content::Unread(_) | Content::File(_) => None,
         })
     }
 
@@ -436,7 +502,7 @@ impl App {
         match &mut self.tabs.list.get_mut(index)?.content {
             Content::Map(_) if index == self.tabs.active => Some(&mut self.tab),
             Content::Map(map) => Some(map),
-            Content::Unread(_) => None,
+            Content::Unread(_) | Content::File(_) => None,
         }
     }
 
@@ -549,9 +615,10 @@ impl App {
                 Content::Map(_) if active => self.tab.editor.as_ref().map_or(0.0, |e| e.time),
                 Content::Map(map) => map.editor.as_ref().map_or(0.0, |e| e.time),
                 Content::Unread(time) => *time,
+                Content::File(file) => file.time(),
             };
             let (path, name, song) = (tab.path.clone(), tab.name.clone(), tab.song.clone());
-            Entry { path, active, preview: tab.preview, as_text: false, time, name, song }
+            Entry { path, active, preview: tab.preview, as_text: tab.as_text, time, name, song }
         };
         let entries: Vec<Entry> = self.tabs.list.iter().enumerate().map(entry).collect();
         if let Err(e) = session::save(file, &entries) {
@@ -575,14 +642,14 @@ impl App {
                 self.tabs.active = self.tabs.list.len();
             }
             let content = Content::Unread(e.time);
-            let (path, preview, name, song) = (e.path, e.preview, e.name, e.song);
-            self.tabs.list.push(Tab { id, path, preview, name, song, content });
+            let (path, preview, as_text, name, song) = (e.path, e.preview, e.as_text, e.name, e.song);
+            self.tabs.list.push(Tab { id, path, preview, as_text, name, song, content });
         }
         match path {
             Some(path) => {
                 self.open_file(path, true, ctx);
                 // It cannot be opened, so show what was there before.
-                if self.tab.editor.is_none() {
+                if self.tab.editor.is_none() && self.tabs.active_file().is_none() {
                     let message = std::mem::take(&mut self.message);
                     self.show_active(ctx);
                     self.message = message;

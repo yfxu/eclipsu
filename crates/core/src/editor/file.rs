@@ -210,20 +210,25 @@ impl Editor {
     }
 
     fn find_file(&self, name: &str) -> Option<PathBuf> {
-        let mut path = self.path.parent()?.to_path_buf();
-        for part in name.split(['/', '\\']) {
-            if matches!(part, "" | "." | "..") {
-                return None;
-            }
-            let exact = path.join(part);
-            path = if exact.exists() {
-                exact
-            } else {
-                let mut entries = std::fs::read_dir(&path).ok()?.flatten();
-                let same = |n: &std::ffi::OsStr| n.to_string_lossy().to_lowercase() == part.to_lowercase();
-                entries.find(|e| same(&e.file_name()))?.path()
-            };
-        }
-        path.is_file().then_some(path)
+        find_file(self.path.parent()?, name)
     }
+}
+
+/// Finds a file that a map in `folder` names.
+pub fn find_file(folder: &Path, name: &str) -> Option<PathBuf> {
+    let mut path = folder.to_path_buf();
+    for part in name.split(['/', '\\']) {
+        if matches!(part, "" | "." | "..") {
+            return None;
+        }
+        let exact = path.join(part);
+        path = if exact.exists() {
+            exact
+        } else {
+            let mut entries = std::fs::read_dir(&path).ok()?.flatten();
+            let same = |n: &std::ffi::OsStr| n.to_string_lossy().to_lowercase() == part.to_lowercase();
+            entries.find(|e| same(&e.file_name()))?.path()
+        };
+    }
+    path.is_file().then_some(path)
 }

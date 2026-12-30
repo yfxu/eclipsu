@@ -64,7 +64,13 @@ fn pack(folder: &Path, to: &Path) -> io::Result<()> {
     zip.finish()?.sync_all()
 }
 
-/// Finds all files, with their names inside the package.
+/// All files that belong in the package, with their names inside it.
+pub fn files(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut files = vec![];
+    collect(folder, "", &mut files)?;
+    Ok(files)
+}
+
 fn collect(folder: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
     for entry in std::fs::read_dir(folder)? {
         let entry = entry?;
