@@ -46,6 +46,8 @@ struct Ini {
     number_prefix: String,
     number_overlap: f32,
     overlay_above_number: bool,
+    /// Frames per second of animations, if the skin says so.
+    frame_rate: Option<f64>,
 }
 
 pub struct Skin {
@@ -82,6 +84,7 @@ impl Ini {
             number_prefix: "default".into(),
             number_overlap: -2.0,
             overlay_above_number: true,
+            frame_rate: None,
         };
         let mut section = String::new();
         let mut combos = [None; 8];
@@ -99,6 +102,9 @@ impl Ini {
                 // Stable also accepts the misspelt one.
                 ("general", "HitCircleOverlayAboveNumber" | "HitCircleOverlayAboveNumer") => {
                     ini.overlay_above_number = value != "0";
+                }
+                ("general", "AnimationFramerate") => {
+                    ini.frame_rate = value.parse().ok().filter(|n| *n > 0.0);
                 }
                 ("general", "AllowSliderBallTint") => ini.tints_ball = value == "1",
                 ("colours", "SliderBall") => ini.ball = rgb(value).unwrap_or(ini.ball),
@@ -164,6 +170,23 @@ impl Skin {
         if pixels > CIRCLE && !self.sharp.replace(true) {
             self.looks.borrow_mut().clear();
         }
+    }
+
+    /// The images of an animation, or the only one. Empty if there is none.
+    pub fn frames(&self, ctx: &Context, name: &str) -> Vec<Look> {
+        let numbered = (0..).map(|n| self.look(ctx, &format!("{name}-{n}")));
+        let frames: Vec<Look> = numbered.take_while(|l| !l.is_missing()).collect();
+        if frames.is_empty() {
+            Some(self.look(ctx, name)).into_iter().filter(|l| !l.is_missing()).collect()
+        } else {
+            frames
+        }
+    }
+
+    /// How long each frame of an animation is shown, in milliseconds. Without a setting, all
+    /// of them together take a second.
+    pub fn frame_time(&self, frames: usize) -> f64 {
+        1000.0 / self.ini.frame_rate.unwrap_or(frames.max(1) as f64)
     }
 
     /// The image with this name, without its extension.
@@ -350,17 +373,18 @@ mod tests {
     #[test]
     fn reads_the_settings_of_a_skin() {
         let ini = Ini::parse(
-            "// comment\n[General]\nHitCircleOverlayAboveNumer: 0\n[Colours]\nCombo1 : 245,223,127\n\
+            "// comment\n[General]\nAnimationFramerate: 24\nHitCircleOverlayAboveNumer: 0\n[Colours]\nCombo1 : 245,223,127\n\
              Combo2: 1, 2, 3 // light\nCombo9: 1,1,1\nSliderBorder: 255,239,191\n[Fonts]\nHitCirclePrefix: a\\b\n\
              HitCircleOverlap: 8\n[Mania]\nSliderBorder: 0,0,0\nCombo3: 0,0,0\n",
         );
         assert_eq!(ini.combos, [[245, 223, 127], [1, 2, 3]]);
         assert_eq!((ini.border, ini.track), (Some([255, 239, 191]), None));
         assert_eq!((ini.number_prefix.as_str(), ini.number_overlap), ("a\\b", 8.0));
-        assert!(!ini.overlay_above_number && !ini.tints_ball);
+        assert!(!ini.overlay_above_number && !ini.tints_ball && ini.frame_rate == Some(24.0));
         let default = Ini::parse("");
         assert_eq!((default.number_prefix.as_str(), default.number_overlap), ("default", -2.0));
         assert!(default.overlay_above_number && default.combos.is_empty());
+        assert_eq!(Ini::parse("[General]\nAnimationFramerate: -1").frame_rate, None);
     }
 
     #[test]

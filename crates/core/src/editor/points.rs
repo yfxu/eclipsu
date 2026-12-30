@@ -376,11 +376,11 @@ impl Editor {
     }
 
     /// Changes the line in effect at a time, or with `new` adds a green line there first, all
-    /// as one undo step. Without a `change` the new line only repeats what is in effect.
+    /// as one undo step. Without `changes` the new line only repeats what is in effect.
     pub fn change_line(
         &mut self,
         kind: PointChange,
-        change: Option<PointChange>,
+        changes: &[PointChange],
         time: f64,
         new: bool,
     ) -> Result<(), &'static str> {
@@ -391,8 +391,8 @@ impl Editor {
             let line = self.line_for(kind, time).ok_or("There is no such line at this time yet.")?;
             draft.select([line.id]);
         }
-        if let Some(change) = change {
-            draft.change(change);
+        for change in changes {
+            draft.change(*change);
         }
         self.apply_timing(&draft, ObjectOptions::default());
         Ok(())
@@ -470,16 +470,21 @@ mod tests {
         assert_eq!(time(&e, PointChange::Bpm(1.0), 1500.0), Some(0.0));
         assert_eq!(time(&e, PointChange::Volume(1), -5.0), Some(0.0));
 
-        assert!(e.change_line(velocity, Some(velocity), 500.0, false).is_err());
-        e.change_line(velocity, Some(PointChange::Velocity(4.0)), 1500.0, false).unwrap();
+        assert!(e.change_line(velocity, &[velocity], 500.0, false).is_err());
+        e.change_line(velocity, &[PointChange::Velocity(4.0)], 1500.0, false).unwrap();
         assert_eq!(points(&e)[1], "1000,-25,4,2,1,60,0,1");
-        e.change_line(velocity, Some(velocity), 1500.0, true).unwrap();
+        e.change_line(velocity, &[velocity], 1500.0, true).unwrap();
         assert_eq!(points(&e)[2], "1500,-66.6666666666667,4,2,1,60,0,1", "the rest is copied");
-        assert!(e.change_line(velocity, Some(velocity), 1500.0, true).is_err(), "there is one already");
+        assert!(e.change_line(velocity, &[velocity], 1500.0, true).is_err(), "there is one already");
         assert!(e.undo(), "one step for adding and changing it");
         assert_eq!(points(&e).len(), 3);
         let volume = PointChange::Volume(30);
-        e.change_line(volume, Some(volume), 2500.0, false).unwrap();
+        e.change_line(volume, &[volume], 2500.0, false).unwrap();
+        assert_eq!(points(&e)[2], "2000,400,3,2,1,30,1,0");
+        let sounds = [PointChange::SampleSet(SampleSet::Drum), PointChange::SampleIndex(4)];
+        e.change_line(sounds[0], &sounds, 2500.0, false).unwrap();
+        assert_eq!(points(&e)[2], "2000,400,3,3,4,30,1,0");
+        assert!(e.undo(), "one step for both");
         assert_eq!(points(&e)[2], "2000,400,3,2,1,30,1,0");
     }
 

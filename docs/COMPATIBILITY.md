@@ -113,7 +113,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
   saved first. It replaces an older export of the same name.
 - The skin for hitsounds is chosen in the editor settings and is `User` at first. It does not follow stable's setting.
 - The look of the playfield comes from a skin chosen in the editor settings, `User` at first. Of its animations only
-  the slider ball's is used. `hitcircleselect` is not, and the timeline keeps this editor's look.
+  those of the slider ball and the follow points are used. `hitcircleselect` is not, and the timeline keeps this editor's look.
 - Objects pasted into a map with other red lines keep their beats instead of milliseconds.
 - `Ctrl+W` closes a tab. In stable it is the normal sample set for additions, which is `Ctrl+Shift+W` here.
 - `Ctrl+Tab` switches tabs. In stable it is live mapping mode, which this editor does not have.
@@ -121,7 +121,12 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - Every save is kept in the version history, in `~/.local/share/osu-stable-editor/history`.
 - Clicked `osu://edit` links can go to this editor instead of osu!. This is off by default.
 - `Shift` + click selects a range of objects.
-- While the song plays, the wheel goes back twice as far as forward.
+- While the song plays, the wheel goes back twice as far as forward. The editor settings can change this.
+- All shortcuts can be changed or removed in the editor settings.
+- Selected objects stay fully visible at any time, and pointing at a slider shows its control points.
+- **File → Import .osz** unpacks a map into a new folder in the songs folder, named like the file, and opens it. If the
+  folder exists, nothing in it is changed and its map is opened. osu! finds the new map by itself or after `F5` in the song
+  selection (assumed). The package itself stays where it is.
 - Playback can show 30 frames per second to save power. This is off by default.
 - A map for a new song gets the folder `Artist - Title`, with a copy of the song called `audio.mp3` (or `.ogg`,
   `.wav`). It is created only after the names were entered. It has no timing, and the settings that are assumed to be

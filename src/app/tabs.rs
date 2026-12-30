@@ -33,6 +33,8 @@ pub struct MapTab {
     /// Control points pressed in a row, to tell a double click on one from a double
     /// click that first selected the slider.
     pub anchor_presses: u32,
+    /// A slider under the mouse, which shows its control points.
+    pub hovered: Option<ObjectId>,
     /// What to select if the button is released in the same place, for a press on the
     /// slider that was already selected: some edges or the whole slider.
     pub pressed_edges: Option<(Pos2, Option<Edges>)>,
@@ -65,6 +67,7 @@ impl Default for MapTab {
             drag: Drag::None,
             preview: None,
             anchor_presses: 0,
+            hovered: None,
             pressed_edges: None,
             pressed_range: None,
             range_start: None,

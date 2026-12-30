@@ -3,6 +3,8 @@
 
 use super::STAGED;
 use super::field::Field;
+use crate::input::Action;
+use crate::keymap::Keymap;
 use crate::rendering::SELECTED;
 use egui::{Align2, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
 use osu_core::beatmap::TimingPoint;
@@ -97,7 +99,13 @@ impl TimingWindow {
         result
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, editor: &mut Editor, corner: egui::Pos2) -> Option<Request> {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        editor: &mut Editor,
+        corner: egui::Pos2,
+        keys: &Keymap,
+    ) -> Option<Request> {
         let mut draft = self.draft.take().unwrap_or_else(|| TimingDraft::new(editor));
         draft.follow(editor);
         let mut open = true;
@@ -119,15 +127,20 @@ impl TimingWindow {
                     ui.set_width(LIST_WIDTH);
                     self.list(ui, &mut draft, editor);
                     ui.horizontal(|ui| {
-                        let mut button = |text: &str, colour, hint: &str, value| {
-                            let text = egui::RichText::new(text).color(colour);
-                            if ui.button(text).on_hover_text(hint).clicked() {
+                        let mut button = |name: &str, colour, action, value| {
+                            let text = egui::RichText::new(name).color(colour);
+                            if ui.button(text).on_hover_text(keys.hint(name, &action)).clicked() {
                                 request = Some(value);
                             }
                         };
-                        button("Add red line", RED, "Ctrl+P", Request::Add { red: true });
-                        button("Add green line", GREEN, "Ctrl+Shift+P", Request::Add { red: false });
-                        button("Delete", Color32::LIGHT_GRAY, "Delete", Request::Delete);
+                        button("Add red line", RED, Action::AddTimingPoint(true), Request::Add { red: true });
+                        button(
+                            "Add green line",
+                            GREEN,
+                            Action::AddTimingPoint(false),
+                            Request::Add { red: false },
+                        );
+                        button("Delete", Color32::LIGHT_GRAY, Action::Delete, Request::Delete);
                     });
                 });
             });

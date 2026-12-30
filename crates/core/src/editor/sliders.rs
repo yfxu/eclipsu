@@ -60,6 +60,15 @@ fn group(points: &[Point], index: usize) -> Range<usize> {
     start..end
 }
 
+/// The control point of an object that is the closest to a position, if it is within `reach`.
+fn point_at(o: &HitObject, d: &Derived, at: Vec2, reach: f32) -> Option<usize> {
+    let at = at - Vec2::new(d.stack_offset, d.stack_offset);
+    let points = all_points(o);
+    let distances = points.iter().map(|&p| at.distance(Vec2::from(p))).enumerate();
+    let (i, distance) = distances.min_by(|(_, a), (_, b)| a.total_cmp(b))?;
+    (distance <= reach).then_some(i)
+}
+
 impl Editor {
     /// The selected slider, if it is the only selected object and is visible.
     /// Only this slider shows control points.
@@ -67,21 +76,45 @@ impl Editor {
         let id = *self.selection.first().filter(|_| self.selection.len() == 1)?;
         let i = self.map.index_of(id)?;
         let (o, d) = (&self.map.objects[i], &self.derived[i]);
-        (o.is_slider() && self.opacity(o, d).is_some()).then_some((o, d))
+        (o.is_slider() && self.shown_opacity(o, d).is_some()).then_some((o, d))
     }
 
     /// The control point of the active slider within `reach` of a position. The one
     /// at the head is number 0.
     pub fn pick_anchor(&self, at: Vec2, reach: f32) -> Option<usize> {
         let (o, d) = self.active_slider()?;
-        let at = at - Vec2::new(d.stack_offset, d.stack_offset);
-        let points = all_points(o);
-        let (i, distance) = points
-            .iter()
-            .map(|&p| at.distance(Vec2::from(p)))
-            .enumerate()
-            .min_by(|(_, a), (_, b)| a.total_cmp(b))?;
-        (distance <= reach).then_some(i)
+        point_at(o, d, at, reach)
+    }
+
+    /// The slider under the mouse, which shows its control points without being selected.
+    /// `last` was the one before. It stays until the mouse leaves the area with its points,
+    /// because they can be outside of the slider.
+    pub fn hovered_slider(&self, at: Vec2, last: Option<ObjectId>) -> Option<ObjectId> {
+        let picked = self.pick(at);
+        let id = picked.or(last)?;
+        let i = self.map.index_of(id)?;
+        let (o, d) = (&self.map.objects[i], &self.derived[i]);
+        // Several selected objects are moved together, not changed.
+        let is_one_of_many = self.selection.len() > 1 && self.selection.contains(&id);
+        if !o.is_slider() || is_one_of_many || self.shown_opacity(o, d).is_none() {
+            return None;
+        }
+        let near = |points: &[Point]| {
+            let radius = self.difficulty.radius();
+            let (x, y) = (at.x - d.stack_offset, at.y - d.stack_offset);
+            let within = |v: f32, all: &dyn Fn(&Point) -> i32| {
+                let (low, high) = (points.iter().map(all).min(), points.iter().map(all).max());
+                low.is_some_and(|l| v >= l as f32 - radius) && high.is_some_and(|h| v <= h as f32 + radius)
+            };
+            within(x, &|p| p.x) && within(y, &|p| p.y)
+        };
+        (picked.is_some() || near(&all_points(o))).then_some(id)
+    }
+
+    /// Whether a control point of a slider other than its head is within `reach` of a position.
+    pub fn has_point_at(&self, id: ObjectId, at: Vec2, reach: f32) -> bool {
+        let place = self.map.index_of(id);
+        place.and_then(|i| point_at(&self.map.objects[i], &self.derived[i], at, reach)).is_some_and(|i| i > 0)
     }
 
     /// The position of a control point of the active slider.

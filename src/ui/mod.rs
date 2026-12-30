@@ -6,6 +6,7 @@ pub mod field;
 pub mod file_view;
 pub mod generate_window;
 pub mod icons;
+pub mod keybinds;
 pub mod new_map_dialog;
 pub mod open_dialog;
 pub mod seek_bar;

@@ -1,7 +1,9 @@
-//! A small file browser for `.osu` files, songs and images. Built in, so it works without a
+//! A small file browser for `.osu` files, packages, songs and images. Built in, so it works without a
 //! desktop portal under tiling window managers.
 
 use super::new_map_dialog::is_song;
+use crate::import::is_package;
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +13,8 @@ pub enum Kind {
     Song,
     /// For the background.
     Image,
+    /// An `.osz` file.
+    Package,
 }
 
 /// The two parts of the dialog. Tab switches between them.
@@ -121,6 +125,12 @@ impl OpenDialog {
         Self::at(Kind::Image, if pictures.is_dir() { pictures } else { home() })
     }
 
+    /// Chooses an `.osz` file, starting in the folder for downloads.
+    pub fn package() -> Self {
+        let downloads = home().join("Downloads");
+        Self::at(Kind::Package, if downloads.is_dir() { downloads } else { home() })
+    }
+
     fn at(kind: Kind, folder: PathBuf) -> Self {
         let mut dialog = Self {
             kind,
@@ -168,12 +178,18 @@ impl OpenDialog {
                 Kind::Beatmap => path.extension().is_some_and(|e| e == "osu"),
                 Kind::Song => is_song(&path),
                 Kind::Image => is_image(&path),
+                Kind::Package => is_package(&path),
             };
             if !name.starts_with('.') && (is_folder || fits) {
                 self.entries.push(Entry { name, path, is_folder });
             }
         }
         self.entries.sort_by_key(|e| (!e.is_folder, e.name.to_lowercase()));
+        if self.kind == Kind::Package {
+            // The last download is most likely the one.
+            let modified = |e: &Entry| std::fs::metadata(&e.path).and_then(|m| m.modified()).ok();
+            self.entries.sort_by_cached_key(|e| (e.is_folder, (!e.is_folder).then(|| Reverse(modified(e)))));
+        }
     }
 
     /// Returns the chosen file, if one was clicked.
@@ -185,6 +201,7 @@ impl OpenDialog {
             Kind::Beatmap => "Open beatmap",
             Kind::Song => "Choose the song for a new beatmap",
             Kind::Image => "Choose a background image",
+            Kind::Package => "Import a beatmap",
         });
         ui.horizontal(|ui| {
             if ui.button("Up").clicked() {
@@ -231,6 +248,7 @@ impl OpenDialog {
                 Kind::Beatmap => "No folders or .osu files here.",
                 Kind::Song => "No folders or songs (.mp3, .ogg, .wav) here.",
                 Kind::Image => "No folders or images (.jpg, .png) here.",
+                Kind::Package => "No folders or .osz files here.",
             });
         }
         let last = shown.len().saturating_sub(1);
@@ -247,7 +265,11 @@ impl OpenDialog {
             self.section = Section::List;
         }
         let (marked, reveal) = (self.marked, std::mem::take(&mut self.reveal));
-        let height = (ui.ctx().content_rect().height() * 0.6).max(120.0).min(ui.available_height());
+        // Not limited by the available height: that is what the last dialog needed, which can
+        // have been a small one.
+        const MARGIN: f32 = 60.0;
+        let (screen, above) = (ui.ctx().content_rect().height(), ui.cursor().top() - ui.max_rect().top());
+        let height = (screen * 0.6).min(screen - above - MARGIN).max(120.0);
         // As high as the buttons are. Otherwise the list scrolls to the wrong place.
         let text = ui.text_style_height(&egui::TextStyle::Button);
         let row = (text + 2.0 * ui.spacing().button_padding.y).max(ui.spacing().interact_size.y).ceil();
@@ -259,34 +281,39 @@ impl OpenDialog {
         let all =
             egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false };
         ui.memory_mut(|m| m.set_focus_lock_filter(list_id, all));
-        let list = egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show_rows(
-            ui,
-            row,
-            shown.len(),
-            |ui, rows| {
-                if reveal {
-                    // It may be outside the rows that are drawn.
-                    let step = row + ui.spacing().item_spacing.y;
-                    let top = ui.max_rect().top() + (marked as f32 - rows.start as f32) * step;
-                    let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + row);
-                    // At once, to keep up with a key that is held.
-                    ui.scroll_to_rect_animation(place, None, egui::style::ScrollAnimation::none());
-                }
-                for (i, entry) in shown[rows.clone()].iter().enumerate() {
-                    let label = if entry.is_folder { format!("{}/", entry.name) } else { entry.name.clone() };
-                    let button = egui::Button::selectable(rows.start + i == marked, label);
-                    if ui.add(button.truncate().min_size(egui::vec2(0.0, row))).clicked() {
-                        let target = Some(entry.path.clone());
-                        if entry.is_folder {
-                            enter = target
-                        } else {
-                            chosen = target
+        let list = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show_rows(
+                    ui,
+                    row,
+                    shown.len(),
+                    |ui, rows| {
+                        if reveal {
+                            // It may be outside the rows that are drawn.
+                            let step = row + ui.spacing().item_spacing.y;
+                            let top = ui.max_rect().top() + (marked as f32 - rows.start as f32) * step;
+                            let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + row);
+                            // At once, to keep up with a key that is held.
+                            ui.scroll_to_rect_animation(place, None, egui::style::ScrollAnimation::none());
                         }
-                        self.section = Section::List;
-                    }
-                }
-            },
-        );
+                        for (i, entry) in shown[rows.clone()].iter().enumerate() {
+                            let label =
+                                if entry.is_folder { format!("{}/", entry.name) } else { entry.name.clone() };
+                            let button = egui::Button::selectable(rows.start + i == marked, label);
+                            if ui.add(button.truncate().min_size(egui::vec2(0.0, row))).clicked() {
+                                let target = Some(entry.path.clone());
+                                if entry.is_folder {
+                                    enter = target
+                                } else {
+                                    chosen = target
+                                }
+                                self.section = Section::List;
+                            }
+                        }
+                    },
+                )
+            })
+            .inner;
         if self.section == Section::List {
             let stroke = ui.visuals().selection.stroke;
             ui.painter().rect_stroke(list.inner_rect.expand(2.0), 4.0, stroke, egui::StrokeKind::Outside);

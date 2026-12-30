@@ -10,6 +10,8 @@ use osu_core::editor::{BPM_RANGE, PointChange, VELOCITY_RANGE, VOLUME_RANGE};
 
 const FONT: f32 = 12.5;
 const HEIGHT: f32 = 20.0;
+/// Numbers of custom sample sets, as in the timing window.
+const CUSTOM_SETS: std::ops::RangeInclusive<i32> = 0..=9999;
 const KIAI: Color32 = Color32::from_rgb(0xff, 0xd2, 0x3c);
 
 /// A value of the timing lines.
@@ -49,20 +51,25 @@ impl Value {
         !matches!(self, Self::Bpm | Self::Meter)
     }
 
-    fn parse(self, text: &str) -> Result<PointChange, String> {
-        Ok(match self {
+    fn parse(self, text: &str) -> Result<Vec<PointChange>, String> {
+        Ok(vec![match self {
             Self::Velocity => PointChange::Velocity(entry::number(text, "x", VELOCITY_RANGE)?),
             Self::Bpm => PointChange::Bpm(entry::number(text, "BPM", BPM_RANGE)?),
             Self::Meter => PointChange::Meter(entry::whole(text, "/4", 1..=99)?),
             Self::Volume => PointChange::Volume(entry::whole(text, "%", VOLUME_RANGE)?),
-            Self::SampleSet => PointChange::SampleSet(match text {
-                "Normal" => SampleSet::Normal,
-                "Soft" => SampleSet::Soft,
-                "Drum" => SampleSet::Drum,
-                _ => return Err("Choose a sample set.".into()),
-            }),
+            Self::SampleSet => {
+                let (set, number) = text.split_once(' ').unwrap_or((text, "0"));
+                let set = match set {
+                    "Normal" => SampleSet::Normal,
+                    "Soft" => SampleSet::Soft,
+                    "Drum" => SampleSet::Drum,
+                    _ => return Err("Choose a sample set.".into()),
+                };
+                let number = entry::whole(number, "", CUSTOM_SETS)?;
+                return Ok(vec![PointChange::SampleSet(set), PointChange::SampleIndex(number)]);
+            }
             Self::Kiai => PointChange::Kiai(text == "On"),
-        })
+        }])
     }
 
     /// Any change of this value, to find the line that decides it.
@@ -77,7 +84,7 @@ impl Value {
         }
     }
 
-    /// What is in effect at a time.
+    /// What is in effect at a time. A sample set is followed by its number.
     fn at(self, editor: &Editor, time: f64) -> String {
         let points = &editor.map().timing_points;
         let line = editor.line_for(self.kind(), time);
@@ -91,12 +98,12 @@ impl Value {
             Self::Meter => line.map_or(4, |p| p.meter).to_string(),
             Self::SampleSet => {
                 let set = line.and_then(|p| SampleSet::from_number(p.sample_set));
-                match set.unwrap_or(editor.default_sample_set()) {
+                let name = match set.unwrap_or(editor.default_sample_set()) {
                     SampleSet::Normal => "Normal",
                     SampleSet::Soft => "Soft",
                     SampleSet::Drum => "Drum",
-                }
-                .into()
+                };
+                format!("{name} {}", line.map_or(0, |p| p.sample_index))
             }
             Self::Volume => line.map_or(100, |p| p.volume).to_string(),
             Self::Kiai => if line.is_some_and(|p| p.is_kiai()) { "On" } else { "Off" }.into(),
@@ -138,6 +145,9 @@ impl App {
 
     /// Beat snap, grid and distance spacing. Returns where they end.
     fn attributes(&mut self, ui: &mut egui::Ui, area: Rect) -> f32 {
+        let keys = &self.settings.keys;
+        let divisor_hint = keys.hint_all("Beat snap divisor", &[4, 6, 8].map(Action::SetDivisor));
+        let grid_hint = keys.hint("Grid size in osu! pixels", &Action::CycleGrid);
         let Some(editor) = &mut self.tab.editor else { return area.left() };
         let layout = Layout::left_to_right(Align::Center);
         let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(layout), |ui| {
@@ -148,11 +158,9 @@ impl App {
                 step => editor.step_divisor(step),
             }
             let text = format!("1/{}", editor.divisor);
-            if let Some(divisor) =
-                list(ui, id, &text, 34.0, "Beat snap divisor (Shift+1–9)", &DIVISORS, |d| {
-                    (format!("1/{d}"), *d == editor.divisor)
-                })
-            {
+            if let Some(divisor) = list(ui, id, &text, 34.0, &divisor_hint, &DIVISORS, |d| {
+                (format!("1/{d}"), *d == editor.divisor)
+            }) {
                 editor.divisor = divisor;
             }
             match entry::step_button(ui, id, true, "Finer beat snap (Ctrl+wheel)") {
@@ -166,7 +174,7 @@ impl App {
             icon(ui, Icon::Grid, layout::TEXT);
             let mut step = entry::step_button(ui, id, false, "Finer grid");
             let text = editor.grid_size.to_string();
-            let hint = "Grid size in osu! pixels (G, Ctrl+1–4)";
+            let hint = &grid_hint;
             let chosen =
                 list(ui, id, &text, 26.0, hint, &GRID_SIZES, |g| (g.to_string(), *g == editor.grid_size));
             step += entry::step_button(ui, id, true, "Coarser grid");
@@ -204,11 +212,13 @@ impl App {
         let two = |v: Value| v.at(editor, time).parse::<f64>().map_or("–".into(), |n| format!("{n:.2}"));
         let bpm = Value::Bpm.at(editor, time).parse::<f64>();
         let bpm = bpm.map_or("–".into(), |n| ((n * 100.0).round() / 100.0).to_string());
+        let sounds = Value::SampleSet.at(editor, time);
+        let sounds = sounds.strip_suffix(" 0").unwrap_or(&sounds).to_string();
         // From right to left. The widths are constant, so that nothing moves during playback.
         let values = [
             (Value::Kiai, Some(Icon::Star), String::new(), 24.0),
             (Value::Volume, Some(Icon::Volume), format!("{}%", Value::Volume.at(editor, time)), 56.0),
-            (Value::SampleSet, Some(Icon::Audio), Value::SampleSet.at(editor, time), 64.0),
+            (Value::SampleSet, Some(Icon::Audio), sounds, 78.0),
             (Value::Meter, None, format!("{}/4", Value::Meter.at(editor, time)), 34.0),
             (Value::Bpm, None, format!("{bpm} BPM"), 82.0),
             (Value::Velocity, None, format!("SV {}x", two(Value::Velocity)), 68.0),
@@ -260,6 +270,7 @@ impl App {
             }
             return Chosen::Nothing;
         }
+        let window_key = self.settings.keys.text(&Action::TimingWindow);
         let Some(editor) = &self.tab.editor else { return Chosen::Nothing };
         let new_state = |time: i32| {
             let text = value.at(editor, f64::from(time));
@@ -281,7 +292,7 @@ impl App {
             }
         }
         let shown = popup.show(|ui| {
-            let chosen = show_quick(ui, quick, editor);
+            let chosen = show_quick(ui, quick, editor, &window_key);
             if chosen != Chosen::Nothing {
                 ui.close();
             }
@@ -296,9 +307,12 @@ impl App {
             self.message = "Apply or close the changes in the timing window first.".into();
             return;
         }
-        let change = if quick.text == quick.before { None } else { quick.value.parse(&quick.text).ok() };
+        // Only what is new, so that a line can go on using the map's sample set.
+        let before = quick.value.parse(&quick.before).unwrap_or_default();
+        let mut changes = quick.value.parse(&quick.text).unwrap_or_default();
+        changes.retain(|c| quick.text != quick.before && !before.contains(c));
         let time = f64::from(quick.time);
-        let result = editor.change_line(quick.value.kind(), change, time, new);
+        let result = editor.change_line(quick.value.kind(), &changes, time, new);
         self.message = match result {
             Err(e) => e.into(),
             Ok(()) if new => format!("Added a green line at {}.", timestamp(time)),
@@ -407,8 +421,38 @@ fn list<T: Copy>(
     shown?.inner
 }
 
+/// The number of the custom sample set.
+fn show_number(ui: &mut egui::Ui, number: &mut String) {
+    let row = ui.horizontal(|ui| {
+        ui.label("Custom set");
+        let id = Id::unique("custom set");
+        let mut step = entry::step_button(ui, id, false, "1");
+        let edit = egui::TextEdit::singleline(number).id(id).desired_width(40.0);
+        let field = ui.add(edit.align(egui::Align2::CENTER_CENTER));
+        let current = entry::whole(number, "", CUSTOM_SETS);
+        if current.is_err() {
+            entry::mark_wrong(ui, &field);
+        }
+        step += entry::step_button(ui, id, true, "1");
+        if let Ok(n) = current
+            && step != 0
+        {
+            *number = (n + step).clamp(*CUSTOM_SETS.start(), *CUSTOM_SETS.end()).to_string();
+        }
+        let meaning = match number.trim() {
+            "0" => "osu! default",
+            "1" => "the map's files",
+            _ => "with this number",
+        };
+        ui.label(RichText::new(meaning).weak());
+    });
+    row.response.on_hover_text(
+        "Which hitsound files are used:\n0: the default ones, not the map's\n1: those like soft-hitclap.wav\n2 and up: those like soft-hitclap2.wav",
+    );
+}
+
 /// The content of a popup.
-fn show_quick(ui: &mut egui::Ui, quick: &mut Quick, editor: &Editor) -> Chosen {
+fn show_quick(ui: &mut egui::Ui, quick: &mut Quick, editor: &Editor, window_key: &str) -> Chosen {
     ui.set_width(250.0);
     let (value, time) = (quick.value, f64::from(quick.time));
     let line = editor.line_for(value.kind(), time);
@@ -465,13 +509,20 @@ fn show_quick(ui: &mut egui::Ui, quick: &mut Quick, editor: &Editor) -> Chosen {
             }
         });
     } else {
+        let (chosen, number) = quick.text.split_once(' ').unwrap_or((&quick.text, ""));
+        let (mut chosen, mut number) = (chosen.to_string(), number.to_string());
         ui.horizontal(|ui| {
             for choice in choices {
-                if ui.selectable_label(quick.text == *choice, *choice).clicked() {
-                    quick.text = (*choice).into();
+                if ui.selectable_label(chosen == *choice, *choice).clicked() {
+                    chosen = (*choice).into();
                 }
             }
         });
+        if value == Value::SampleSet {
+            show_number(ui, &mut number);
+            chosen = format!("{chosen} {}", number.trim());
+        }
+        quick.text = chosen;
     }
     let error = value.parse(&quick.text).err().filter(|_| quick.text != quick.before);
     // Always there, so that the buttons do not move.
@@ -498,7 +549,7 @@ fn show_quick(ui: &mut egui::Ui, quick: &mut Quick, editor: &Editor) -> Chosen {
             }
         }
         let all = egui::Button::new(RichText::new("All timing lines…").weak()).frame(false);
-        if ui.add(all.shortcut_text("F6")).clicked() {
+        if ui.add(all.shortcut_text(window_key)).clicked() {
             chosen = Chosen::Window;
         }
     });

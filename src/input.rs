@@ -1,7 +1,9 @@
-//! Default osu!stable editor shortcuts. See `docs/KEYBINDINGS.md`.
+//! What can be done in the editor, and how keys and the wheel lead to it. The keys are in
+//! [`crate::keymap`].
 
+use crate::keymap::{Keymap, Shortcut};
 use crate::ui::{generate_window, transform_window};
-use egui::{Event, Key, Modifiers, MouseWheelUnit};
+use egui::{Event, Key, MouseWheelUnit};
 use osu_core::editor::{Addition, Origin, Part, SampleSet, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +17,10 @@ pub enum Tool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Open,
+    /// Asks for an `.osz` file to unpack.
+    Import,
+    /// Shows or hides the editor settings.
+    Settings,
     /// Puts the text cursor into the explorer's filter.
     SearchSongs,
     /// Asks for a song.
@@ -106,123 +112,6 @@ pub fn quarter_turn(degrees: f64) -> Action {
     Action::Transform(Transform::Rotate { degrees, origin: Origin::Playfield })
 }
 
-fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
-    use Action::*;
-    let digit = match key {
-        Key::Num1 => 1,
-        Key::Num2 => 2,
-        Key::Num3 => 3,
-        Key::Num4 => 4,
-        Key::Num5 => 5,
-        Key::Num6 => 6,
-        Key::Num7 => 7,
-        Key::Num8 => 8,
-        Key::Num9 => 9,
-        _ => 0,
-    };
-    let sample_set = match key {
-        Key::Q => Some(None),
-        Key::W => Some(Some(self::SampleSet::Normal)),
-        Key::E => Some(Some(self::SampleSet::Soft)),
-        Key::R => Some(Some(self::SampleSet::Drum)),
-        _ => None,
-    };
-    let Modifiers { ctrl, shift, alt, .. } = modifiers;
-    match (ctrl, shift, alt, sample_set) {
-        (false, true, false, Some(set)) => return Some(SampleSet(Part::Normal, set)),
-        // Closes the tab, as in most programs. In stable it is this sample set.
-        (true, false, false, _) if key == Key::W => return Some(CloseTab),
-        (true, true, false, _) if key == Key::W => {
-            return Some(SampleSet(Part::Additions, Some(self::SampleSet::Normal)));
-        }
-        (true, false, false, Some(set)) => return Some(SampleSet(Part::Additions, set)),
-        _ => {}
-    }
-    Some(match (ctrl, shift, alt) {
-        (false, false, false) => match (key, digit) {
-            (_, 1) => Tool(self::Tool::Select),
-            (_, 2) => Tool(self::Tool::Circle),
-            (_, 3) => Tool(self::Tool::Slider),
-            (_, 4) => Tool(self::Tool::Spinner),
-            (Key::Q, _) => NewCombo,
-            (Key::W, _) => Addition(self::Addition::Whistle),
-            (Key::E, _) => Addition(self::Addition::Finish),
-            (Key::R, _) => Addition(self::Addition::Clap),
-            (Key::T, _) => GridSnap,
-            (Key::Y, _) => DistanceSnap,
-            (Key::G, _) => CycleGrid,
-            (Key::L, _) => LockNotes,
-            (Key::J, _) => NudgeTime(-1),
-            (Key::K, _) => NudgeTime(1),
-            (Key::Space | Key::C, _) => TogglePlay,
-            (Key::X, _) => PlayFromStart,
-            (Key::Z, _) => JumpToStart,
-            (Key::V, _) => JumpToEnd,
-            (Key::ArrowLeft, _) => SeekTicks(-1),
-            (Key::ArrowRight, _) => SeekTicks(1),
-            (Key::ArrowUp, _) => SeekTimingPoint(1),
-            (Key::ArrowDown, _) => SeekTimingPoint(-1),
-            (Key::F4, _) => SetupWindow,
-            (Key::F6, _) => TimingWindow,
-            (Key::Delete, _) => Delete,
-            (Key::Escape, _) => Cancel,
-            _ => return None,
-        },
-        (false, true, false) => match key {
-            Key::ArrowLeft => SeekTicks(-FAST),
-            Key::ArrowRight => SeekTicks(FAST),
-            _ if digit > 0 => SetDivisor(digit),
-            _ => return None,
-        },
-        (true, false, false) => match key {
-            Key::Tab => SwitchTab(1),
-            Key::F4 => CloseTab,
-            Key::O => Open,
-            Key::F | Key::K => SearchSongs,
-            Key::S => Save,
-            Key::Z => Undo,
-            Key::Y => Redo,
-            Key::A => SelectAll,
-            Key::D => Clone,
-            Key::G => Reverse,
-            Key::H => Transform(self::Transform::FlipHorizontally),
-            Key::J => Transform(self::Transform::FlipVertically),
-            Key::Period => quarter_turn(90.0),
-            Key::Comma => quarter_turn(-90.0),
-            Key::P => AddTimingPoint(true),
-            Key::I => DeleteTimingPoint,
-            Key::B => AddBookmark,
-            Key::ArrowLeft => NudgeOrBookmark(-1, 0),
-            Key::ArrowRight => NudgeOrBookmark(1, 0),
-            Key::ArrowUp => NudgeOrBookmark(0, -1),
-            Key::ArrowDown => NudgeOrBookmark(0, 1),
-            _ if (1..=4).contains(&digit) => SetGrid(osu_core::editor::GRID_SIZES[digit as usize - 1]),
-            _ => return None,
-        },
-        (false, false, true) => match key {
-            Key::ArrowUp => ChangeVolume(5),
-            Key::ArrowDown => ChangeVolume(-5),
-            _ => return None,
-        },
-        (true, true, false) => match key {
-            Key::Tab => SwitchTab(-1),
-            Key::E => Explorer,
-            Key::A => AiMod,
-            Key::H => History,
-            Key::P => AddTimingPoint(false),
-            Key::B => RemoveBookmark,
-            Key::D => Generate(generate_window::Kind::Polygon),
-            Key::F => Generate(generate_window::Kind::Stream),
-            Key::R => TransformBy(transform_window::Kind::Rotate),
-            Key::S => TransformBy(transform_window::Kind::Scale),
-            Key::ArrowUp => ChangeSpeed(5),
-            Key::ArrowDown => ChangeSpeed(-5),
-            _ => return None,
-        },
-        _ => return None,
-    })
-}
-
 /// Turns key presses into actions.
 #[derive(Default)]
 pub struct Keys {
@@ -234,9 +123,12 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// Shortcuts pressed since the last frame. Call every frame, even if unused.
-    pub fn actions(&mut self, ctx: &egui::Context) -> Vec<Action> {
-        ctx.input(|input| input.events.iter().filter_map(|event| self.action(event)).collect())
+    /// Shortcuts pressed since the last frame. Call every frame, even if unused. While a text
+    /// is typed, only a few of them count.
+    pub fn actions(&mut self, ctx: &egui::Context, keymap: &Keymap, is_typing: bool) -> Vec<Action> {
+        ctx.input(|input| {
+            input.events.iter().filter_map(|event| self.action(event, keymap, is_typing)).collect()
+        })
     }
 
     /// Asks for the system clipboard. The text arrives as an action in a later frame.
@@ -245,8 +137,8 @@ impl Keys {
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
     }
 
-    fn action(&mut self, event: &Event) -> Option<Action> {
-        match event {
+    fn action(&mut self, event: &Event, keymap: &Keymap, is_typing: bool) -> Option<Action> {
+        let action = match event {
             Event::Copy => Some(Action::Copy),
             Event::Cut => Some(Action::Cut),
             Event::Paste(text) => self.paste(text),
@@ -256,12 +148,20 @@ impl Keys {
                 self.pasting = false;
                 None
             }
-            // The physical key is used for digits, because Shift+1 is "!" on many layouts.
-            Event::Key { key, physical_key, pressed: true, modifiers, repeat } => action(*modifiers, *key)
-                .or_else(|| physical_key.and_then(|k| action(*modifiers, k).filter(is_digit_action)))
-                .filter(|action| !*repeat || may_repeat(action)),
+            Event::Key { key: Key::Escape, pressed: true, .. } => Some(Action::Cancel),
+            Event::Key { key, physical_key, pressed: true, modifiers, repeat } => {
+                // The physical key is used for digits, because Shift+1 is "!" on many layouts.
+                let digit = physical_key.filter(|k| is_digit(*k));
+                let mut keys = std::iter::once(*key).chain(digit).map(|k| Shortcut::new(*modifiers, k));
+                let (shortcut, action) = keys.find_map(|k| Some((k, keymap.action(k)?)))?;
+                if is_typing && shortcut.works_while_typing() && works_while_typing(&action) {
+                    return Some(action);
+                }
+                Some(action).filter(|action| !*repeat || may_repeat(action))
+            }
             _ => None,
-        }
+        };
+        action.filter(|_| !is_typing)
     }
 
     fn paste(&mut self, text: &str) -> Option<Action> {
@@ -278,6 +178,10 @@ fn may_repeat(action: &Action) -> bool {
         action,
         Clone
             | CloseTab
+            | Settings
+            | Explorer
+            | AiMod
+            | History
             | TogglePlay
             | NewCombo
             | Addition(_)
@@ -293,14 +197,18 @@ fn may_repeat(action: &Action) -> bool {
     )
 }
 
-fn is_digit_action(action: &Action) -> bool {
-    matches!(action, Action::SetDivisor(_) | Action::SetGrid(_) | Action::Tool(_))
+fn works_while_typing(action: &Action) -> bool {
+    matches!(action, Action::SwitchTab(_) | Action::SearchSongs)
 }
 
-/// How many ticks the wheel moves the song.
-pub fn wheel_ticks(steps: i32, fast: bool, is_playing: bool) -> i32 {
-    // The song keeps running forward, which would make going back feel slow.
-    let rewind = if is_playing && steps < 0 { 2 } else { 1 };
+pub fn is_digit(key: Key) -> bool {
+    key.name().len() == 1 && key.name().as_bytes()[0].is_ascii_digit()
+}
+
+/// How many ticks the wheel moves the song. Going back goes `rewind` times as far while the
+/// song plays, because it keeps running forward.
+pub fn wheel_ticks(steps: i32, fast: bool, is_playing: bool, rewind: i32) -> i32 {
+    let rewind = if is_playing && steps < 0 { rewind } else { 1 };
     steps * rewind * if fast { FAST } else { 1 }
 }
 
@@ -342,11 +250,40 @@ impl Wheel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Modifiers;
+    use osu_core::editor::{Addition, Part, SampleSet};
+
+    fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
+        Keymap::default().action(Shortcut::new(modifiers, key))
+    }
+
+    #[test]
+    fn digits_follow_the_keyboard_and_few_keys_work_while_typing() {
+        let press = |key, physical, modifiers| Event::Key {
+            key,
+            physical_key: Some(physical),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut keymap = Keymap::default();
+        let run = |keymap: &Keymap, event, typing| Keys::default().action(&event, keymap, typing);
+        let shifted = press(Key::Exclamationmark, Key::Num1, Modifiers::SHIFT);
+        assert_eq!(run(&keymap, shifted, false), Some(Action::SetDivisor(1)));
+        let search = press(Key::F, Key::F, Modifiers::CTRL);
+        assert_eq!(run(&keymap, search, true), Some(Action::SearchSongs));
+        assert_eq!(run(&keymap, press(Key::Z, Key::Z, Modifiers::CTRL), true), None);
+        // A letter stays a letter.
+        keymap.load("search_songs", "B");
+        let letter = press(Key::B, Key::B, Modifiers::NONE);
+        assert_eq!(run(&keymap, letter.clone(), true), None);
+        assert_eq!(run(&keymap, letter, false), Some(Action::SearchSongs));
+    }
 
     #[test]
     fn the_wheel_goes_back_further_during_playback() {
-        assert_eq!((wheel_ticks(-1, false, false), wheel_ticks(-1, false, true)), (-1, -2));
-        assert_eq!((wheel_ticks(1, false, true), wheel_ticks(-1, true, true)), (1, -8));
+        assert_eq!((wheel_ticks(-1, false, false, 2), wheel_ticks(-1, false, true, 2)), (-1, -2));
+        assert_eq!((wheel_ticks(1, false, true, 3), wheel_ticks(-1, true, true, 3)), (1, -12));
     }
 
     #[test]

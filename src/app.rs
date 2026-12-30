@@ -3,6 +3,7 @@
 use crate::aimod::AiMod;
 use crate::export;
 use crate::history;
+use crate::import::{self, Imported, is_package};
 use crate::input::{self, Action, Keys, Tool, Wheel, quarter_turn};
 use crate::layout::{self, Drawn};
 use crate::links;
@@ -141,6 +142,9 @@ enum Dialog {
 /// The effect of a button in a dialog, run once the dialog is no longer borrowed.
 type Apply = Box<dyn FnOnce(&mut App)>;
 
+/// Work in the background: gives its result, and its thread.
+type Job<T> = (mpsc::Receiver<T>, JoinHandle<()>);
+
 pub struct App {
     tabs: Tabs,
     /// The map of the active tab. It is kept here and not in `tabs`, so that its parts can be
@@ -188,7 +192,9 @@ pub struct App {
     /// Receives clicked timestamps. `None` in tests, or if it could not be started.
     links: Option<links::Listener>,
     /// Gives the result of an export that is running, and its thread.
-    export: Option<(mpsc::Receiver<String>, JoinHandle<()>)>,
+    export: Option<Job<String>>,
+    /// The same for an import.
+    import: Option<Job<Result<Imported, String>>>,
     settings: Settings,
     settings_window: SettingsWindow,
     /// Whether the front window should be closed at the end of this frame. Its fields can
@@ -270,6 +276,7 @@ impl App {
             skin: None,
             links: None,
             export: None,
+            import: None,
             settings: Settings::default(),
             settings_window: SettingsWindow::default(),
             closes_popup: false,
@@ -311,7 +318,10 @@ impl App {
                 self.open_file(&path, true, ctx);
                 if self.message.is_empty() {
                     self.message = match remembered {
-                        Ok(()) => "Created. Press F6 and add a red line to set the BPM.".into(),
+                        Ok(()) => {
+                            let hint = self.settings.keys.hint("the timing window", &Action::TimingWindow);
+                            format!("Created. Add a red line in {hint} to set the BPM.")
+                        }
                         Err(e) => e,
                     };
                 }
@@ -491,6 +501,56 @@ impl App {
         self.export = None;
     }
 
+    /// Unpacks a downloaded map into the songs folder in the background.
+    fn start_import(&mut self, package: &Path, ctx: &egui::Context) {
+        if self.import.is_some() {
+            self.message = "The last import is still running.".into();
+            return;
+        }
+        let Some(songs) = self.explorer.root().map(Path::to_path_buf).or_else(find_songs_folder) else {
+            self.message = "The songs folder was not found. Set OSU_SONGS_DIR and start again.".into();
+            return;
+        };
+        let (send, result) = mpsc::channel();
+        let (package, ctx) = (package.to_path_buf(), ctx.clone());
+        let thread = std::thread::spawn(move || {
+            // Nobody is left to tell if the window was closed.
+            let _ = send.send(import::import(&package, &songs));
+            ctx.request_repaint();
+        });
+        self.message = "Importing…".into();
+        self.import = Some((result, thread));
+    }
+
+    fn follow_import(&mut self, ctx: &egui::Context) {
+        let Some((result, _)) = &self.import else { return };
+        let result = match result.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Disconnected) => Err("Not imported.".into()),
+        };
+        self.import = None;
+        let imported = match result {
+            Ok(imported) => imported,
+            Err(e) => {
+                self.message = e;
+                return;
+            }
+        };
+        self.files_changed();
+        self.message.clear();
+        self.open_file(&imported.map, true, ctx);
+        if self.message.is_empty() {
+            let folder = imported.map.parent().and_then(Path::file_name).unwrap_or_default();
+            let folder = folder.to_string_lossy();
+            self.message = if imported.was_there {
+                format!("“{folder}” was in the songs folder already. Nothing in it was changed.")
+            } else {
+                format!("Imported “{folder}”.")
+            };
+        }
+    }
+
     fn set_background(&mut self, image: &Path) {
         self.dialog = Dialog::None;
         self.message = match &mut self.tab.editor {
@@ -543,6 +603,14 @@ impl App {
             Action::CloseTab => {
                 ctx.memory_mut(|m| m.stop_text_input());
                 self.tab_request = self.tabs.active().map(|t| TabRequest::Close(t.id));
+                return;
+            }
+            Action::Settings => {
+                self.settings_window.open = !self.settings_window.open;
+                return;
+            }
+            Action::Import => {
+                self.dialog = Dialog::Open(OpenDialog::package());
                 return;
             }
             Action::Explorer => return self.toggle_explorer(),
@@ -603,6 +671,8 @@ impl App {
         let Some(editor) = &mut self.tab.editor else { return };
         match action {
             Action::Open
+            | Action::Import
+            | Action::Settings
             | Action::SearchSongs
             | Action::NewMap
             | Action::Save
@@ -1063,7 +1133,22 @@ impl App {
             // A little around the square counts too, so that small ones can be hit.
             let reach = self.settings.node_size as f32 / 2.0 + 4.0;
             let anchor_at = |editor: &Editor, at| editor.pick_anchor(at, reach / view.scale);
-            let pressed_anchor = pressed.and_then(|at| anchor_at(editor, at));
+            let mut pressed_anchor = pressed.and_then(|at| anchor_at(editor, at));
+            // Points of a slider that is not selected can be dragged at once. Its head cannot,
+            // because that is where whole sliders are usually grabbed.
+            let mut is_new = false;
+            if let (Some(at), Some(id), None) = (pressed, self.tab.hovered, pressed_anchor)
+                && !modifiers.ctrl
+                && !modifiers.shift
+                && !self.locked
+                && !editor.selection().contains(&id)
+                && editor.has_point_at(id, at, reach / view.scale)
+            {
+                editor.select_only(id);
+                self.tab.range_start = Some(id);
+                is_new = true;
+                pressed_anchor = anchor_at(editor, at);
+            }
             if pressed.is_some() {
                 self.tab.anchor_presses =
                     if pressed_anchor.is_some() { self.tab.anchor_presses + 1 } else { 0 };
@@ -1076,6 +1161,8 @@ impl App {
             };
             if let Some(at) = pressed
                 && !modifiers.ctrl
+                // The first click selects the slider, the next one an edge.
+                && !is_new
                 && editor.active_slider().is_some_and(|(o, _)| on_slider(editor, o, at))
             {
                 let edges = editor.edges_at(at);
@@ -1234,6 +1321,12 @@ impl App {
             // The button that shows it was already drawn in this frame.
             ui.ctx().request_repaint();
         }
+        self.tab.hovered = match (hover, self.tab.drag) {
+            (Some(at), Drag::None) if self.tab.tool == Tool::Select => {
+                editor.hovered_slider(view.to_osu(at), self.tab.hovered)
+            }
+            _ => None,
+        };
         let drag = if let Drag::Move { delta, .. } = self.tab.drag { delta } else { (0, 0) };
         let painter = ui.painter_at(area);
         let file = self.tab.background_file.as_deref().filter(|_| self.settings.show_background);
@@ -1260,6 +1353,10 @@ impl App {
             slider_look,
             blur,
             node_size: self.settings.node_size as f32,
+            glass_brightness: self.settings.glass_brightness as f32 / 100.0,
+            follow_circle: self.settings.follow_circle,
+            follow_points: self.settings.follow_points,
+            hovered: self.tab.hovered,
         };
         scene.paint(&painter, &ghosts);
         if let (Drag::Box { from }, Some(to)) = (self.tab.drag, cursor) {
@@ -1463,7 +1560,7 @@ impl App {
         if modifiers.ctrl {
             editor.step_divisor(-steps);
         } else {
-            editor.seek_ticks(input::wheel_ticks(steps, modifiers.shift, is_playing));
+            editor.seek_ticks(input::wheel_ticks(steps, modifiers.shift, is_playing, self.settings.rewind));
         }
     }
 
@@ -1501,7 +1598,7 @@ impl App {
         let Some(editor) = self.tab.editor.as_mut().filter(|_| self.tab.timing.open) else { return };
         let revision = editor.revision();
         let corner = self.playfield_area.min + egui::vec2(8.0, 8.0);
-        match self.tab.timing.show(ctx, editor, corner) {
+        match self.tab.timing.show(ctx, editor, corner, &self.settings.keys) {
             Some(Request::Add { red }) => {
                 let result = self.tab.timing.add(editor, red);
                 self.report(result);
@@ -1619,6 +1716,10 @@ impl App {
                             app.open_file(&path, keep, &ctx);
                         }),
                         open_dialog::Kind::Song => Box::new(move |app| app.ask_for_names(&path)),
+                        open_dialog::Kind::Package => Box::new(move |app| {
+                            app.dialog = Dialog::None;
+                            app.start_import(&path, &ctx);
+                        }),
                         open_dialog::Kind::Image => Box::new(move |app| app.set_background(&path)),
                     });
                 }
@@ -1754,6 +1855,10 @@ impl eframe::App for App {
             // A failure has already been reported, or there is no window left to do so.
             let _ = thread.join();
         }
+        if let Some((_, thread)) = self.import.take() {
+            // Otherwise half of the map would be left behind.
+            let _ = thread.join();
+        }
         self.save_session();
     }
 }
@@ -1785,7 +1890,9 @@ impl App {
             self.request(Next::Quit, &ctx);
         }
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
-            if is_song(&path) {
+            if is_package(&path) {
+                self.start_import(&path, &ctx);
+            } else if is_song(&path) {
                 self.ask_for_names(&path);
             } else if is_image(&path) {
                 self.set_background(&path);
@@ -1799,13 +1906,13 @@ impl App {
         }
         self.follow_song(&ctx);
         self.follow_export();
+        self.follow_import(&ctx);
         self.follow_link(&ctx);
-        let actions = self.keys.actions(&ctx);
+        self.settings_window.take_keys(&ctx, &self.settings);
+        // Keys typed into a field are not shortcuts.
+        let actions = self.keys.actions(&ctx, &self.settings.keys, ctx.egui_wants_keyboard_input());
         if matches!(self.dialog, Dialog::None) {
-            // Keys typed into a field are not shortcuts.
-            let typing = ctx.egui_wants_keyboard_input();
-            let is_meant = |a: &Action| !typing || matches!(a, Action::SwitchTab(_) | Action::SearchSongs);
-            for action in actions.into_iter().filter(is_meant) {
+            for action in actions {
                 self.run(action, &ctx);
             }
             self.handle_wheel(&ctx);

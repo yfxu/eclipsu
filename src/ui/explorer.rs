@@ -134,6 +134,10 @@ impl Keys {
 }
 
 impl Explorer {
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
     pub fn new(root: Option<PathBuf>) -> Self {
         let mut explorer = Self { root, ..Self::default() };
         explorer.refresh();
@@ -342,7 +346,7 @@ impl Explorer {
         toggle
     }
 
-    pub fn show(&mut self, ui: &mut Ui, active: Option<&Path>) -> Option<Request> {
+    pub fn show(&mut self, ui: &mut Ui, active: Option<&Path>, hide_hint: &str) -> Option<Request> {
         self.reveal(active);
         let mut request = None;
         let (in_list, entered) = self.switch_focus(ui);
@@ -352,7 +356,7 @@ impl Explorer {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(4.0);
                 let hide = egui::Button::new(egui::RichText::new("‹").size(15.0)).frame(false);
-                if ui.add(hide).on_hover_text("Hide the explorer (Ctrl+Shift+E)").clicked() {
+                if ui.add(hide).on_hover_text(hide_hint).clicked() {
                     request = Some(Request::Hide);
                 }
             });

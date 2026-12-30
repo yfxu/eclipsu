@@ -2,7 +2,7 @@
 
 Source: the osu! wiki's [keyboard shortcut reference](https://osu.ppy.sh/wiki/en/Client/Keyboard_shortcuts)
 and [compose page](https://osu.ppy.sh/wiki/en/Client/Beatmap_editor/Compose), read on 2026-12-28.
-They are defined in `src/input.rs`.
+They are defined in `src/keymap.rs`. These are the defaults: **Editor settings → Keybinds** changes them.
 
 ## Implemented
 
@@ -10,6 +10,7 @@ They are defined in `src/input.rs`.
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
+| `Ctrl+Shift+O` | Open or close the editor settings |
 | `Ctrl+F` or `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
@@ -50,9 +51,17 @@ They are defined in `src/input.rs`.
 | `Alt+Up` / `Alt+Down` | Master volume by 5% |
 | `Z` / `V` | First / last object. Again: start / end of the song |
 | `Shift+1`–`9` | Beat snap divisor |
-| Wheel, with `Shift` | Seek one tick, four ticks. Twice as far backward while the song plays |
-| `Ctrl+wheel` / `Alt+wheel` on the timeline | Beat snap divisor / timeline zoom |
+| Wheel, with `Shift` | Seek one tick, four ticks. Further backward while the song plays, twice as far unless the editor settings say otherwise |
+| `Ctrl+wheel` / `Alt+wheel` on the timeline | Beat snap divisor / timeline zoom. Up shows a shorter time, with more room between objects |
 | Right click | Delete (select tool), toggle new combo (other tools), finish a slider or spinner |
+
+### Changing the keys
+
+In **Editor settings → Keybinds**, click a key and press the new one. `Esc` keeps the old one, and a right click removes
+it, so that a command can have no key at all. Each command can have two. Changes are staged until **Save keys**, which is
+not possible while two commands have the same key. **Reset all to default** is staged too.
+
+`Esc`, `Ctrl+X`, `Ctrl+C`, `Ctrl+V`, the mouse, the wheel and keys inside of windows and lists cannot be changed.
 
 ### Tabs and explorer
 
@@ -90,8 +99,8 @@ Editing a map in the preview tab keeps the tab.
 ### Distance snap
 
 While it is on, a new object goes to the distance from the end of the object before it that fits the time between
-them. A dragged object keeps that distance too. The distance wins over grid snap. Holding `Alt` turns the beat snap
-slider in the top right corner into one for the spacing, from 0.1x to 6x. With `Shift` it has two digits.
+them. A dragged object keeps that distance too. The distance wins over grid snap. The status bar shows the spacing, from
+0.1x to 6x, and changes it.
 
 The button turns red if the distance leads out of the playfield. Objects then stop at the edge, unless **Keep objects
 inside the playfield** is turned off in the editor settings.
@@ -112,7 +121,9 @@ On the playfield and the timeline alike. A range can start in one and end in the
 
 ### Editing a slider
 
-Select a single slider to see its control points.
+Point at a slider to see its control points, or select it to keep them. The points of a slider that is not selected can
+be dragged at once, except for the first one: dragging there moves the whole slider. In a selection of several objects,
+sliders show no points.
 
 | Mouse | Action |
 | :-- | :-- |
@@ -141,6 +152,7 @@ whole slider.
 | Click the beat snap or grid size | Choose one from a list |
 | Click the spacing | Type it. `Enter` takes it, `Esc` keeps the old one |
 | Click SV, BPM, meter, sample set, volume or the kiai star | Change it in a popup |
+| Custom set in the sample set's popup | Choose the hitsound files: 0 are the default ones, 1 the map's, and 2 and up those with that number |
 | `Enter` in the popup | Change the timing line that is in effect. Without a green line, SV gets a new one |
 | `Shift+Enter` in the popup | Save it as a new green line at the current time. Not for BPM and meter |
 

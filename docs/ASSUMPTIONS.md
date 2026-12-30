@@ -42,9 +42,11 @@ be looked at later. The ones most worth a look come first.
 
 - The status bar shows position, combo and other details of the selection as well, because V1 had them in the panel
   that is gone. Messages are in its middle.
-- Selected objects that are not visible at the current time are outlined, behind the visible ones. More than 100 outlines
-  get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be clicked, and
-  spinners are left out.
+- Up to 100 selected objects are fully shown at any time, in front of or behind the others as their times say. They can be
+  clicked and dragged, but visible objects in the same place come first. The editor settings can turn this off.
+- With more of them, or without that setting, those that are not visible are only outlined, behind the visible ones. More
+  than 100 outlines get fainter, so that a whole map shows where most objects are and not one yellow area. They cannot be
+  clicked. Spinners are left out of both.
 - Objects fade in from nothing and out to nothing. Before, they appeared and vanished at 15%.
 - The banner after saving is there for 1 second and then fades out in 0.4 seconds. If saving failed or something is
   worth knowing, it says so and stays for 4 seconds. Clicks go through it.
@@ -128,8 +130,12 @@ be looked at later. The ones most worth a look come first.
 - A grey slider ball no larger than a circle, such as osu!'s own, takes the combo colour and lies on a black disc, as a
   stable user described. A skin's own `sliderb-nd` replaces the disc. Larger grey ones are a glow and stay as they are,
   unless the skin asks for the combo colour.
-- The slider ball turns in the direction in which it moves, and its animation is as fast as in osu!(lazer). The follow
-  circle around it and `hitcircleselect` are not used.
+- The slider ball turns in the direction in which it moves, and its animation is as fast as in osu!(lazer). The image
+  `hitcircleselect` is not used.
+- Follow points and the follow circle are on at first and can be turned off. Their times and sizes are those of
+  osu!(lazer), except that the circle does not pulse at slider ticks and its image is not animated.
+- Slider bodies have a faint shadow up to the size of a full hit circle, 25% black at the border, as in osu!(lazer)'s copy
+  of stable's sliders.
 - Slider ticks are drawn only with a skin, because V1 had none.
 - A skin's combo colours are also used on the timeline. They are never written into the map.
 - Changed images are read after the skin is chosen again or the editor is restarted.

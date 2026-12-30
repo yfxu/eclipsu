@@ -103,7 +103,12 @@ pub struct Editor {
     pub snap_reach: f32,
     /// How long objects stay visible after they end, in milliseconds.
     pub fade_out: f64,
+    /// Whether selected objects are shown and can be used at any time.
+    pub show_selected: bool,
 }
+
+/// With more selected objects than this, `show_selected` does nothing. They would cover each other.
+const MOST_SHOWN: usize = 100;
 
 impl Editor {
     pub fn new(map: Beatmap, path: PathBuf) -> Self {
@@ -137,6 +142,7 @@ impl Editor {
             spacing_from_previous: false,
             snap_reach: SNAP_REACH,
             fade_out: FADE_OUT,
+            show_selected: false,
         };
         editor.derive(&[]);
         editor
@@ -266,20 +272,30 @@ impl Editor {
         Some(fade_in.min(fade_out).clamp(0.0, 1.0) as f32)
     }
 
-    /// The topmost visible object at a playfield position.
+    /// Like `opacity`, but selected objects can be shown at any time.
+    pub fn shown_opacity(&self, o: &HitObject, d: &Derived) -> Option<f32> {
+        let is_kept = self.show_selected
+            && !o.is_spinner()
+            && self.selection.len() <= MOST_SHOWN
+            && self.selection.contains(&o.id);
+        if is_kept { Some(1.0) } else { self.opacity(o, d) }
+    }
+
+    /// The topmost visible object at a playfield position. Those that are only shown because
+    /// they are selected come last, so that they do not get in the way.
     pub fn pick(&self, at: Vec2) -> Option<ObjectId> {
         let radius = self.difficulty.radius();
+        let is_at = |o: &HitObject, d: &Derived| {
+            let p = at - Vec2::new(d.stack_offset, d.stack_offset);
+            match &d.path {
+                Some(path) => path.distance_to(p) <= radius,
+                None => p.distance(Vec2::from(o.pos)) <= radius,
+            }
+        };
         // Earlier objects are drawn on top, so the first match is the topmost.
-        self.objects()
-            .filter(|(o, d)| self.opacity(o, d).is_some())
-            .find(|(o, d)| {
-                let p = at - Vec2::new(d.stack_offset, d.stack_offset);
-                match &d.path {
-                    Some(path) => path.distance_to(p) <= radius,
-                    None => p.distance(Vec2::from(o.pos)) <= radius,
-                }
-            })
-            .map(|(o, _)| o.id)
+        let visible = self.objects().find(|(o, d)| self.opacity(o, d).is_some() && is_at(o, d));
+        let any = || self.objects().find(|(o, d)| self.shown_opacity(o, d).is_some() && is_at(o, d));
+        visible.or_else(any).map(|(o, _)| o.id)
     }
 
     // --- Selection ---

@@ -23,11 +23,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 const VERTEX: &str = "#version 330 core
 layout(location = 0) in vec3 vertex; // x and y in osu! pixels, distance from the path (0-1)
 uniform vec4 transform; // scale, offset
-out float edge;
+out float edge; // 1 at the outside of the border; the shadow goes on to SHADOW
 void main() {
-    edge = vertex.z;
+    edge = vertex.z * (64.0 / 59.0);
     gl_Position = vec4(vertex.xy * transform.xy + transform.zw, vertex.z * 2.0 - 1.0, 1.0);
 }";
+
+/// As in stable, a body has a faint shadow around it, up to the size of a full hit circle.
+const SHADOW: f32 = 64.0 / 59.0;
 
 const FRAGMENT: &str = "#version 330 core
 in float edge;
@@ -43,7 +46,10 @@ void main() {
     vec3 middle = min(body * 1.125 + 0.25, 1.0);
     vec3 track = mix(middle, body / 1.1, min(edge / BORDER, 1.0));
     float a = alpha * mix(0.7, 1.0, in_border) * clamp((1.0 - edge) / soft, 0.0, 1.0);
-    result = vec4(mix(track, border, in_border) * a, a); // premultiplied, like egui
+    const float SHADOW = 64.0 / 59.0;
+    float shade = alpha * 0.25 * clamp((SHADOW - edge) / (SHADOW - 1.0), 0.0, 1.0);
+    // Premultiplied, like egui. The shadow is black, and below the body.
+    result = vec4(mix(track, border, in_border) * a, a + (edge > BORDER ? shade * (1.0 - a) : 0.0));
 }";
 
 /// The same shape as glass: opaque, but showing the blurred copy of what is behind it.
@@ -53,6 +59,7 @@ uniform vec3 body;
 uniform vec3 border;
 uniform float alpha;
 uniform sampler2D behind;
+uniform float brightness;
 uniform vec4 place; // where the copy is on the screen, and its size
 out vec4 result;
 void main() {
@@ -62,14 +69,16 @@ void main() {
     float across = min(edge / BORDER, 1.0);
     vec3 seen = texture(behind, (gl_FragCoord.xy - place.xy) / place.zw).rgb;
     // Frosted glass scatters some light, so it is never quite dark, and has a tint.
-    vec3 track = mix(seen * 1.1 + 0.05, body, mix(0.2, 0.34, across * across));
+    vec3 track = mix(min((seen * 1.1 + 0.05) * brightness, 1.0), body, mix(0.2, 0.34, across * across));
     // Light caught by the rim.
     track += 0.12 * smoothstep(0.8, 1.0, across);
     // A fine grain, which also hides steps between similar colours.
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     track += (grain - 0.5) * 0.02;
     float a = alpha * clamp((1.0 - edge) / soft, 0.0, 1.0);
-    result = vec4(mix(clamp(track, 0.0, 1.0), border, in_border) * a, a);
+    const float SHADOW = 64.0 / 59.0;
+    float shade = alpha * 0.25 * clamp((SHADOW - edge) / (SHADOW - 1.0), 0.0, 1.0);
+    result = vec4(mix(clamp(track, 0.0, 1.0), border, in_border) * a, a + shade * (1.0 - a));
 }";
 
 /// Triangles used to round each point of the path.
@@ -93,8 +102,9 @@ struct Uniforms {
     body: Option<glow::UniformLocation>,
     border: Option<glow::UniformLocation>,
     alpha: Option<glow::UniformLocation>,
-    /// Only of glass.
+    /// The last two are only of glass.
     place: Option<glow::UniformLocation>,
+    brightness: Option<glow::UniformLocation>,
 }
 
 struct Look {
@@ -113,6 +123,7 @@ impl Look {
             border: uniform("border"),
             alpha: uniform("alpha"),
             place: uniform("place"),
+            brightness: uniform("brightness"),
         };
         Ok(Self { program, uniforms })
     }
@@ -158,6 +169,8 @@ pub struct Body {
     /// Points per osu! pixel.
     pub scale: f32,
     pub glass: Option<Blur>,
+    /// How bright glass shows what is behind it. 1 is normal.
+    pub brightness: f32,
 }
 
 /// How a body of frosted glass shows what is behind it.
@@ -317,6 +330,7 @@ impl Inner {
                 gl.bind_texture(glow::TEXTURE_2D, Some(copy.texture));
                 let ([x, y], [width, height]) = (copy.origin, copy.size);
                 gl.uniform_4_f32(u.place.as_ref(), x, y, width, height);
+                gl.uniform_1_f32(u.brightness.as_ref(), body.brightness);
             }
             gl.uniform_4_f32(u.transform.as_ref(), scale[0], scale[1], offset[0], offset[1]);
             gl.uniform_3_f32_slice(u.body.as_ref(), &rgb(body.colour));
@@ -402,7 +416,7 @@ fn delete(gl: &glow::Context, mesh: &Mesh) {
 }
 
 fn upload(gl: &glow::Context, path: &Arc<SliderPath>, radius: f32) -> Result<Mesh, String> {
-    let vertices = triangles(&path.points, radius);
+    let vertices = triangles(&path.points, radius * SHADOW);
     let bytes: Vec<u8> = vertices.iter().flatten().flat_map(|v| v.to_ne_bytes()).collect();
     // SAFETY: the attribute layout matches `[f32; 3]` vertices, tightly packed.
     unsafe {
@@ -415,7 +429,7 @@ fn upload(gl: &glow::Context, path: &Arc<SliderPath>, radius: f32) -> Result<Mes
         gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
         gl.bind_buffer(glow::ARRAY_BUFFER, None);
         let vertices = vertices.len() as i32;
-        let bounds = bounds(&path.points, radius);
+        let bounds = bounds(&path.points, radius * SHADOW);
         Ok(Mesh { path: path.clone(), radius, array, buffer, vertices, bounds, last_used: 0 })
     }
 }

@@ -970,8 +970,7 @@ fn alt_and_the_wheel_change_the_spacing_over_the_playfield() {
     w.wheel(-1.0);
     assert_eq!(w.editor().spacing(), 1.09);
     w.modifiers = ALT;
-    w.text_position("Distance 1.09x");
-    assert_eq!(w.editor().spacing(), 1.09, "showing the slider does not round it");
+    text_in(&mut w, "status", "1.09x");
     assert_eq!((w.app.zoom, w.editor().divisor), (zoom, 4));
 }
 
@@ -1772,7 +1771,7 @@ fn the_window_follows_the_layout_file() {
             w.text_position(text);
         }
         let status = w.app.drawn.get("status").unwrap();
-        for text in ["1/4", "4", "1.00x", "SV 1.00x", "150 BPM", "4/4", "Soft", "60%"] {
+        for text in ["1/4", "4", "1.00x", "SV 1.00x", "150 BPM", "4/4", "Soft 1", "60%"] {
             assert!(w.text_positions(text).iter().any(|at| status.contains(*at)), "{text} at {size}");
         }
         let title = w.text_position(" -  []");
@@ -2186,6 +2185,7 @@ fn dragged_objects_snap_to_those_nearby() {
 #[test]
 fn selected_objects_are_outlined_at_any_time() {
     let mut w = Window::new();
+    w.editor().show_selected = false;
     w.editor().place_slider(Point::new(100, 300), &[Point::new(200, 300)], 2000, false);
     w.editor().time = 30_000.0;
     // Eight-sided rings: 16 corners each.
@@ -2483,13 +2483,17 @@ fn the_settings_are_in_sections() {
     let area = |w: &Window| w.ctx.memory(|m| m.area_rect(Popup::Settings.id())).unwrap();
     let before = area(&w);
     let sections = [
-        ("Behaviour", vec!["Keep objects inside the playfield", "Snap to objects within"]),
+        (
+            "Behaviour",
+            vec!["Keep objects inside the playfield", "Snap to objects within", "Rewind while playing"],
+        ),
         (
             "Appearance",
             vec!["Object fade out", "Show the background image", "Look from skin", "Skins folder"],
         ),
         ("Audio", vec!["Song offset", "Hitsounds from skin"]),
         ("Performance", vec!["Save power during playback"]),
+        ("Keybinds", vec!["Search by name or key", "Reset all to default", "Import .osz"]),
     ];
     assert_eq!(sections.each_ref().map(|s| s.0), Section::ALL.map(Section::name));
     for (name, _) in &sections {
@@ -2640,11 +2644,17 @@ fn the_status_bar_changes_timing_lines() {
     w.key(Modifiers::CTRL, Key::Z);
     assert_eq!(timing_lines(&mut w).len(), 2, "one step");
 
-    let set = text_in(&mut w, "status", "Soft");
+    let set = text_in(&mut w, "status", "Soft 1");
     click_at(&mut w, set);
     click_text(&mut w, "Drum");
+    let number = w.last_text_position("Custom set") + egui::vec2(85.0, 0.0);
+    click_at(&mut w, number);
+    type_text(&mut w, "12");
     click_text(&mut w, "Change this line");
-    assert_eq!(timing_lines(&mut w)[1], "1000,-80,4,3,1,60,0,0");
+    assert_eq!(timing_lines(&mut w)[1], "1000,-80,4,3,12,60,0,0");
+    text_in(&mut w, "status", "Drum 12");
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(timing_lines(&mut w)[1], "1000,-80,4,2,1,60,0,0", "one step for both");
 }
 
 #[test]
@@ -2659,4 +2669,175 @@ fn staged_timing_is_safe_from_the_status_bar() {
     w.frame(vec![]);
     assert_eq!(timing_lines(&mut w), before);
     assert!(w.app.message.starts_with("Apply or close"), "{}", w.app.message);
+}
+
+#[test]
+fn the_open_dialog_is_large_after_a_small_one() {
+    let dir = temporary("open-size");
+    for i in 0..60 {
+        std::fs::write(dir.join(format!("{i:02}.osu")), MAP).unwrap();
+    }
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.open_file(&dir.join("00.osu"), false, &ctx);
+    w.app.run(Action::NewDifficulty, &ctx);
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    w.key(NONE, Key::Escape);
+    w.key(Modifiers::CTRL, Key::O);
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    let (_, seen) = w.find_text("no such text");
+    let rows = seen.iter().filter(|t| t.ends_with(".osu") && t.len() == 6).count();
+    assert!(rows > 12, "{rows} rows");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Opens the page for the keys with a search, which leaves only a few commands.
+fn window_with_keys(search: &str) -> Window {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::O);
+    assert!(w.app.settings_window.open);
+    w.frame(vec![]);
+    click_text(&mut w, "Keybinds");
+    click_text(&mut w, "Search by name or key");
+    w.frame(vec![Event::Text(search.into())]);
+    w.frame(vec![]);
+    w
+}
+
+#[test]
+fn a_key_can_be_removed_and_reset() {
+    let mut w = window_with_keys("last object");
+    let place = w.last_text_position("V");
+    w.button(place, PointerButton::Secondary, true);
+    w.button(place, PointerButton::Secondary, false);
+    w.frame(vec![]);
+    assert!(w.has_text("These changes are not saved yet."));
+    let end = |w: &mut Window| {
+        w.editor().seek(1000.0);
+        w.key(NONE, Key::V);
+        w.editor().time != 1000.0
+    };
+    // Esc closes the window, but keeps what is staged. The search would get the key.
+    w.key(NONE, Key::Escape);
+    w.key(NONE, Key::Escape);
+    assert!(!w.app.settings_window.open);
+    assert!(end(&mut w), "nothing changes before it is saved");
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::O);
+    w.frame(vec![]);
+    click_text(&mut w, "Save keys");
+    assert!(!end(&mut w));
+
+    click_text(&mut w, "Reset all to default");
+    click_text(&mut w, "Save keys");
+    assert!(end(&mut w));
+}
+
+#[test]
+fn keys_with_a_conflict_cannot_be_saved() {
+    let mut w = window_with_keys("last object");
+    let start = w.app.settings.keys.clone();
+    let choose = |w: &mut Window, old: &str, modifiers, key| {
+        click_text(w, old);
+        assert!(w.has_text("Press keys…"));
+        w.key(modifiers, key);
+        w.frame(vec![]);
+    };
+    let objects = w.editor().map().objects.len();
+    w.key(Modifiers::CTRL, Key::A);
+    choose(&mut w, "V", NONE, Key::Delete);
+    assert_eq!(w.editor().map().objects.len(), objects, "a key that is chosen does nothing else");
+    assert!(w.has_text("Two commands have the same keys (red)."));
+    click_text(&mut w, "Save keys");
+    assert_eq!(w.app.settings.keys, start);
+    // Esc only ends the choice.
+    choose(&mut w, "Delete", NONE, Key::Escape);
+    assert!(w.app.settings_window.open && w.has_text("Delete"));
+    choose(&mut w, "Delete", Modifiers::SHIFT, Key::End);
+    click_text(&mut w, "Save keys");
+    assert_eq!(w.app.settings.keys.text(&Action::JumpToEnd), "Shift+End");
+    w.editor().seek(1000.0);
+    w.key(Modifiers::SHIFT, Key::End);
+    assert_ne!(w.editor().time, 1000.0);
+}
+
+#[test]
+fn a_package_is_imported_and_opened() {
+    let dir = temporary("import-window");
+    let songs = dir.join("Songs");
+    std::fs::create_dir_all(dir.join("source")).unwrap();
+    std::fs::create_dir_all(&songs).unwrap();
+    maps(&dir.join("source"), &["One", "Two"]);
+    crate::export::export(&dir.join("source"), &dir.join("7 A - B.osz")).unwrap();
+    let mut w = Window::new();
+    w.app.explorer = Explorer::new(Some(songs.clone()));
+    let ctx = w.ctx.clone();
+    let import = |w: &mut Window| {
+        w.app.start_import(&dir.join("7 A - B.osz"), &ctx);
+        for _ in 0..500 {
+            w.frame(vec![]);
+            if w.app.import.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("still importing");
+    };
+    import(&mut w);
+    // It has no song, which is more important than that it was imported.
+    assert!(w.app.message.contains("song cannot be played"), "{}", w.app.message);
+    let map = songs.join("7 A - B/One.osu");
+    assert_eq!(w.editor().path(), map);
+    std::fs::write(&map, "edited").unwrap();
+    import(&mut w);
+    assert!(w.app.message.contains("already"), "{}", w.app.message);
+    assert_eq!(std::fs::read_to_string(&map).unwrap(), "edited");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_slider_shows_its_points_under_the_mouse_and_they_can_be_dragged() {
+    let mut w = window_with_slider();
+    let id = w.editor().active_slider().unwrap().0.id;
+    w.key(NONE, Key::Escape);
+    w.editor().clear_selection();
+    let over = w.at(150, 300);
+    w.frame(vec![Event::PointerMoved(over)]);
+    assert_eq!(w.app.tab.hovered, Some(id));
+    let away = w.at(400, 50);
+    w.frame(vec![Event::PointerMoved(away)]);
+    assert_eq!(w.app.tab.hovered, None);
+    // The end is dragged without a click before. The head moves the whole slider.
+    w.drag_field((200, 300), (232, 300));
+    assert!(w.slider().contains("L|232:300"), "{}", w.slider());
+    assert_eq!(w.editor().selected_edges(), None);
+    w.editor().clear_selection();
+    w.drag_field((100, 300), (100, 340));
+    assert!(
+        w.lines().iter().any(|l| l.starts_with("100,340,") && l.contains("L|232:340")),
+        "{:?}",
+        w.lines()
+    );
+}
+
+#[test]
+fn selected_objects_can_be_used_at_any_time() {
+    let mut w = Window::new();
+    w.click(100, 100, LEFT);
+    assert_eq!(w.editor().selection().len(), 1);
+    w.time += 1.0;
+    w.editor().seek(9000.0);
+    w.drag_field((100, 100), (140, 100));
+    assert!(w.lines().iter().any(|l| l.starts_with("140,100,1000,")), "{:?}", w.lines());
+    // Without the setting there is nothing at this place.
+    w.app.settings.show_selected = false;
+    let ctx = w.ctx.clone();
+    let settings = &w.app.settings;
+    settings.apply(w.app.tab.editor.as_mut().unwrap());
+    ctx.request_repaint();
+    w.drag_field((140, 100), (180, 100));
+    assert!(w.lines().iter().any(|l| l.starts_with("140,100,1000,")));
 }

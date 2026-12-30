@@ -1,9 +1,10 @@
 //! The window for the settings of this editor, in sections. Changes apply at once.
 
+use super::keybinds::Keybinds;
 use crate::links;
 use crate::settings::{
-    BLUR_RANGE, BRIGHTNESS_RANGE, FADE_RANGE, MEASURED_OFFSET, NODE_RANGE, OFFSET_RANGE, REACH_RANGE,
-    Settings, SliderLook,
+    BLUR_RANGE, BRIGHTNESS_RANGE, FADE_RANGE, GLASS_RANGE, MEASURED_OFFSET, NODE_RANGE, OFFSET_RANGE,
+    REACH_RANGE, REWIND_RANGE, Settings, SliderLook,
 };
 use egui::{Ui, vec2};
 use osu_core::editor::FADE_OUT;
@@ -11,9 +12,9 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 const LIST: f32 = 104.0;
-const WIDTH: f32 = 380.0;
+const WIDTH: f32 = 420.0;
 /// Enough for the longest section, so that nothing has to scroll.
-const HEIGHT: f32 = 350.0;
+const HEIGHT: f32 = 430.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Section {
@@ -22,10 +23,12 @@ pub enum Section {
     Appearance,
     Audio,
     Performance,
+    Keybinds,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [Self::Behaviour, Self::Appearance, Self::Audio, Self::Performance];
+    pub const ALL: [Self; 5] =
+        [Self::Behaviour, Self::Appearance, Self::Audio, Self::Performance, Self::Keybinds];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -33,6 +36,7 @@ impl Section {
             Self::Appearance => "Appearance",
             Self::Audio => "Audio",
             Self::Performance => "Performance",
+            Self::Keybinds => "Keybinds",
         }
     }
 }
@@ -42,6 +46,7 @@ pub struct SettingsWindow {
     pub open: bool,
     /// Kept while the window is closed.
     pub section: Section,
+    keybinds: Keybinds,
     /// Whether clicked timestamps come here. Asked for when the window is opened.
     links_installed: Option<bool>,
 }
@@ -79,6 +84,15 @@ impl std::ops::BitOrAssign for Change {
 }
 
 impl SettingsWindow {
+    /// Takes the keys that are being chosen for a command. Call this before anything else
+    /// looks at the keys.
+    pub fn take_keys(&mut self, ctx: &egui::Context, settings: &Settings) {
+        if !self.open || self.section != Section::Keybinds {
+            self.keybinds.stop_waiting();
+        }
+        self.keybinds.take_keys(ctx, &settings.keys);
+    }
+
     /// Shows the window if it is open, and saves the settings after a change.
     pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings, corner: egui::Pos2) -> Shown {
         let mut result = Shown::default();
@@ -95,7 +109,12 @@ impl SettingsWindow {
                     egui::Layout::top_down_justified(egui::Align::Min),
                     |ui| {
                         for section in Section::ALL {
-                            let button = egui::Button::selectable(self.section == section, section.name());
+                            let is_staged = section == Section::Keybinds && self.keybinds.is_staged();
+                            let mut name = egui::RichText::new(section.name());
+                            if is_staged {
+                                name = name.color(super::STAGED);
+                            }
+                            let button = egui::Button::selectable(self.section == section, name);
                             if ui.add(button.min_size(vec2(LIST, 26.0))).clicked() {
                                 next = section;
                             }
@@ -105,6 +124,17 @@ impl SettingsWindow {
                 ui.separator();
                 ui.vertical(|ui| {
                     ui.set_width(WIDTH);
+                    if self.section == Section::Keybinds {
+                        // Has a list of its own that scrolls.
+                        if let Some(keys) = self.keybinds.show(ui, &settings.keys, HEIGHT) {
+                            settings.keys = keys;
+                            result.message =
+                                Some(settings.save_or_explain().err().unwrap_or("Saved the keys.".into()));
+                            // Texts with the old keys were already drawn.
+                            ctx.request_repaint();
+                        }
+                        return;
+                    }
                     // Only scrolls if the font is unusually large.
                     let area = egui::ScrollArea::vertical().id_salt(self.section).max_height(HEIGHT);
                     area.min_scrolled_height(HEIGHT).auto_shrink([false, false]).show(ui, |ui| {
@@ -138,6 +168,8 @@ impl SettingsWindow {
             Section::Appearance => appearance(ui, settings),
             Section::Audio => audio(ui, settings),
             Section::Performance => performance(ui, settings),
+            // Shown by `show`.
+            Section::Keybinds => Change::default(),
         };
         result.changed = change.changed;
         if change.finished
@@ -175,6 +207,16 @@ fn behaviour(ui: &mut Ui, s: &mut Settings) -> Change {
         "Matters where the slider velocity changes between two objects. Stable uses the velocity at the object \
          that is placed or dragged.",
     );
+    ui.separator();
+    change |= number_field(
+        ui,
+        ("Rewind while playing", "x"),
+        &mut s.rewind,
+        REWIND_RANGE,
+        0.05,
+        "How many times as far the wheel goes back while the song plays. The song keeps running forward, so 1x \
+         feels slow.",
+    );
     change
 }
 
@@ -210,11 +252,27 @@ fn appearance(ui: &mut Ui, s: &mut Settings) -> Change {
     let slider = egui::Slider::new(&mut s.slider_blur, BLUR_RANGE).suffix(" px");
     let blur = ui.add_enabled(s.slider_look != SliderLook::Solid, slider.text("Blur"));
     change |= Change::of(&blur, blur.changed());
+    let slider = egui::Slider::new(&mut s.glass_brightness, GLASS_RANGE).suffix("%");
+    let glass = ui.add_enabled(s.slider_look != SliderLook::Solid, slider.text("Glass brightness"));
+    change |= Change::of(&glass, glass.changed());
     note(
         ui,
         "Glass blurs the background image and the grid. With objects behind, it also shows other objects \
          under a slider, but needs more of the graphics chip.",
     );
+    ui.horizontal(|ui| {
+        let mut toggle = |value: &mut bool, name: &str, text: &str| {
+            change |= Change::at_once(ui.checkbox(value, name).on_hover_text(text).changed());
+        };
+        toggle(&mut s.follow_circle, "Follow circle", "The circle around the ball of an active slider");
+        toggle(&mut s.follow_points, "Follow points", "The dots that lead from one object to the next");
+    });
+    let selected = ui.checkbox(&mut s.show_selected, "Show selected objects at any time");
+    let selected = selected.on_hover_text(
+        "Up to 100 selected objects stay fully visible, also before they appear and after they end. Without this, or \
+         with more of them, only their outlines do.",
+    );
+    change |= Change::at_once(selected.changed());
     let slider = egui::Slider::new(&mut s.node_size, NODE_RANGE).suffix(" px");
     let node = ui.add(slider.text("Size of slider nodes"));
     change |= Change::of(&node, node.changed());

@@ -87,8 +87,7 @@ diff --git a/src/main.rs b/src/main.rs
 index 2bfbdef..539bc68 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -10,6 +10,7 @@ mod history;
- mod input;
+@@ -11,5 +11,6 @@ mod input;
  mod layout;
  mod links;
 +mod measure;

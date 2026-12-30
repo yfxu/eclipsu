@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 256 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 270 tests pass, clippy is clean, and the release build is current.
 
 **V2 is built** in the git branch `v2`, and `master` still has V1. The user has tried it, and the first
 round of findings is fixed.
@@ -18,7 +18,7 @@ round of findings is fixed.
 | 3 Timing and sliders | Slider editing, snapping, stacking, timing window (`F6`) | |
 | 4 Editing workflow | Undo, copy and paste, flip, rotate, scale, reverse, polygon circles, slider to stream | |
 | 5 Audio and hitsounds | Song and hitsound playback, volumes, hitsound editing | |
-| 6 Advanced | Song setup (`F4`), combo colours, new difficulty, background image, distance snap, bookmarks, map for a new song, breaks, preview point, `.osz` export, recovery after a crash | |
+| 6 Advanced | Song setup (`F4`), combo colours, new difficulty, background image, distance snap, bookmarks, map for a new song, breaks, preview point, `.osz` export and import, recovery after a crash | |
 | V2, see [V2.md](V2.md) | Tabs, explorer, denser layout, clickable timestamps, pasting by beats, AiMod, version history, other files as tabs, skins | HP and OD suggestions of AiMod |
 | 7 Compatibility and optimisation | Checks against real maps | See "Open points" |
 
@@ -30,7 +30,7 @@ round of findings is fixed.
 These were never part of V2:
 
 1. Commands to resnap all notes, move all notes in time, and recalculate slider lengths.
-2. Follow points, snaking sliders and hit animations.
+2. Snaking sliders and hit animations.
 3. `Ctrl+L` (revert to saved) and `Ctrl+N` (clear all notes).
 4. The points below.
 
@@ -59,13 +59,13 @@ These were never part of V2:
   undo step. Changes shown before they are applied are `Previews`. Staged timing is a `TimingDraft`.
 - `crates/audio/`: decoding, time stretching, mixing and playback.
 - `src/app.rs`: runs each `Action`, dialogs and views. `src/app/tabs.rs`: tabs, and what belongs to one map (`MapTab`).
-  `src/app/panels.rs`: the regions of the window. `src/input.rs`: shortcuts. `src/ui/`: windows, explorer and views of
+  `src/app/panels.rs`: the regions of the window. `src/keymap.rs`: shortcuts. `src/input.rs`: actions and the wheel. `src/ui/`: windows, explorer and views of
   other files. `src/rendering/`: playfield, timeline, slider bodies and skins.
 - `src/layout.rs`: sizes and colours. A test compares them with `docs/v2-layout.toml`, so change that file first.
 - `src/aimod.rs` and `src/history.rs`: the lower panel. The rules are in the core, in `editor/aimod.rs` and
   `editor/versions.rs`.
 - `src/links.rs`: clicked `osu://` links. `src/session.rs`: the tabs of the last start.
-- `src/recovery.rs`: copies of unsaved changes. `src/export.rs`: `.osz` packages.
+- `src/recovery.rs`: copies of unsaved changes. `src/export.rs` and `src/import.rs`: `.osz` packages.
 - `src/app/tests.rs`: drives the whole interface without a real window.
 
 ## Checking a change

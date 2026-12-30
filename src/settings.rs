@@ -1,6 +1,7 @@
 //! Settings of this editor that stable does not have. They are kept in
 //! `~/.config/osu-stable-editor/settings.conf`, one `name = value` per line.
 
+use crate::keymap::Keymap;
 use osu_core::editor::{FADE_OUT, SNAP_REACH};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,13 @@ pub const FADE_RANGE: RangeInclusive<i32> = 0..=5000;
 pub const REACH_RANGE: RangeInclusive<i32> = 0..=50;
 
 pub const BLUR_RANGE: RangeInclusive<i32> = 1..=20;
+/// How many times as far the wheel goes back while the song plays.
+pub const REWIND_RANGE: RangeInclusive<i32> = 1..=10;
+pub const GLASS_RANGE: RangeInclusive<i32> = 25..=200;
 pub const NODE_RANGE: RangeInclusive<i32> = 4..=20;
+
+/// Comes before the name of a command in the file.
+const KEY: &str = "key.";
 
 /// What the bodies of sliders look like.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,14 +58,25 @@ pub struct Settings {
     pub spacing_from_previous: bool,
     /// How close to another object one has to be to snap to it, in osu! pixels.
     pub snap_reach: i32,
+    /// How many times as far the wheel goes back while the song plays.
+    pub rewind: i32,
     pub show_background: bool,
     /// How bright the background image is, in percent.
     pub background_brightness: i32,
     pub slider_look: SliderLook,
     /// How strongly frosted glass blurs, in osu! pixels.
     pub slider_blur: i32,
+    /// How bright frosted glass shows what is behind it, in percent.
+    pub glass_brightness: i32,
     /// Width of a slider's control points, in points.
     pub node_size: i32,
+    /// Whether the circle around a moving slider ball is shown.
+    pub follow_circle: bool,
+    /// Whether the dots that lead from one object to the next are shown.
+    pub follow_points: bool,
+    /// Whether selected objects are fully shown at any time, and not only outlined.
+    pub show_selected: bool,
+    pub keys: Keymap,
     /// Whether playback shows only 30 frames per second.
     pub slow_playback: bool,
     /// Volumes in percent.
@@ -96,11 +114,17 @@ impl Default for Settings {
             clamp_to_playfield: true,
             spacing_from_previous: false,
             snap_reach: SNAP_REACH as i32,
+            rewind: 2,
             show_background: true,
             background_brightness: 40,
             slider_look: SliderLook::Solid,
             slider_blur: 6,
+            glass_brightness: 100,
             node_size: 8,
+            follow_circle: true,
+            follow_points: true,
+            show_selected: true,
+            keys: Keymap::default(),
             slow_playback: false,
             master: 100,
             music: 60,
@@ -132,6 +156,10 @@ impl Settings {
         let text = std::fs::read_to_string(file).unwrap_or_default();
         let mut settings = Self { file: Some(file.to_path_buf()), ..Self::default() };
         for (name, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            if let Some(id) = name.trim().strip_prefix(KEY) {
+                settings.keys.load(id, value);
+                continue;
+            }
             match name.trim() {
                 "creator" => settings.creator = value.trim().into(),
                 "hitsound_skin" => settings.hitsound_skin = value.trim().into(),
@@ -151,6 +179,7 @@ impl Settings {
                 "clamp_to_playfield" => settings.clamp_to_playfield = value != 0,
                 "spacing_from_previous" => settings.spacing_from_previous = value != 0,
                 "snap_reach" => settings.snap_reach = within(REACH_RANGE),
+                "rewind" => settings.rewind = within(REWIND_RANGE),
                 "show_background" => settings.show_background = value != 0,
                 "background_brightness" => settings.background_brightness = within(BRIGHTNESS_RANGE),
                 "slider_look" => {
@@ -158,7 +187,11 @@ impl Settings {
                     settings.slider_look = look.copied().unwrap_or_default();
                 }
                 "slider_blur" => settings.slider_blur = within(BLUR_RANGE),
+                "glass_brightness" => settings.glass_brightness = within(GLASS_RANGE),
                 "node_size" => settings.node_size = within(NODE_RANGE),
+                "follow_circle" => settings.follow_circle = value != 0,
+                "follow_points" => settings.follow_points = value != 0,
+                "show_selected" => settings.show_selected = value != 0,
                 "slow_playback" => settings.slow_playback = value != 0,
                 "explorer_open" => settings.explorer_open = value != 0,
                 "explorer_size" => settings.explorer_size = value,
@@ -180,18 +213,23 @@ impl Settings {
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        let text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nnode_size = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+        let mut text = format!(
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nsnap_reach = {}\nrewind = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nshow_selected = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
             i32::from(self.spacing_from_previous),
             self.snap_reach,
+            self.rewind,
             i32::from(self.show_background),
             self.background_brightness,
             self.slider_look as i32,
             self.slider_blur,
+            self.glass_brightness,
             self.node_size,
+            i32::from(self.follow_circle),
+            i32::from(self.follow_points),
+            i32::from(self.show_selected),
             i32::from(self.slow_playback),
             self.master,
             self.music,
@@ -208,6 +246,9 @@ impl Settings {
             i32::from(self.check_spacing),
             self.creator
         );
+        for (id, keys) in self.keys.changed() {
+            text += &format!("{KEY}{id} = {keys}\n");
+        }
         std::fs::write(file, text)
     }
 
@@ -221,6 +262,7 @@ impl Settings {
         editor.clamp_to_playfield = self.clamp_to_playfield;
         editor.spacing_from_previous = self.spacing_from_previous;
         editor.snap_reach = self.snap_reach as f32;
+        editor.show_selected = self.show_selected;
     }
 
     pub fn volume(&self) -> osu_audio::Volume {
@@ -300,12 +342,20 @@ mod tests {
         settings.slow_playback = true;
         (settings.slider_look, settings.slider_blur) = (SliderLook::DeepGlass, 11);
         settings.node_size = 13;
+        (settings.rewind, settings.glass_brightness) = (5, 140);
+        assert!(settings.follow_circle && settings.follow_points && settings.show_selected);
+        (settings.follow_circle, settings.follow_points, settings.show_selected) = (false, false, false);
+        settings.keys.load("jump_to_end", "");
+        settings.keys.load("undo", "Ctrl+Equals F9");
         (settings.explorer_open, settings.panel_size) = (false, 222);
         settings.hidden_checks = vec!["a".into(), "b_c".into()];
         settings.save().unwrap();
         let loaded = Settings::from_file(&file);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
-        assert_eq!(loaded.node_size, 13);
+        assert_eq!((loaded.node_size, loaded.rewind, loaded.glass_brightness), (13, 5, 140));
+        assert!(!loaded.follow_circle && !loaded.follow_points && !loaded.show_selected);
+        assert_eq!(loaded.keys, settings.keys);
+        assert_eq!(loaded.keys.changed().count(), 2);
         assert_eq!((settings.fade_out, loaded.fade_out), (0, 0));
         assert_eq!(loaded.snap_reach, 12);
         assert_eq!((loaded.show_background, loaded.background_brightness), (false, 70));

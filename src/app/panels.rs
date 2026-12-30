@@ -86,7 +86,10 @@ impl App {
         } else if let Some(file) = self.tabs.active_file() {
             file.show(ui, self.settings.volume());
         } else {
-            let hint = "Choose a map on the left, or press Ctrl+O";
+            let hint = match self.settings.keys.text(&Action::Open) {
+                key if key.is_empty() => "Choose a map on the left".into(),
+                key => format!("Choose a map on the left, or press {key}"),
+            };
             let font = egui::FontId::proportional(18.0);
             let centre = ui.max_rect().center();
             ui.painter().text(centre, egui::Align2::CENTER_CENTER, hint, font, Color32::GRAY);
@@ -110,7 +113,8 @@ impl App {
 
     fn explorer(&mut self, ui: &mut egui::Ui) {
         let active = self.tabs.active().map(|t| t.path.clone());
-        match self.explorer.show(ui, active.as_deref()) {
+        let hint = self.settings.keys.hint("Hide the explorer", &Action::Explorer);
+        match self.explorer.show(ui, active.as_deref(), &hint) {
             Some(explorer::Request::Open { path, keep }) => self.explorer_request = Some((path, keep, false)),
             Some(explorer::Request::OpenAsText(path)) => self.explorer_request = Some((path, false, true)),
             Some(explorer::Request::ShowFolder(path)) => self.show_folder(&path),
@@ -127,8 +131,8 @@ impl App {
     /// Shows the explorer if it is hidden, and lets the next keys go to its filter.
     pub(super) fn search_songs(&mut self, ctx: &egui::Context) {
         // A text field would use some of them. Ctrl+K deletes the rest of its line.
-        for key in [egui::Key::F, egui::Key::K] {
-            ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, key));
+        for shortcut in self.settings.keys.shortcuts(&Action::SearchSongs) {
+            shortcut.consume(ctx);
         }
         if !self.settings.explorer_open {
             self.toggle_explorer();
@@ -166,7 +170,10 @@ impl App {
                         ui.allocate_exact_size(egui::vec2(30.0, tabs.height()), Sense::click());
                     let colour = if response.hovered() { Color32::WHITE } else { layout::TEXT };
                     Icon::Lines.paint(ui.painter(), rect.center(), colour);
-                    if response.on_hover_text("Show the explorer (Ctrl+Shift+E)").clicked() {
+                    if response
+                        .on_hover_text(self.settings.keys.hint("Show the explorer", &Action::Explorer))
+                        .clicked()
+                    {
                         action = Some(Action::Explorer);
                     }
                 }
@@ -234,8 +241,10 @@ impl App {
         let mut paste = false;
         let mut zoom = 0;
         let mut menus_end = 0.0;
+        let keys = &self.settings.keys;
         egui::MenuBar::new().ui(ui, |ui| {
-            let mut item = |ui: &mut egui::Ui, text: &str, shortcut: &str, value: Action| {
+            let mut item = |ui: &mut egui::Ui, text: &str, value: Action| {
+                let shortcut = keys.text(&value);
                 // Even an empty shortcut would take some room.
                 let button = egui::Button::new(text);
                 let button = if shortcut.is_empty() { button } else { button.shortcut_text(shortcut) };
@@ -245,56 +254,57 @@ impl App {
                 }
             };
             ui.menu_button("File", |ui| {
-                item(ui, "Open…", "Ctrl+O", Action::Open);
-                item(ui, "Search songs", "Ctrl+F", Action::SearchSongs);
-                item(ui, "Save", "Ctrl+S", Action::Save);
-                item(ui, "Close tab", "Ctrl+W", Action::CloseTab);
+                item(ui, "Open…", Action::Open);
+                item(ui, "Import .osz…", Action::Import);
+                item(ui, "Search songs", Action::SearchSongs);
+                item(ui, "Save", Action::Save);
+                item(ui, "Close tab", Action::CloseTab);
                 ui.separator();
-                item(ui, "New beatmap…", "", Action::NewMap);
-                item(ui, "New difficulty…", "", Action::NewDifficulty);
+                item(ui, "New beatmap…", Action::NewMap);
+                item(ui, "New difficulty…", Action::NewDifficulty);
                 ui.separator();
-                item(ui, "Set background image…", "", Action::SetBackground);
-                item(ui, "Export as .osz", "", Action::Export);
-                item(ui, "Open folder", "", Action::ShowFolder);
+                item(ui, "Set background image…", Action::SetBackground);
+                item(ui, "Export as .osz", Action::Export);
+                item(ui, "Open folder", Action::ShowFolder);
             });
             ui.menu_button("Edit", |ui| {
-                item(ui, "Undo", "Ctrl+Z", Action::Undo);
-                item(ui, "Redo", "Ctrl+Y", Action::Redo);
+                item(ui, "Undo", Action::Undo);
+                item(ui, "Redo", Action::Redo);
                 ui.separator();
-                item(ui, "Cut", "Ctrl+X", Action::Cut);
-                item(ui, "Copy", "Ctrl+C", Action::Copy);
+                item(ui, "Cut", Action::Cut);
+                item(ui, "Copy", Action::Copy);
                 if ui.add(egui::Button::new("Paste").shortcut_text("Ctrl+V")).clicked() {
                     paste = true;
                     ui.close();
                 }
-                item(ui, "Clone", "Ctrl+D", Action::Clone);
+                item(ui, "Clone", Action::Clone);
                 ui.separator();
-                item(ui, "Select all", "Ctrl+A", Action::SelectAll);
-                item(ui, "Delete", "Delete", Action::Delete);
+                item(ui, "Select all", Action::SelectAll);
+                item(ui, "Delete", Action::Delete);
                 ui.separator();
-                item(ui, "Reverse selection", "Ctrl+G", Action::Reverse);
-                item(ui, "Flip horizontally", "Ctrl+H", Action::Transform(Transform::FlipHorizontally));
-                item(ui, "Flip vertically", "Ctrl+J", Action::Transform(Transform::FlipVertically));
-                item(ui, "Rotate 90° clockwise", "Ctrl+.", quarter_turn(90.0));
-                item(ui, "Rotate 90° anticlockwise", "Ctrl+,", quarter_turn(-90.0));
+                item(ui, "Reverse selection", Action::Reverse);
+                item(ui, "Flip horizontally", Action::Transform(Transform::FlipHorizontally));
+                item(ui, "Flip vertically", Action::Transform(Transform::FlipVertically));
+                item(ui, "Rotate 90° clockwise", quarter_turn(90.0));
+                item(ui, "Rotate 90° anticlockwise", quarter_turn(-90.0));
                 let (rotate, scale) = (transform_window::Kind::Rotate, transform_window::Kind::Scale);
-                item(ui, "Rotate by…", "Ctrl+Shift+R", Action::TransformBy(rotate));
-                item(ui, "Scale by…", "Ctrl+Shift+S", Action::TransformBy(scale));
+                item(ui, "Rotate by…", Action::TransformBy(rotate));
+                item(ui, "Scale by…", Action::TransformBy(scale));
                 ui.separator();
                 let (polygon, stream) = (generate_window::Kind::Polygon, generate_window::Kind::Stream);
-                item(ui, "Create polygon circles…", "Ctrl+Shift+D", Action::Generate(polygon));
-                item(ui, "Convert slider to stream…", "Ctrl+Shift+F", Action::Generate(stream));
+                item(ui, "Create polygon circles…", Action::Generate(polygon));
+                item(ui, "Convert slider to stream…", Action::Generate(stream));
                 ui.separator();
-                item(ui, "Insert break", "", Action::AddBreak);
-                item(ui, "Remove break", "", Action::RemoveBreak);
-                item(ui, "Reset breaks", "", Action::ResetBreaks);
+                item(ui, "Insert break", Action::AddBreak);
+                item(ui, "Remove break", Action::RemoveBreak);
+                item(ui, "Reset breaks", Action::ResetBreaks);
             });
             ui.menu_button("View", |ui| {
-                item(ui, "Explorer", "Ctrl+Shift+E", Action::Explorer);
-                item(ui, "AiMod", "Ctrl+Shift+A", Action::AiMod);
-                item(ui, "Version history", "Ctrl+Shift+H", Action::History);
+                item(ui, "Explorer", Action::Explorer);
+                item(ui, "AiMod", Action::AiMod);
+                item(ui, "Version history", Action::History);
                 ui.separator();
-                item(ui, "Text of this difficulty", "", Action::ShowText);
+                item(ui, "Text of this difficulty", Action::ShowText);
                 ui.separator();
                 for (text, steps) in [("Zoom timeline in", 1), ("Zoom timeline out", -1)] {
                     if ui.add(egui::Button::new(text).shortcut_text("Alt+wheel")).clicked() {
@@ -302,21 +312,27 @@ impl App {
                     }
                 }
             });
-            item(ui, "Song setup", "", Action::SetupWindow);
+            // Without the keys behind it, which would take room in the bar.
+            let setup = ui.button("Song setup").on_hover_text(keys.hint("Song setup", &Action::SetupWindow));
+            let opens_setup = setup.clicked();
             ui.menu_button("Timing", |ui| {
-                item(ui, "Timing and control points", "F6", Action::TimingWindow);
+                item(ui, "Timing and control points", Action::TimingWindow);
                 ui.separator();
-                item(ui, "Add red line", "Ctrl+P", Action::AddTimingPoint(true));
-                item(ui, "Add green line", "Ctrl+Shift+P", Action::AddTimingPoint(false));
-                item(ui, "Delete current line", "Ctrl+I", Action::DeleteTimingPoint);
+                item(ui, "Add red line", Action::AddTimingPoint(true));
+                item(ui, "Add green line", Action::AddTimingPoint(false));
+                item(ui, "Delete current line", Action::DeleteTimingPoint);
                 ui.separator();
-                item(ui, "Add bookmark", "Ctrl+B", Action::AddBookmark);
-                item(ui, "Remove nearest bookmark", "Ctrl+Shift+B", Action::RemoveBookmark);
+                item(ui, "Add bookmark", Action::AddBookmark);
+                item(ui, "Remove nearest bookmark", Action::RemoveBookmark);
                 ui.separator();
-                item(ui, "Set preview point", "", Action::SetPreviewPoint);
+                item(ui, "Set preview point", Action::SetPreviewPoint);
             });
-            if ui.selectable_label(self.settings_window.open, "Editor settings").clicked() {
+            let settings = ui.selectable_label(self.settings_window.open, "Editor settings");
+            if settings.on_hover_text(keys.hint("Editor settings", &Action::Settings)).clicked() {
                 self.settings_window.open = !self.settings_window.open;
+            }
+            if opens_setup {
+                action = Some(Action::SetupWindow);
             }
             menus_end = ui.cursor().left();
         });
@@ -361,7 +377,7 @@ impl App {
         let (has_map, has_tab) = (self.tab.editor.is_some(), self.tabs.active().is_some());
         let (count, has_error) = if has_map { self.aimod.count(&self.settings) } else { (0, false) };
         let is_open = has_map && self.settings.panel_open && !self.settings.panel_history;
-        let aimod = format!("{}: find common mistakes (Ctrl+Shift+A)", crate::aimod::title(count));
+        let aimod = format!("{}: find common mistakes", crate::aimod::title(count));
         ui.spacing_mut().item_spacing.x = 4.0;
         let mut action = None;
         for (icon, hint, value, enabled, on) in [
@@ -390,7 +406,7 @@ impl App {
             if is_aimod && count > 0 {
                 badge(painter, centre + egui::vec2(9.0, -4.0), count, has_error);
             }
-            if response.on_hover_text(hint).clicked() {
+            if response.on_hover_text(self.settings.keys.hint(hint, &value)).clicked() {
                 action = Some(value);
             }
         }
@@ -428,49 +444,21 @@ impl App {
     // --- Around the playfield ---
 
     fn top(&mut self, ui: &mut egui::Ui) {
-        let height = ui.available_height();
-        ui.horizontal(|ui| {
-            const SNAP_WIDTH: f32 = 130.0;
-            let width = (ui.available_width() - SNAP_WIDTH).max(50.0);
-            self.timeline(ui, egui::vec2(width, height));
-            let Some(editor) = &mut self.tab.editor else { return };
-            ui.vertical(|ui| {
-                ui.add_space(6.0);
-                // As in stable, Alt turns it into the slider for distance snap.
-                let modifiers = ui.input(|i| i.modifiers);
-                if modifiers.alt {
-                    ui.label(format!("Distance {:.2}x", editor.spacing()));
-                    let mut spacing = editor.spacing();
-                    let slider = egui::Slider::new(&mut spacing, SPACING_RANGE)
-                        .show_value(false)
-                        // Otherwise showing it would change a value outside the range.
-                        .clamping(egui::SliderClamping::Never);
-                    if ui.add(slider).changed() {
-                        let digits = if modifiers.shift { 100.0 } else { 10.0 };
-                        editor.set_spacing((spacing * digits).round() / digits);
-                    }
-                    return;
-                }
-                ui.label(format!("Beat snap 1/{}", editor.divisor));
-                let mut i = DIVISORS.iter().position(|&d| d == editor.divisor).unwrap_or(3);
-                let slider = egui::Slider::new(&mut i, 0..=DIVISORS.len() - 1).show_value(false);
-                if ui.add(slider).changed() {
-                    editor.divisor = DIVISORS[i];
-                }
-            });
-        });
+        self.timeline(ui, ui.available_size());
     }
 
     fn tools(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for (tool, icon, name, key) in [
-            (Tool::Select, Icon::Select, "Select", "1"),
-            (Tool::Circle, Icon::Circle, "Circle", "2"),
-            (Tool::Slider, Icon::Slider, "Slider", "3"),
-            (Tool::Spinner, Icon::Spinner, "Spinner", "4"),
+        for (tool, icon, name) in [
+            (Tool::Select, Icon::Select, "Select"),
+            (Tool::Circle, Icon::Circle, "Circle"),
+            (Tool::Slider, Icon::Slider, "Slider"),
+            (Tool::Spinner, Icon::Spinner, "Spinner"),
         ] {
+            let (keys, action) = (&self.settings.keys, Action::Tool(tool));
+            let key = &keys.text(&action);
             let face = Face { on: self.tab.tool == tool, warn: false, icon: Some(icon), text: "", key };
-            if face.show(ui, 44.0).on_hover_text(format!("{name} ({key})")).clicked() {
+            if face.show(ui, 44.0).on_hover_text(keys.hint(name, &action)).clicked() {
                 self.run(Action::Tool(tool), ui.ctx());
             }
         }
@@ -494,33 +482,28 @@ impl App {
         });
         let hitsounds = self.tab.editor.as_ref().map(Editor::current_hitsounds).unwrap_or_default();
         let all = |a| !hitsounds.is_empty() && hitsounds.iter().all(|h| h.has(a));
-        for (on, text, name, key, action) in [
-            (combo, "New combo", "New combo", "Q", Action::NewCombo),
-            (all(Addition::Whistle), "Whistle", "Whistle", "W", Action::Addition(Addition::Whistle)),
-            (all(Addition::Finish), "Finish", "Finish", "E", Action::Addition(Addition::Finish)),
-            (all(Addition::Clap), "Clap", "Clap", "R", Action::Addition(Addition::Clap)),
-            (self.grid_snap, "Grid snap", "Grid snap", "T", Action::GridSnap),
-            (self.distance_snap, "Distance", "Distance snap", "Y", Action::DistanceSnap),
-            (self.locked, "Lock notes", "Lock notes", "L", Action::LockNotes),
+        for (on, text, name, action) in [
+            (combo, "New combo", "New combo", Action::NewCombo),
+            (all(Addition::Whistle), "Whistle", "Whistle", Action::Addition(Addition::Whistle)),
+            (all(Addition::Finish), "Finish", "Finish", Action::Addition(Addition::Finish)),
+            (all(Addition::Clap), "Clap", "Clap", Action::Addition(Addition::Clap)),
+            (self.grid_snap, "Grid snap", "Grid snap", Action::GridSnap),
+            (self.distance_snap, "Distance", "Distance snap", Action::DistanceSnap),
+            (self.locked, "Lock notes", "Lock notes", Action::LockNotes),
         ] {
             if action == Action::GridSnap {
                 divider(ui);
             }
             let warn = self.tab.snaps_outside && action == Action::DistanceSnap;
-            let face = Face { on, warn, icon: None, text, key };
-            if face.show(ui, height).on_hover_text(format!("{name} ({key})")).clicked() {
+            let keys = &self.settings.keys;
+            let face = Face { on, warn, icon: None, text, key: &keys.text(&action) };
+            if face.show(ui, height).on_hover_text(keys.hint(name, &action)).clicked() {
                 self.run(action, ui.ctx());
             }
         }
         divider(ui);
-        self.sample_set(ui, Part::Normal, "Sample set", "Sample set (Shift+Q W E R)", height);
-        self.sample_set(
-            ui,
-            Part::Additions,
-            "Additions",
-            "Sample set of additions (Ctrl+Q E R, Ctrl+Shift+W for normal)",
-            height,
-        );
+        self.sample_set(ui, Part::Normal, "Sample set", "Sample set", height);
+        self.sample_set(ui, Part::Additions, "Additions", "Sample set of additions", height);
     }
 
     fn sample_set(&mut self, ui: &mut egui::Ui, part: Part, name: &str, hint: &str, height: f32) {
@@ -536,7 +519,8 @@ impl App {
         ];
         let value = choices.iter().find(|c| current == Some(c.1)).map_or("Mixed", |c| c.0);
         let face = Face { on: false, warn: false, icon: None, text: name, key: value };
-        let response = face.show(ui, height).on_hover_text(hint);
+        let keys = choices.map(|c| Action::SampleSet(part, c.1));
+        let response = face.show(ui, height).on_hover_text(self.settings.keys.hint_all(hint, &keys));
         let mut chosen = None;
         egui::Popup::menu(&response).show(|ui| {
             for (text, set) in choices {
@@ -555,6 +539,12 @@ impl App {
         let mut speed = self.speed;
         let mut volume = Ok(false);
         let playing = self.is_playing();
+        let keys = &self.settings.keys;
+        let speed_hint =
+            keys.hint_all("Playback speed", &[Action::NudgeOrBookmark(0, -1), Action::NudgeOrBookmark(0, 1)]);
+        let (play, symbol) = if playing { ("Pause", Icon::Pause) } else { ("Play", Icon::Play) };
+        let play_hint = keys.hint(play, &Action::TogglePlay);
+        let volume_hint = keys.hint_all("Volume", &[Action::ChangeVolume(5), Action::ChangeVolume(-5)]);
         let Some(editor) = &mut self.tab.editor else { return };
         ui.horizontal_centered(|ui| {
             // Everything here has a constant width, so that the seek bar does not change its size.
@@ -568,13 +558,11 @@ impl App {
                 self.message = format!("Copied {}.", timestamp(editor.time));
                 ui.ctx().copy_text(text);
             }
-            let (icon, hint) =
-                if playing { (Icon::Pause, "Pause (Space or C)") } else { (Icon::Play, "Play (Space or C)") };
             let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), Sense::click());
             let visuals = ui.style().interact(&response);
             ui.painter().rect_filled(rect, 2.0, visuals.weak_bg_fill);
-            icon.paint(ui.painter(), rect.center(), visuals.text_color());
-            if response.on_hover_text(hint).clicked() {
+            symbol.paint(ui.painter(), rect.center(), visuals.text_color());
+            if response.on_hover_text(play_hint).clicked() {
                 action = Some(Action::TogglePlay);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -584,9 +572,9 @@ impl App {
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
                 let button = egui::containers::menu::MenuButton::new("Volume").config(config);
                 let (response, shown) = button.ui(ui, |ui| self.settings.show_volume(ui));
-                response.on_hover_text("Alt+Up / Alt+Down");
+                response.on_hover_text(volume_hint);
                 volume = shown.map_or(Ok(false), |s| s.inner);
-                speed = speed_bar::show(ui, speed).unwrap_or(speed);
+                speed = speed_bar::show(ui, speed, &speed_hint).unwrap_or(speed);
                 ui.add_space(4.0);
                 self.seek_area = seek_bar::show(ui, editor);
             });

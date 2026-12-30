@@ -14,7 +14,7 @@ const LINE: f32 = 112.0;
 const NUMBER: f32 = 42.0;
 
 /// Shows the speed. Returns the new one if it was changed. The size is always the same.
-pub fn show(ui: &mut Ui, speed: i32) -> Option<i32> {
+pub fn show(ui: &mut Ui, speed: i32, hint: &str) -> Option<i32> {
     // The surrounding layout goes from right to left.
     let parse = |text: &str| entry::whole(text, "%", RANGE);
     let id = egui::Id::unique("speed");
@@ -50,6 +50,6 @@ pub fn show(ui: &mut Ui, speed: i32) -> Option<i32> {
     painter.circle(egui::pos2(x(shown), y), 5.5, handle, Stroke::new(1.0, Color32::BLACK));
     response
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-        .on_hover_text("Playback speed (Ctrl+Up / Ctrl+Down)\nShift: steps of 5%. Double click: 100%");
+        .on_hover_text(format!("{hint}\nShift: steps of 5%. Double click: 100%"));
     typed.or(new).filter(|n| *n != speed)
 }

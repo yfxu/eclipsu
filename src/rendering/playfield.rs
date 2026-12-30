@@ -62,6 +62,14 @@ pub struct Scene<'a> {
     pub blur: f32,
     /// Width of the squares that show control points, in points.
     pub node_size: f32,
+    /// How bright glass shows what is behind it. 1 is normal.
+    pub glass_brightness: f32,
+    /// Whether the circle around a moving slider ball is shown.
+    pub follow_circle: bool,
+    /// Whether the dots that lead from one object to the next are shown.
+    pub follow_points: bool,
+    /// A slider under the mouse, which shows its control points.
+    pub hovered: Option<ObjectId>,
 }
 
 impl Scene<'_> {
@@ -77,7 +85,7 @@ impl Scene<'_> {
         let visible: Vec<_> = self
             .editor
             .objects_with(self.previews)
-            .filter_map(|(o, d)| Some((o, d, self.editor.opacity(o, d)?)))
+            .filter_map(|(o, d)| Some((o, d, self.editor.shown_opacity(o, d)?)))
             .collect();
         if self.slider_look == SliderLook::Glass
             && let Some(sliders) = self.sliders
@@ -86,12 +94,19 @@ impl Scene<'_> {
             sliders.copy_backdrop(painter, self.area, self.blur * self.view.scale);
         }
         self.paint_outlines(painter);
+        if self.follow_points {
+            self.paint_follow_points(painter);
+        }
         for (o, d, opacity) in visible.iter().rev() {
             self.paint_object(painter, o, d, *opacity);
         }
         for (o, d, _) in &visible {
             if self.is_selected(o) {
                 self.paint_selection(painter, o, d);
+            }
+            let is_only = self.is_selected(o) && self.editor.selection().len() == 1;
+            if let Some(slider) = o.slider().filter(|_| is_only || self.hovered == Some(o.id)) {
+                paint_control_points(painter, self.view_of(o, d), self.node_size, o.pos, &slider.points);
             }
         }
         for ghost in ghosts {
@@ -161,6 +176,9 @@ impl Scene<'_> {
                     }
                 }
                 self.paint_circle(painter, o, d, view, tint, opacity);
+                if self.follow_circle {
+                    self.paint_follow_circle(painter, o, d, path, s.slides, view);
+                }
                 self.paint_ball(painter, o, d, path, s.slides, view, tint);
             }
             _ => self.paint_circle(painter, o, d, view, tint, opacity),
@@ -189,6 +207,7 @@ impl Scene<'_> {
             alpha,
             origin: view.origin,
             scale: view.scale,
+            brightness: self.glass_brightness,
             glass: match self.slider_look {
                 SliderLook::Solid => None,
                 SliderLook::Glass => Some(Blur::Shared),
@@ -214,10 +233,12 @@ impl Scene<'_> {
         let white = Color32::WHITE.gamma_multiply(opacity);
         let remaining = f64::from(o.time) - self.editor.time;
         let progress = (remaining / self.editor.difficulty().preempt()) as f32;
+        // A selected object can be shown long before its approach circle.
+        let approach_opacity = self.editor.opacity(o, d).filter(|_| remaining > 0.0);
         if let Some(skin) = self.skin {
             let name = if o.is_slider() { "sliderstartcircle" } else { "hitcircle" };
             self.paint_disc(painter, skin, name, centre, view, tint, opacity, Some(d.combo.number));
-            if remaining > 0.0 {
+            if let Some(opacity) = approach_opacity {
                 let approach = skin.look(painter.ctx(), "approachcircle");
                 let scale = self.skin_scale(view) * (1.0 + 3.0 * progress);
                 if approach.is_missing() {
@@ -240,7 +261,7 @@ impl Scene<'_> {
         let font = FontId::proportional(radius * 0.85);
         painter.text(centre, Align2::CENTER_CENTER, d.combo.number.to_string(), font, white);
 
-        if remaining > 0.0 {
+        if let Some(opacity) = approach_opacity {
             paint_approach_circle(painter, centre, radius, progress, tint, opacity);
         }
     }
@@ -320,6 +341,84 @@ impl Scene<'_> {
         }
     }
 
+    /// The circle around the slider ball. It grows at the start and shrinks after the end.
+    fn paint_follow_circle(
+        &self,
+        painter: &Painter,
+        o: &HitObject,
+        d: &Derived,
+        path: &SliderPath,
+        slides: i32,
+        view: View,
+    ) {
+        let start = f64::from(o.time);
+        let Some((size, opacity)) = follow_circle(self.editor.time - start, d.end_time - start) else {
+            return;
+        };
+        let done = ((self.editor.time - start) / (d.end_time - start)).min(1.0);
+        let at = view.to_screen(path.position_at(path.length() * ball_place(done, slides).0));
+        let tint = Color32::WHITE.gamma_multiply(opacity);
+        if let Some(skin) = self.skin {
+            let look = skin.look(painter.ctx(), "sliderfollowcircle");
+            let look =
+                if look.is_missing() { skin.look(painter.ctx(), "sliderfollowcircle-0") } else { look };
+            if !look.is_missing() {
+                // The image has the full size, which is twice that of a circle.
+                look.paint(painter, at, self.skin_scale(view) * size / 2.0, 0.0, tint);
+                return;
+            }
+        }
+        let radius = self.editor.difficulty().visible_radius() * view.scale;
+        let orange = Color32::from_rgb(255, 170, 60).gamma_multiply(opacity * 0.8);
+        painter.circle_stroke(at, radius * size, Stroke::new((radius * 0.07).max(1.5), orange));
+    }
+
+    /// The dots that lead from the end of each object to the next one of the same combo.
+    fn paint_follow_points(&self, painter: &Painter) {
+        let now = self.editor.time;
+        let frames = self.skin.map_or(vec![], |s| s.frames(painter.ctx(), "followpoint"));
+        let mut last: Option<(&HitObject, &Derived)> = None;
+        for (o, d) in self.editor.objects_with(self.previews) {
+            let Some((before, b)) = last.replace((o, d)) else { continue };
+            let (from, to) = (b.end_time, f64::from(o.time));
+            if now < from - FOLLOW_PREEMPT || now > to + FOLLOW_FADE {
+                continue;
+            }
+            if o.new_combo || o.is_spinner() || before.is_spinner() {
+                continue;
+            }
+            // Where the ball is at the end.
+            let end = match (&b.path, before.slider()) {
+                (Some(path), Some(s)) if s.slides % 2 != 0 => path.end(),
+                _ => Vec2::from(before.pos),
+            };
+            let start = self.view_of(before, b).to_screen(end);
+            let view = self.view_of(o, d);
+            let way = view.to_screen(Vec2::from(o.pos)) - start;
+            let angle = way.angle();
+            for (fraction, moment) in follow_places(way.length() / view.scale, from, to) {
+                let since = now - (moment - FOLLOW_PREEMPT);
+                let Some((moved, opacity)) = follow_state(since) else { continue };
+                // They fly to their place, and get smaller.
+                let at = start + way * (fraction - 0.1 * (1.0 - moved));
+                let size = 1.5 - 0.5 * moved;
+                let white = Color32::WHITE.gamma_multiply(opacity);
+                if let Some(skin) = self.skin
+                    && !frames.is_empty()
+                {
+                    let frame = (since / skin.frame_time(frames.len())) as usize;
+                    let look = &frames[frame.min(frames.len() - 1)];
+                    look.paint(painter, at, self.skin_scale(view) * size, angle, white);
+                } else {
+                    let half = self.editor.difficulty().radius() * view.scale * 0.09 * size;
+                    let along = way.normalized() * half;
+                    let line = [at - along, at + along];
+                    painter.line_segment(line, Stroke::new(half * 0.7, white.gamma_multiply(0.6)));
+                }
+            }
+        }
+    }
+
     /// The slider ball, while the slider is active.
     #[allow(clippy::too_many_arguments)]
     fn paint_ball(
@@ -336,16 +435,14 @@ impl Scene<'_> {
         if now < start || now > d.end_time || d.end_time <= start {
             return;
         }
-        let progress = (now - start) / (d.end_time - start) * f64::from(slides.max(1));
-        let within = (progress % 2.0) as f32;
-        let along = if within > 1.0 { 2.0 - within } else { within };
+        let (along, is_back) = ball_place((now - start) / (d.end_time - start), slides);
         let at = view.to_screen(path.position_at(path.length() * along));
         if let Some(skin) = self.skin {
             // The direction in which it moves, also on the way back.
             let ahead = |by: f32| path.position_at((path.length() * along + by).clamp(0.0, path.length()));
             let (before, after) = (ahead(-1.0), ahead(1.0));
             let direction = vec2(after.x - before.x, after.y - before.y);
-            let direction = if within > 1.0 { -direction } else { direction };
+            let direction = if is_back { -direction } else { direction };
             let velocity = f64::from(path.length()) * f64::from(slides.max(1)) / (d.end_time - start);
             let scale = self.skin_scale(view);
             if skin.paint_ball(painter, at, scale, direction.angle(), now - start, velocity, tint) {
@@ -381,7 +478,7 @@ impl Scene<'_> {
         let radius = self.editor.difficulty().visible_radius() * self.view.scale;
         let mut places = vec![];
         for (o, d) in self.editor.objects_with(self.previews) {
-            if self.is_selected(o) && !o.is_spinner() && self.editor.opacity(o, d).is_none() {
+            if self.is_selected(o) && !o.is_spinner() && self.editor.shown_opacity(o, d).is_none() {
                 let view = self.view_of(o, d);
                 let ends = d.path.as_ref().map(|p| p.end());
                 for p in std::iter::once(Vec2::from(o.pos)).chain(ends) {
@@ -438,11 +535,6 @@ impl Scene<'_> {
                 painter.circle_stroke(at, radius, Stroke::new(4.0, EDGE));
             }
         }
-        if let Some(slider) = o.slider()
-            && self.editor.selection().len() == 1
-        {
-            paint_control_points(painter, view, self.node_size, o.pos, &slider.points);
-        }
     }
 
     fn paint_ghost(&self, painter: &Painter, ghost: &Ghost) {
@@ -457,6 +549,58 @@ impl Scene<'_> {
             paint_control_points(painter, self.view, self.node_size, ghost.head, &ghost.points);
         }
     }
+}
+
+/// How long before the way to an object reaches a follow point it appears, in milliseconds.
+/// These numbers are those of osu!(lazer), which copies stable.
+const FOLLOW_PREEMPT: f64 = 800.0;
+const FOLLOW_FADE: f64 = 400.0;
+
+/// Where follow points are on a way of this many osu! pixels, from 0 to 1, and when the way
+/// between two times reaches them.
+fn follow_places(length: f32, from: f64, to: f64) -> impl Iterator<Item = (f32, f64)> {
+    const SPACING: f32 = 32.0;
+    let count = ((length.floor() - SPACING * 2.5) / SPACING).ceil().max(0.0) as usize;
+    (0..count).map(move |i| {
+        let fraction = SPACING * (1.5 + i as f32) / length;
+        (fraction, from + f64::from(fraction) * (to - from))
+    })
+}
+
+/// How far a follow point is on its way to its place, and its opacity, this long after it
+/// appeared.
+fn follow_state(since: f64) -> Option<(f32, f32)> {
+    let visible = 0.0..FOLLOW_PREEMPT + FOLLOW_FADE;
+    visible.contains(&since).then(|| {
+        let shown = (since / FOLLOW_FADE).min(1.0);
+        let hidden = ((since - FOLLOW_PREEMPT) / FOLLOW_FADE).max(0.0);
+        (ease_out(shown as f32), (shown - hidden) as f32)
+    })
+}
+
+fn ease_out(x: f32) -> f32 {
+    x * (2.0 - x)
+}
+
+/// The size of the follow circle, where a hit circle is 1, and its opacity. As in stable.
+fn follow_circle(since_start: f64, length: f64) -> Option<(f32, f32)> {
+    const AFTER: f64 = 200.0;
+    if length <= 0.0 || !(0.0..length + AFTER).contains(&since_start) {
+        return None;
+    }
+    let grown = |t: f64| 1.0 + ease_out((t / length.min(180.0)).min(1.0) as f32);
+    if since_start <= length {
+        return Some((grown(since_start), (since_start / length.min(60.0)).min(1.0) as f32));
+    }
+    let gone = ((since_start - length) / AFTER) as f32;
+    Some((2.0 - 0.4 * ease_out(gone), 1.0 - gone * gone))
+}
+
+/// Where the ball is on the path, from 0 to 1, and whether it is on the way back.
+fn ball_place(done: f64, slides: i32) -> (f32, bool) {
+    let progress = done * f64::from(slides.max(1));
+    let within = (progress % 2.0) as f32;
+    if within > 1.0 { (2.0 - within, true) } else { (within, false) }
 }
 
 /// Width of the outline of selected objects, in points. It is outside of their radius.
@@ -510,10 +654,45 @@ fn paint_approach_circle(
 }
 
 /// The chevron on a slider end that is played back, pointing in direction `back`.
-fn paint_reverse_arrow(painter: &Painter, at: Pos2, back: egui::Vec2, radius: f32, opacity: f32) {
+pub fn paint_reverse_arrow(painter: &Painter, at: Pos2, back: egui::Vec2, radius: f32, opacity: f32) {
     let forward = if back.length() > 0.0 { back.normalized() } else { vec2(-1.0, 0.0) };
     let tip = at + forward * radius * 0.35;
     let wing = |side: f32| at - forward * radius * 0.2 + forward.rot90() * radius * 0.45 * side;
     let stroke = Stroke::new(radius * 0.16, Color32::WHITE.gamma_multiply(opacity));
     painter.line(vec![wing(1.0), tip, wing(-1.0)], stroke);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follow_points_keep_away_from_both_objects() {
+        let places: Vec<_> = follow_places(200.0, 1000.0, 2000.0).collect();
+        let fractions: Vec<f32> = places.iter().map(|p| p.0 * 200.0).collect();
+        assert_eq!(fractions, [48.0, 80.0, 112.0, 144.0]);
+        assert!((places[1].1 - 1400.0).abs() < 0.01, "the middle of the way at the middle of the time");
+        assert_eq!(follow_places(80.0, 0.0, 1.0).count(), 0);
+        assert_eq!(follow_places(0.0, 0.0, 1.0).count(), 0);
+        assert_eq!(
+            [-1.0, 0.0, 400.0, 1000.0].map(|t| follow_state(t).map(|s| s.1)),
+            [None, Some(0.0), Some(1.0), Some(0.5)]
+        );
+    }
+
+    #[test]
+    fn the_follow_circle_grows_and_goes_away() {
+        assert_eq!(follow_circle(0.0, 500.0), Some((1.0, 0.0)));
+        assert_eq!(follow_circle(180.0, 500.0), Some((2.0, 1.0)));
+        assert_eq!(follow_circle(500.0, 500.0), Some((2.0, 1.0)));
+        assert!(follow_circle(600.0, 500.0).is_some_and(|(size, o)| size < 2.0 && o < 1.0));
+        assert_eq!((follow_circle(-1.0, 500.0), follow_circle(700.0, 500.0)), (None, None));
+    }
+
+    #[test]
+    fn the_ball_turns_at_repeats() {
+        assert_eq!(ball_place(0.25, 2), (0.5, false));
+        assert_eq!(ball_place(0.75, 2), (0.5, true));
+        assert_eq!((ball_place(1.0, 1).0, ball_place(1.0, 2).0), (1.0, 0.0));
+    }
 }

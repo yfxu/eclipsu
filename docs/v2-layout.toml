@@ -56,7 +56,6 @@ id = "timeline"
 dock = "top"
 size = 60
 items = ["objects, breaks, ticks and timing lines"]
-right = ["beat snap slider"]
 
 [[region]]
 id = "seek"

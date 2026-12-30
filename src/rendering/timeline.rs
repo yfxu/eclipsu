@@ -1,5 +1,6 @@
 //! Draws the object timeline at the top of the editor.
 
+use super::playfield::paint_reverse_arrow;
 use super::{EDGE, SELECTED, colour};
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 use osu_core::beatmap::{HitObject, ObjectId, timing};
@@ -200,6 +201,9 @@ impl Timeline<'_> {
                 let at = x + (x_end - x) * i as f32 / slides as f32;
                 if at >= self.area.left() - r && at <= self.area.right() + r {
                     painter.circle(pos2(at, y), r - 1.0, tint, stroke);
+                    if i < slides {
+                        paint_reverse_arrow(painter, pos2(at, y), vec2(-1.0, 0.0), r, 1.0);
+                    }
                 }
             }
         }
@@ -209,6 +213,9 @@ impl Timeline<'_> {
         for edge in (0..=slides).filter(|&e| edges.is_some_and(|s| s.contains(e as usize))) {
             let at = x + (x_end - x) * edge as f32 / slides as f32;
             painter.circle(pos2(at, y), r - 1.0, SELECTED.gamma_multiply(0.6), Stroke::new(3.0, EDGE));
+            if (1..slides).contains(&edge) {
+                paint_reverse_arrow(painter, pos2(at, y), vec2(-1.0, 0.0), r, 1.0);
+            }
         }
         if d.combo.number > 0 {
             let font = FontId::proportional(r * 1.1);
