@@ -47,7 +47,8 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - An object placed or moved into a break pushes it away, as part of the same undo step. The longer part of the break
   stays, or none if that is shorter than 650 ms. A stable user confirmed that stable does about the same, but not
   whether its limit is in milliseconds or beats.
-- Breaks can be changed by dragging their ends, as confirmed by a stable user. That the ends snap to the beat is assumed.
+- Breaks can be changed by dragging their ends, as confirmed by a stable user. That the ends snap to the beat is
+  assumed.
 - A polygon starts at the top and goes clockwise, one circle per beat snap tick, and may leave the playfield.
 - A stream by distance snap has one circle per beat snap tick and ends where the slider's path does, so it takes
   another time than the slider unless the spacing is 1x. Distances are measured along the curve.
