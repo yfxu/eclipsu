@@ -124,6 +124,16 @@ impl App {
         self.save_settings();
     }
 
+    /// Shows the explorer if it is hidden, and lets the next keys go to its filter.
+    pub(super) fn search_songs(&mut self, ctx: &egui::Context) {
+        // A text field would delete the rest of its line.
+        ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K));
+        if !self.settings.explorer_open {
+            self.toggle_explorer();
+        }
+        self.explorer.focus_filter(ctx);
+    }
+
     /// Shows or hides the lower panel, or changes what is in it.
     pub(super) fn toggle_panel(&mut self, history: bool) {
         let shown = self.settings.panel_open && self.settings.panel_history == history;
@@ -261,7 +271,7 @@ impl App {
             };
             ui.menu_button("File", |ui| {
                 item(ui, "Open…", "Ctrl+O", Action::Open);
-                item(ui, "Search songs…", "Ctrl+K", Action::OpenSongs);
+                item(ui, "Search songs", "Ctrl+K", Action::SearchSongs);
                 item(ui, "Save", "Ctrl+S", Action::Save);
                 item(ui, "Close tab", "Ctrl+W", Action::CloseTab);
                 ui.separator();

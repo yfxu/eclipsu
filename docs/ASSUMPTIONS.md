@@ -46,8 +46,9 @@ be looked at later. The ones most worth a look come first.
 - The banner after saving is there for 1 second and then fades out in 0.4 seconds. If saving failed or something is
   worth knowing, it says so and stays for 4 seconds. Clicks go through it.
 - The grid is always visible, as the user asked. `T` only turns snapping to it on and off.
-- `Ctrl+K` starts in the songs folder, because a search in the folder of one map has little to find. After `Enter` on a
-  folder in the search, the list gets the keys.
+- `Ctrl+K` selects what is already in the filter of the explorer, so typing starts a new search. It also works while
+  another text field has the keys, but not in a dialog.
+- After `Enter` on a folder in the search of the open dialog, the list gets the keys.
 - The percentage of the song is only in the tooltip of the time.
 - The wheel over any window or open menu never moves the song, even if there is nothing to scroll in it.
 - A click on the time copies it as `00:01:000 - `, like `Ctrl+C` with nothing selected.

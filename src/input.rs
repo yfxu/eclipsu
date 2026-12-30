@@ -15,8 +15,8 @@ pub enum Tool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Open,
-    /// Like `Open`, but searches the songs folder.
-    OpenSongs,
+    /// Puts the text cursor into the explorer's filter.
+    SearchSongs,
     /// Asks for a song.
     NewMap,
     NewDifficulty,
@@ -178,7 +178,7 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
             Key::Tab => SwitchTab(1),
             Key::F4 => CloseTab,
             Key::O => Open,
-            Key::K => OpenSongs,
+            Key::K => SearchSongs,
             Key::S => Save,
             Key::Z => Undo,
             Key::Y => Redo,

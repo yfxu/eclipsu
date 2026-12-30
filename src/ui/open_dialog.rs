@@ -103,16 +103,6 @@ impl OpenDialog {
         dialog
     }
 
-    /// Searches the songs folder. The folder of the open map is marked at first.
-    pub fn in_songs(current: Option<&Path>) -> Self {
-        let mut dialog = Self::at(Kind::Beatmap, songs_folder());
-        dialog.section = Section::Search;
-        if let Some(folder) = current.and_then(Path::parent) {
-            dialog.mark(folder);
-        }
-        dialog
-    }
-
     /// The folder whose files are listed.
     #[cfg(test)]
     pub fn folder(&self) -> &Path {

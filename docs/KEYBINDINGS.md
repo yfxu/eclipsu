@@ -10,7 +10,7 @@ They are defined in `src/input.rs`.
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
-| `Ctrl+K` | Search the songs folder. It is the same dialog as with `Ctrl+O` |
+| `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
 | `Ctrl+Shift+E` | Show or hide the explorer |
@@ -70,7 +70,7 @@ Editing a map in the preview tab keeps the tab.
 
 | Keys | Action |
 | :-- | :-- |
-| `Tab` | Switch between the search and the list. `Ctrl+O` starts in the list, `Ctrl+K` in the search |
+| `Tab` | Switch between the search and the list. It starts in the list |
 | `Up` / `Down` in the list | Mark another file or folder. The open map is marked at first |
 | `Left` or `Backspace` in the list | Leave the folder. It is marked in the one above |
 | `Right` in the list | Go into the marked folder |

@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 const ROW: f32 = 22.0;
 const INDENT: f32 = 16.0;
+const FILTER: &str = "explorer filter";
 
 /// Folders inside a map deeper than this are not searched.
 const MAX_DEPTH: usize = 6;
@@ -247,6 +248,17 @@ impl Explorer {
         self.scroll_to = row.filter(|r| !self.visible.contains(r));
     }
 
+    /// Lets the next keys go to the filter. What is in it is selected, so that typing replaces it.
+    pub fn focus_filter(&self, ctx: &egui::Context) {
+        use egui::text::{CCursor, CCursorRange};
+        let id = egui::Id::unique(FILTER);
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let all = CCursorRange::two(CCursor::new(0), CCursor::new(self.filter.chars().count()));
+        state.cursor.set_char_range(Some(all));
+        state.store(ctx, id);
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
     pub fn show(&mut self, ui: &mut Ui, active: Option<&Path>) -> Option<Request> {
         self.reveal(active);
         let mut request = None;
@@ -264,6 +276,7 @@ impl Explorer {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             let field = egui::TextEdit::singleline(&mut self.filter)
+                .id(egui::Id::unique(FILTER))
                 .hint_text("Filter by artist, title or difficulty")
                 .desired_width(ui.available_width() - 10.0);
             if ui.add(field).changed() {
@@ -324,6 +337,11 @@ impl Explorer {
     #[cfg(test)]
     pub fn names(&self) -> Vec<String> {
         self.rows.iter().map(|r| format!("{}{}", " ".repeat(r.depth), r.name)).collect()
+    }
+
+    #[cfg(test)]
+    pub fn filter(&self) -> &str {
+        &self.filter
     }
 
     #[cfg(test)]

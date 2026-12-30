@@ -2263,18 +2263,49 @@ fn the_open_dialog_has_two_sections() {
 }
 
 #[test]
-fn ctrl_k_searches_the_songs_folder() {
+fn ctrl_k_goes_to_the_filter_of_the_explorer() {
     let mut w = Window::new();
-    w.key(Modifiers::CTRL, Key::L);
+    let ctx = w.ctx.clone();
+    let search = |w: &mut Window, text: &str| {
+        w.key(Modifiers::CTRL, Key::K);
+        w.frame(vec![Event::Text(text.into())]);
+        w.frame(vec![]);
+    };
+    w.app.settings.explorer_open = false;
+    w.frame(vec![]);
+    assert!(w.app.drawn.get("explorer").is_none());
+    search(&mut w, "first");
+    assert!(w.app.settings.explorer_open && w.app.drawn.get("explorer").is_some());
     assert!(matches!(w.app.dialog, Dialog::None));
+    assert_eq!(w.app.explorer.filter(), "first");
+    // Pressed again, also from inside, it keeps the text and selects it.
+    w.key(NONE, Key::Home);
     w.key(Modifiers::CTRL, Key::K);
     w.frame(vec![]);
-    assert_eq!(open_folder(&w), songs_folder());
-    w.frame(vec![Event::Text("no such song".into())]);
+    assert_eq!(w.app.explorer.filter(), "first");
+    search(&mut w, "second");
+    assert_eq!(w.app.explorer.filter(), "second");
+    // From the playfield, with the explorer open.
+    ctx.memory_mut(|m| m.stop_text_input());
     w.frame(vec![]);
-    assert!(w.has_text("no such song"));
-    w.key(NONE, Key::Escape);
-    assert!(matches!(w.app.dialog, Dialog::None));
+    search(&mut w, "third");
+    assert_eq!(w.app.explorer.filter(), "third");
+    // From a field of a window.
+    ctx.memory_mut(|m| m.stop_text_input());
+    w.key(NONE, Key::F4);
+    w.frame(vec![]);
+    w.key(NONE, Key::Tab);
+    w.frame(vec![]);
+    assert!(ctx.memory(|m| m.focused()).is_some());
+    search(&mut w, "fourth");
+    assert_eq!(w.app.explorer.filter(), "fourth");
+    // The dialog keeps its keys.
+    ctx.memory_mut(|m| m.stop_text_input());
+    w.key(Modifiers::CTRL, Key::O);
+    w.frame(vec![]);
+    w.key(Modifiers::CTRL, Key::K);
+    assert!(matches!(w.app.dialog, Dialog::Open(_)));
+    assert_eq!(w.app.explorer.filter(), "fourth");
 }
 
 #[test]

@@ -525,10 +525,9 @@ impl App {
         if self.tab.drag.has_preview() {
             self.tab.drag = Drag::None;
         }
-        if matches!(action, Action::Open | Action::OpenSongs) {
+        if action == Action::Open {
             let current = self.tab.editor.as_ref().map(Editor::path);
-            let start = if action == Action::Open { OpenDialog::new } else { OpenDialog::in_songs };
-            self.dialog = Dialog::Open(start(current));
+            self.dialog = Dialog::Open(OpenDialog::new(current));
             return;
         }
         if let Action::SwitchTab(by) = action {
@@ -544,6 +543,7 @@ impl App {
                 return;
             }
             Action::Explorer => return self.toggle_explorer(),
+            Action::SearchSongs => return self.search_songs(ctx),
             Action::AiMod => return self.toggle_panel(false),
             Action::History => return self.toggle_panel(true),
             Action::ShowFolder => {
@@ -600,7 +600,7 @@ impl App {
         let Some(editor) = &mut self.tab.editor else { return };
         match action {
             Action::Open
-            | Action::OpenSongs
+            | Action::SearchSongs
             | Action::NewMap
             | Action::Save
             | Action::SwitchTab(_)
@@ -1805,7 +1805,7 @@ impl App {
         if matches!(self.dialog, Dialog::None) {
             // Keys typed into a field are not shortcuts.
             let typing = ctx.egui_wants_keyboard_input();
-            let is_meant = |a: &Action| !typing || matches!(a, Action::SwitchTab(_));
+            let is_meant = |a: &Action| !typing || matches!(a, Action::SwitchTab(_) | Action::SearchSongs);
             for action in actions.into_iter().filter(is_meant) {
                 self.run(action, &ctx);
             }
