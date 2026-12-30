@@ -772,9 +772,10 @@ fn show_tab(ui: &mut egui::Ui, tab: &Tab, active: bool, dirty: bool, size: egui:
             painter.line_segment([centre + egui::vec2(-3.0, -y), centre + egui::vec2(3.0, y)], stroke);
         }
     }
-    if active && ui.ctx().data(|d| d.get_temp::<TabId>(shown_id())) != Some(tab.id) {
-        // Another tab became active, which may be out of view.
-        ui.ctx().data_mut(|d| d.insert_temp(shown_id(), tab.id));
+    // Another tab became active, or the row got another width, as with the count of AiMod.
+    let shown = (tab.id, ui.clip_rect().width().round() as i32);
+    if active && ui.ctx().data(|d| d.get_temp(shown_id())) != Some(shown) {
+        ui.ctx().data_mut(|d| d.insert_temp(shown_id(), shown));
         response.scroll_to_me(None);
     }
     if close.clicked() || response.middle_clicked() {
