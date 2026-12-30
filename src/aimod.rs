@@ -214,7 +214,8 @@ impl AiMod {
 
 fn show_message(ui: &mut Ui, message: &Message) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    let painter = ui.painter_at(rect);
+    // No clip area of its own: each one is sent to the graphics chip separately.
+    let painter = ui.painter().clone();
     if response.hovered() {
         painter.rect_filled(rect, 0.0, Color32::from_gray(0x26));
     }

@@ -740,7 +740,8 @@ fn show_tab(ui: &mut egui::Ui, tab: &Tab, active: bool, dirty: bool, size: egui:
         egui::vec2(CLOSE_WIDTH, CLOSE_WIDTH),
     );
     let close = ui.interact(close_area, response.id.with("close"), Sense::click());
-    let painter = ui.painter_at(rect);
+    // No clip area of its own: each one is sent to the graphics chip separately.
+    let painter = ui.painter().clone();
     let visuals = ui.visuals();
     if active {
         painter.rect_filled(rect, 0.0, visuals.panel_fill);

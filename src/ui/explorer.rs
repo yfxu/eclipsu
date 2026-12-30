@@ -355,7 +355,8 @@ fn find<'a>(nodes: &'a mut [Node], path: &Path, depth: usize) -> Option<(&'a mut
 
 fn show_row(ui: &mut Ui, row: &Row, active: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    let painter = ui.painter_at(rect);
+    // No clip area of its own: each one is sent to the graphics chip separately.
+    let painter = ui.painter().clone();
     if active {
         painter.rect_filled(rect, 0.0, ACTIVE);
     } else if response.hovered() {

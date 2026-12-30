@@ -376,7 +376,7 @@ impl App {
 
     fn status(&mut self, ui: &mut egui::Ui) {
         let area = ui.max_rect();
-        let painter = ui.painter_at(area);
+        let painter = ui.painter().clone();
         let font = egui::FontId::proportional(12.5);
         let layout_text = |text: &str, colour: Color32, width: f32| {
             let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font.clone(), colour);
@@ -618,7 +618,8 @@ impl Face<'_> {
     fn show(&self, ui: &mut egui::Ui, height: f32) -> egui::Response {
         let size = egui::vec2(ui.available_width(), height);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let painter = ui.painter_at(rect);
+        // No clip area of its own: each one is sent to the graphics chip separately.
+        let painter = ui.painter().clone();
         let inner = rect.shrink2(egui::vec2(3.0, 1.0));
         if self.on {
             painter.rect_filled(inner, 3.0, layout::ACTIVE);

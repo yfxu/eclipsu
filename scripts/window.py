@@ -4,8 +4,9 @@
     scripts/window.py copy-of-a-map.osu 'key F4' 'wait 0.5' 'shot /tmp/a.png'
 
 Steps: key NAME (with ctrl+, shift+ or alt+ in front), click X Y, dclick X Y, rclick X Y, move X Y,
-wheel UP_OR_DOWN, wait SECONDS, shot FILE, link URL (as if it was clicked). Steps that start with
-'set ' are settings, such as 'set skin = User', and take effect before the editor starts. Names of keys are those of X11, such as Escape.
+wheel UP_OR_DOWN, wait SECONDS, shot FILE, link URL (as if it was clicked). Names of keys are those
+of X11, such as Escape. Steps that start with 'set ' are settings, such as 'set skin = User', and
+take effect before the editor starts.
 Settings, recovery files and exports go to a temporary folder. The map is opened as it is, so
 pass a copy and never a file in the real songs folder. If the copy is in SOMEWHERE/Songs/map-folder,
 that Songs folder is shown in the explorer. The window is 1203x802, the size of the user's screen in

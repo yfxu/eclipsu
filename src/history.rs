@@ -364,7 +364,8 @@ impl Panel {
 
 fn show_version(ui: &mut Ui, version: &Version, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    let painter = ui.painter_at(rect);
+    // No clip area of its own: each one is sent to the graphics chip separately.
+    let painter = ui.painter().clone();
     if selected {
         painter.rect_filled(rect, 0.0, crate::layout::ACTIVE);
     } else if response.hovered() {

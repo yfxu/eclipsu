@@ -189,11 +189,17 @@ impl System {
             std::fs::write(file, text)
         };
         let explain = |e: std::io::Error| e.to_string();
-        if let Some(id) = before {
-            write(self.previous_file(), id).map_err(explain)?;
+        if let Some(id) = &before {
+            write(self.previous_file(), id.clone()).map_err(explain)?;
         }
         write(self.desktop_file(), desktop_entry(program)).map_err(explain)?;
-        choose(DESKTOP_FILE)
+        choose(DESKTOP_FILE).inspect_err(|_| {
+            // Everything goes back to how it was. The first error is the one to show.
+            if let Some(id) = &before {
+                let _ = choose(id);
+            }
+            let _ = std::fs::remove_file(self.desktop_file());
+        })
     }
 
     /// Gives the links back to the program that had them before.
@@ -252,8 +258,13 @@ fn desktop_entry(program: &str) -> String {
             _ => quoted.push(c),
         }
     }
+    // Without a large desktop environment, `xdg-mime` ignores programs in quotation marks.
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/._-+".contains(c);
+    if !program.chars().all(is_plain) {
+        quoted = format!("\"{quoted}\"");
+    }
     format!(
-        "[Desktop Entry]\nType=Application\nName=osu! editor (links)\nExec=\"{quoted}\" {ARGUMENT} %u\n\
+        "[Desktop Entry]\nType=Application\nName=osu! editor (links)\nExec={quoted} {ARGUMENT} %u\n\
          MimeType={SCHEME};\nNoDisplay=true\nStartupNotify=false\n"
     )
 }
@@ -363,6 +374,7 @@ mod tests {
             let expected = parts(&[program, ARGUMENT, link]);
             assert_eq!(arguments(&desktop_entry(program), link), expected);
         }
+        assert!(desktop_entry("/usr/bin/editor").contains("\nExec=/usr/bin/editor --open-link %u\n"));
         assert!(is_id("a-b.desktop") && !is_id("../a.desktop") && !is_id(""));
     }
 }

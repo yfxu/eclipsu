@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index b5a7730..2b245c7 100644
+index 7404514..0cebfd3 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -17,6 +17,7 @@ eframe = { version = "0.38", default-features = false, features = ["clipboard",
@@ -8,86 +8,94 @@ index b5a7730..2b245c7 100644
  # For background images. egui already uses it for the clipboard.
 +glutin = { version = "0.32.3", default-features = false, features = ["egl"] }
  image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
- # For .osz packages.
- zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+ # For the version history. zip already uses it.
+ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 diff --git a/src/app.rs b/src/app.rs
-index d8dc0c1..3340a5a 100644
+index a53f95a..6962f59 100644
 --- a/src/app.rs
 +++ b/src/app.rs
-@@ -209,6 +209,23 @@ const CLICK_DISTANCE: f32 = 4.0;
+@@ -215,6 +215,15 @@ const CLICK_DISTANCE: f32 = 4.0;
  const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.03..=2.0;
  
  impl App {
 +    pub fn for_measuring(gl: &eframe::glow::Context) -> Self { Self::with_renderer(Some(SliderRenderer::new(gl).unwrap())) }
-+    pub fn load_for_measuring(&mut self, p: &Path) { self.load(p); self.settings.show_background = std::env::var("NOBG").is_err(); let e = self.editor.as_mut().unwrap(); e.seek(60000.0); eprintln!("{} objects, {} lines", e.map().objects.len(), e.map().timing_points.len()); }
++    pub fn load_for_measuring(&mut self, p: &Path, ctx: &egui::Context) { layout::apply_theme(ctx); self.settings.panel_open = std::env::var("PANEL").is_ok(); self.explorer = Explorer::new(find_songs_folder()); self.open_file(p, true, ctx); if let Ok(skin) = std::env::var("SKIN") { self.skin = Skin::open(Path::new(&skin)); } self.settings.show_background = std::env::var("NOBG").is_err(); let e = self.tab.editor.as_mut().unwrap(); e.seek(60000.0); eprintln!("{} objects, {} lines", e.map().objects.len(), e.map().timing_points.len()); }
 +    pub fn window_for_measuring(&mut self, ui: &mut egui::Ui) { self.window(ui) }
-+    pub fn time_for_measuring(&mut self, by: f64) -> f64 { let e = self.editor.as_mut().unwrap(); let t = e.time + by; e.seek(t); e.time }
++    pub fn time_for_measuring(&mut self, by: f64) -> f64 { let e = self.tab.editor.as_mut().unwrap(); let t = e.time + by; e.seek(t); e.time }
 +    pub fn areas_for_measuring(&self) -> Vec<(usize, Rect)> {
-+        let (p, t, s) = (self.playfield_area, self.timeline_area, self.seek_area);
-+        let all = |a: egui::Pos2, b: egui::Pos2| Rect::from_min_max(a, b);
-+        vec![
-+            (6, p),
-+            (4, all(egui::pos2(0.0, p.top()), p.left_bottom())),
-+            (5, all(p.right_top(), egui::pos2(9999.0, p.bottom()))),
-+            (3, all(egui::pos2(0.0, p.bottom()), egui::pos2(9999.0, s.bottom() + 99.0))),
-+            (2, all(egui::pos2(0.0, t.top() - 3.0), egui::pos2(9999.0, p.top()))),
-+            (1, all(egui::pos2(0.0, 0.0), egui::pos2(9999.0, t.top() - 3.0))),
-+        ]
++        let part = |id: &str| crate::measure::NAMES.iter().position(|n| *n == id);
++        self.drawn.0.iter().filter_map(|(id, r)| Some((part(id)?, *r))).collect()
 +    }
 +
      pub fn new(cc: &eframe::CreationContext, path: Option<&Path>) -> Result<Self, String> {
-         cc.egui_ctx.set_theme(egui::Theme::Dark);
+         layout::apply_theme(&cc.egui_ctx);
          // Ctrl with + and - would otherwise scale the interface.
-@@ -1936,6 +1953,8 @@ impl eframe::App for App {
+@@ -1742,6 +1751,8 @@ impl App {
+     }
  
- impl App {
      fn window(&mut self, ui: &mut egui::Ui) {
 +        use crate::measure::mark;
 +        mark("start");
          let ctx = ui.ctx().clone();
-         if ctx.input(|i| i.viewport().close_requested())
-             && !self.quitting
-@@ -1968,12 +1987,19 @@ impl App {
-             self.handle_wheel(&ctx);
+         if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+             // Another program may have changed them.
+@@ -1784,6 +1795,7 @@ impl App {
          }
          self.follow_background();
-+        mark("x");
-         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
-+        mark("x");
-         egui::Panel::top("timeline").show(ui, |ui| self.top(ui));
-+        mark("x");
-         egui::Panel::bottom("seek").show(ui, |ui| self.bottom(ui));
-+        mark("x");
-         egui::Panel::left("tools").resizable(false).exact_size(96.0).show(ui, |ui| self.tools(ui));
-+        mark("x");
-         egui::Panel::right("toggles").resizable(false).exact_size(120.0).show(ui, |ui| self.toggles(ui));
-+        mark("x");
-         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.playfield(ui));
-+        mark("x");
+         let before = self.shown_state();
++        mark("prepare");
+         self.regions(ui);
          self.finish_click(&ctx);
          self.show_settings(&ctx);
-         self.show_timing(&ctx);
-@@ -1990,6 +2016,7 @@ impl App {
+@@ -1813,6 +1825,7 @@ impl App {
          {
              self.message = e;
          }
-+        mark("end");
++        mark("windows");
      }
  }
  
+diff --git a/src/app/panels.rs b/src/app/panels.rs
+index 9f9313d..ccf4eb6 100644
+--- a/src/app/panels.rs
++++ b/src/app/panels.rs
+@@ -43,6 +43,7 @@ impl App {
+         let central = egui::CentralPanel::default().frame(egui::Frame::NONE);
+         let rect = central.show(ui, |ui| self.centre(ui)).response.rect;
+         self.drawn.0.push((layout::PLAYFIELD, rect));
++        crate::measure::mark(layout::PLAYFIELD);
+     }
+ 
+     fn region(
+@@ -60,6 +61,7 @@ impl App {
+             add(self, ui);
+         });
+         self.drawn.0.push((region.id, shown.response.rect));
++        crate::measure::mark(region.id);
+         shown.response.rect
+     }
+ 
+@@ -204,6 +206,7 @@ impl App {
+             self.panel(ui);
+         });
+         self.drawn.0.push((layout::PANEL.id, shown.response.rect));
++        crate::measure::mark(layout::PANEL.id);
+         shown.response.rect
+     }
+ 
 diff --git a/src/main.rs b/src/main.rs
-index 2cb4c3a..d041e4e 100644
+index 2bfbdef..539bc68 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -6,6 +6,7 @@
- mod app;
- mod export;
+@@ -10,6 +10,7 @@ mod history;
  mod input;
+ mod layout;
+ mod links;
 +mod measure;
  mod recovery;
  mod rendering;
- mod settings;
-@@ -15,6 +16,10 @@ mod ui;
+ mod session;
+@@ -20,6 +21,10 @@ mod ui;
  use std::path::PathBuf;
  
  fn main() -> eframe::Result {
@@ -96,14 +104,14 @@ index 2cb4c3a..d041e4e 100644
 +        return Ok(());
 +    }
      let path = std::env::args_os().nth(1).map(PathBuf::from);
-     let options = eframe::NativeOptions {
-         renderer: eframe::Renderer::Glow,
+     if path.as_deref() == Some(links::ARGUMENT.as_ref()) {
+         std::process::exit(links::open(&std::env::args().nth(2).unwrap_or_default()));
 diff --git a/src/measure.rs b/src/measure.rs
 new file mode 100644
-index 0000000..b0b7672
+index 0000000..08d1fe4
 --- /dev/null
 +++ b/src/measure.rs
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,124 @@
 +#![allow(unsafe_code)]
 +//! Times each part of a frame offscreen on the graphics chip. See `scripts/measure.sh`.
 +use crate::app::App;
@@ -117,6 +125,9 @@ index 0000000..b0b7672
 +
 +thread_local!(pub static MARKS: RefCell<Vec<(&'static str, Instant)>> = const { RefCell::new(vec![]) });
 +pub fn mark(name: &'static str) { MARKS.with(|m| m.borrow_mut().push((name, Instant::now()))); }
++
++/// The parts are timed in the order in which they are drawn.
++pub const NAMES: [&str; 12] = ["prepare", "menu", "status", "explorer", "tabs", "timeline", "seek", "panel", "tools", "toggles", "playfield", "windows"];
 +
 +fn med(v: &mut [f64]) -> f64 { v.sort_by(f64::total_cmp); if v.is_empty() { 0.0 } else { v[v.len() / 2] } }
 +fn p95(v: &mut [f64]) -> f64 { v.sort_by(f64::total_cmp); if v.is_empty() { 0.0 } else { v[v.len() * 95 / 100] } }
@@ -151,7 +162,7 @@ index 0000000..b0b7672
 +    ctx.set_theme(egui::Theme::Dark);
 +    let size = egui::vec2(W as f32 / ppp, H as f32 / ppp);
 +    let mut app = App::for_measuring(&gl);
-+    app.load_for_measuring(std::path::Path::new(path));
++    app.load_for_measuring(std::path::Path::new(path), &ctx);
 +    let mut clock = 0.0;
 +    let frame = |app: &mut App, clock: &mut f64| {
 +        *clock += 1.0 / 60.0;
@@ -170,7 +181,7 @@ index 0000000..b0b7672
 +        painter.paint_and_update_textures([W as u32, H as u32], ppp, &p, &mut out.textures_delta);
 +        std::thread::sleep(std::time::Duration::from_millis(10));
 +    }
-+    let names = ["prepare", "menu", "timeline", "seek", "tools", "toggles", "playfield", "windows"];
++    let names = NAMES;
 +    let mut code: Vec<Vec<f64>> = vec![vec![]; names.len()];
 +    let mut tess: Vec<Vec<f64>> = vec![vec![]; names.len()];
 +    let mut verts: Vec<Vec<f64>> = vec![vec![]; names.len()];
@@ -183,7 +194,7 @@ index 0000000..b0b7672
 +        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
 +        MARKS.with(|m| {
 +            let m = m.borrow();
-+            for i in 0..names.len() { code[i].push(ms(m[i].1, m[i + 1].1)); }
++            for pair in m.windows(2) { let i = names.iter().position(|n| *n == pair[1].0).unwrap(); code[i].push(ms(pair[0].1, pair[1].1)); }
 +        });
 +        let shapes = out.shapes.clone();
 +        let ta = Instant::now();
@@ -202,7 +213,7 @@ index 0000000..b0b7672
 +            let mut parts: Vec<Vec<egui::epaint::ClippedShape>> = vec![vec![]; names.len()];
 +            for s in shapes {
 +                let c = s.shape.visual_bounding_rect().intersect(s.clip_rect).center();
-+                let i = areas.iter().position(|(_, r)| r.contains(c)).map_or(7, |i| areas[i].0);
++                let i = areas.iter().position(|(_, r)| r.contains(c)).map_or(11, |i| areas[i].0);
 +                parts[i].push(s);
 +            }
 +            for (i, p) in parts.into_iter().enumerate() {
