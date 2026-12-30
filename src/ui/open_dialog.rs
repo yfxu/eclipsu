@@ -65,6 +65,21 @@ impl OpenDialog {
         dialog
     }
 
+    /// Starts in the songs folder, with the folder of the open map marked.
+    pub fn in_songs(current: Option<&Path>) -> Self {
+        let mut dialog = Self::at(Kind::Beatmap, songs_folder());
+        if let Some(folder) = current.and_then(Path::parent) {
+            dialog.mark(folder);
+        }
+        dialog
+    }
+
+    /// The folder whose files are listed.
+    #[cfg(test)]
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Chooses a song, starting in the folder for music.
     pub fn song() -> Self {
         let music = home().join("Music");

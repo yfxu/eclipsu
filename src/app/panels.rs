@@ -261,6 +261,7 @@ impl App {
             };
             ui.menu_button("File", |ui| {
                 item(ui, "Open…", "Ctrl+O", Action::Open);
+                item(ui, "Open from songs folder…", "Ctrl+L", Action::OpenSongs);
                 item(ui, "Save", "Ctrl+S", Action::Save);
                 item(ui, "Close tab", "Ctrl+W", Action::CloseTab);
                 ui.separator();

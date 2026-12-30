@@ -10,6 +10,7 @@ They are defined in `src/input.rs`.
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
 | `Ctrl+O` / `Ctrl+S` | Open / save |
+| `Ctrl+L` | Open, starting in the songs folder instead of the open map's |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+W` or `Ctrl+F4` | Close the tab. A middle click on the tab does too |
 | `Ctrl+Shift+E` | Show or hide the explorer |
@@ -174,6 +175,7 @@ and the timeline selects single ones. Wheel down seeks forward, `Up` goes to the
   clears the selection, in this order. Each press does one of them.
 - **`Ctrl+D`.** The wiki says "1 measure after last selected object", but stable was seen to add one more tick.
   Whether it counts from the start or the end of that object is unknown. Here it is the end.
+- **`Ctrl+L`** reverts to the saved map in stable. Here it opens the songs folder, as the user asked.
 - **`Ctrl+Up` / `Ctrl+Down`** change the speed in stable and also nudge the selection. Here the selection wins.
 
 ## Not implemented yet
@@ -181,4 +183,4 @@ and the timeline selects single ones. Wheel down seeks forward, `Up` goes to the
 | Shortcut | Phase |
 | :-- | :-- |
 | `F3` (timing tab) | 6 |
-| `Ctrl+L`, `Ctrl+N`, double click | 6 |
+| `Ctrl+N`, double click | 6 |

@@ -7,7 +7,7 @@ stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, 
 
 ## State
 
-Everything below works. All 238 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 239 tests pass, clippy is clean, and the release build is current.
 
 **V2 is built** in the git branch `v2`, and `master` still has V1. The user has tried it, and the first
 round of findings is fixed.
@@ -31,7 +31,7 @@ These were never part of V2:
 
 1. Commands to resnap all notes, move all notes in time, and recalculate slider lengths.
 2. Follow points, snaking sliders and hit animations.
-3. `Ctrl+L` (revert to saved) and `Ctrl+N` (clear all notes).
+3. Reverting to the saved map (`Ctrl+L` in stable, but taken here) and `Ctrl+N` (clear all notes).
 4. The points below.
 
 ## Open points

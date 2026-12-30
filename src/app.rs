@@ -525,8 +525,10 @@ impl App {
         if self.tab.drag.has_preview() {
             self.tab.drag = Drag::None;
         }
-        if action == Action::Open {
-            self.dialog = Dialog::Open(OpenDialog::new(self.tab.editor.as_ref().map(Editor::path)));
+        if matches!(action, Action::Open | Action::OpenSongs) {
+            let current = self.tab.editor.as_ref().map(Editor::path);
+            let start = if action == Action::Open { OpenDialog::new } else { OpenDialog::in_songs };
+            self.dialog = Dialog::Open(start(current));
             return;
         }
         if let Action::SwitchTab(by) = action {
@@ -598,6 +600,7 @@ impl App {
         let Some(editor) = &mut self.tab.editor else { return };
         match action {
             Action::Open
+            | Action::OpenSongs
             | Action::NewMap
             | Action::Save
             | Action::SwitchTab(_)

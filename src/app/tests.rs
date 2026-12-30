@@ -2235,3 +2235,24 @@ fn tab_and_arrows_move_the_same_mark_in_the_open_dialog() {
     assert_eq!(w.editor().path(), dir.join("b.osu"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn ctrl_l_opens_the_songs_folder() {
+    let dir = temporary("open-songs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.osu"), MAP).unwrap();
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.open_file(&dir.join("a.osu"), false, &ctx);
+    for (key, folder) in [(Key::O, dir.clone()), (Key::L, songs_folder())] {
+        w.key(Modifiers::CTRL, key);
+        let Dialog::Open(dialog) = &w.app.dialog else { panic!("{key:?} opens nothing") };
+        assert_eq!(dialog.folder(), folder);
+        w.key(NONE, Key::Escape);
+        assert!(matches!(w.app.dialog, Dialog::None));
+    }
+    // Without Ctrl it is still for the notes.
+    w.key(NONE, Key::L);
+    assert!(matches!(w.app.dialog, Dialog::None));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

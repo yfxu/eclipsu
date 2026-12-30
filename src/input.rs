@@ -15,6 +15,8 @@ pub enum Tool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Open,
+    /// Like `Open`, but starts in the songs folder.
+    OpenSongs,
     /// Asks for a song.
     NewMap,
     NewDifficulty,
@@ -176,6 +178,7 @@ fn action(modifiers: Modifiers, key: Key) -> Option<Action> {
             Key::Tab => SwitchTab(1),
             Key::F4 => CloseTab,
             Key::O => Open,
+            Key::L => OpenSongs,
             Key::S => Save,
             Key::Z => Undo,
             Key::Y => Redo,
