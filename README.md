@@ -3,16 +3,40 @@
 A lightweight osu!standard beatmap editor for Windows, Linux and macOS that follows the osu!stable editor.
 See [DESIGN.md](DESIGN.md) for the goals.
 
+## Building
+
+1. Install a current stable Rust, 1.96 or later, with [rustup](https://rustup.rs).
+2. Install what your system needs besides:
+
+   | System | Needs |
+   | --- | --- |
+   | Debian, Ubuntu, Mint | `sudo apt install build-essential pkg-config libasound2-dev` |
+   | Fedora | `sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel` |
+   | Arch | `sudo pacman -S --needed base-devel alsa-lib` |
+   | Windows | Visual Studio Build Tools with **Desktop development with C++** |
+   | macOS | `xcode-select --install` |
+
+3. Build it in the folder of this repository:
+
+   ```sh
+   cargo build --release
+   ```
+
+The program is then `target/release/eclipsu`, or `target\release\eclipsu.exe` on Windows. The first build takes some
+minutes, later ones less. If the computer runs out of memory, build fewer parts at once with `cargo build --release -j 2`.
+
+To build and start it at once, with or without a map:
+
 ```sh
 cargo run --release -- "path/to/map.osu"
 ```
 
-On Linux, building needs the ALSA headers (`libasound2-dev`).
+## Songs folder
 
 The songs folder of osu! is searched in the usual places. If it is not found, choose it under **Settings → Folders**.
 The variable `OSU_SONGS_DIR` works too.
 
-### Differences between the systems
+## Differences between the systems
 
 - Clicked `osu://edit` timestamps only open here on Linux. Pasting them works everywhere.
 - On macOS, Cmd does what Ctrl does elsewhere.
