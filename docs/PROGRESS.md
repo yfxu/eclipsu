@@ -48,7 +48,7 @@ lines and the beatmap page. All that a held key changes is one undo step. What w
 
 The user wants to share the editor with friends. Decided: MIT licence, Windows and Linux (macOS if possible), releases
 built by GitHub Actions, and the name `eclipsu`, chosen on 2026-12-30. The
-repository on GitHub is still called `idesu`. The first start under the new name moves the settings, the history and
+repository on GitHub has that name too. The first start under the new name moves the settings, the history and
 the link handler from `osu-stable-editor` (`folders::follow_rename`).
 
 - The workflows in `.github/workflows` have never run. The first push runs `check.yml`: look at its result.
