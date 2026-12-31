@@ -29,15 +29,16 @@ impl App {
             );
             self.remember_size(ui, rect.width(), |s| &mut s.explorer_size);
         }
+        self.region(ui, &layout::TOOLBAR, None, normal, ROW, Self::toolbar);
         self.region(ui, &layout::TABS, None, sunken, FLAT, Self::tab_row);
         if self.tab.editor.is_some() {
             self.region(ui, &layout::TIMELINE, None, normal, FLAT, Self::top);
-            self.region(ui, &layout::SEEK, None, normal, ROW, Self::bottom);
             if self.settings.panel_open {
                 let size = self.settings.panel_size;
                 let rect = self.lower_panel(ui, size as f32);
                 self.remember_size(ui, rect.height(), |s| &mut s.panel_size);
             }
+            self.region(ui, &layout::SEEK, None, normal, ROW, Self::bottom);
             self.region(ui, &layout::TOOLS, None, normal, FLAT, Self::tools);
             self.region(ui, &layout::TOGGLES, None, normal, FLAT, Self::toggles);
         }
@@ -58,12 +59,14 @@ impl App {
         margin: Margin,
         add: fn(&mut Self, &mut egui::Ui),
     ) -> Rect {
+        let place = self.drawn.0.len();
         let shown = region.panel(size, fill, margin).show(ui, |ui| {
             // Otherwise a short row would leave the panel smaller than defined.
             ui.set_min_size(ui.available_size());
             add(self, ui);
         });
-        self.drawn.0.push((region.id, shown.response.rect));
+        // Before those that are in it.
+        self.drawn.0.insert(place, (region.id, shown.response.rect));
         shown.response.rect
     }
 
@@ -90,9 +93,9 @@ impl App {
         } else if let Some(file) = self.tabs.active_file() {
             file.show(ui, self.settings.volume());
         } else {
-            let hint = match self.settings.keys.text(&Action::Open) {
+            let hint = match self.settings.keys.text(&Action::SearchSongs) {
                 key if key.is_empty() => "Choose a map on the left".into(),
-                key => format!("Choose a map on the left, or press {key}"),
+                key => format!("Choose a map on the left, or press {key} to search"),
             };
             let font = egui::FontId::proportional(18.0);
             let centre = ui.max_rect().center();
@@ -108,7 +111,7 @@ impl App {
 
     /// Whether the mouse is over something that has its own use for the wheel.
     pub(super) fn is_wheel_taken(&self, at: Option<Pos2>) -> bool {
-        let regions = [&layout::EXPLORER, &layout::PANEL, &layout::TABS, &layout::MENU];
+        let regions = [&layout::EXPLORER, &layout::PANEL, &layout::TABS, &layout::MENU, &layout::TOOLBAR];
         let is_in = |r: &Region, at| self.drawn.get(r.id).is_some_and(|rect| rect.contains(at));
         at.is_some_and(|at| regions.iter().any(|r| is_in(r, at)))
     }
@@ -117,14 +120,72 @@ impl App {
 
     fn explorer(&mut self, ui: &mut egui::Ui) {
         let active = self.tabs.active().map(|t| t.path.clone());
+        self.show_difficulties(ui, active.as_deref());
         let hint = self.settings.keys.hint("Hide the explorer", &Action::Explorer);
         match self.explorer.show(ui, active.as_deref(), &hint) {
             Some(explorer::Request::Open { path, keep }) => self.explorer_request = Some((path, keep, false)),
             Some(explorer::Request::OpenAsText(path)) => self.explorer_request = Some((path, false, true)),
             Some(explorer::Request::ShowFolder(path)) => self.show_folder(&path),
             Some(explorer::Request::Hide) => self.toggle_explorer(),
+            Some(explorer::Request::ChooseSongs) => self.dialog = Dialog::Open(OpenDialog::songs()),
             None => {}
         }
+    }
+
+    /// The lower part of the explorer. Folded, only its title is left.
+    fn show_difficulties(&mut self, ui: &mut egui::Ui, active: Option<&Path>) {
+        let is_open = self.settings.difficulties_open;
+        let hint = self.settings.keys.hint("Difficulties of this mapset", &Action::Difficulties);
+        let fill = layout::colours(ui.ctx()).sunken;
+        let panel = if is_open {
+            // The explorer always keeps some room.
+            let (low, high) = layout::DIFFICULTIES.resizable.unwrap_or_default();
+            let high = (ui.available_height() - 160.0).clamp(low, high);
+            let size = (self.settings.difficulties_size as f32).min(high);
+            layout::DIFFICULTIES.panel(Some(size), fill, FLAT).size_range(low..=high)
+        } else {
+            // Another id, because egui remembers the size.
+            let panel = egui::Panel::bottom(egui::Id::unique("folded difficulties"));
+            let panel = panel.frame(egui::Frame::new().fill(fill)).resizable(false);
+            panel.exact_size(difficulties::TITLE)
+        };
+        let shown = panel.show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            self.difficulties.show(ui, active, is_open, &hint)
+        });
+        let rect = shown.response.rect;
+        self.drawn.0.push((layout::DIFFICULTIES.id, rect));
+        if is_open {
+            self.remember_size(ui, rect.height(), |s| &mut s.difficulties_size);
+        }
+        self.use_difficulties(shown.inner);
+    }
+
+    pub(super) fn use_difficulties(&mut self, request: Option<difficulties::Request>) {
+        match request {
+            Some(difficulties::Request::Open { path, keep }) => {
+                self.explorer_request = Some((path, keep, false));
+            }
+            Some(difficulties::Request::Fold) => {
+                self.settings.difficulties_open = !self.settings.difficulties_open;
+                self.save_settings();
+            }
+            None => {}
+        }
+    }
+
+    /// Lets up and down go through the difficulties of the open mapset. Without one, a map has to
+    /// be found first.
+    pub(super) fn choose_difficulty(&mut self, ctx: &egui::Context) {
+        self.difficulties.follow(self.tabs.active().map(|t| t.path.as_path()));
+        if self.difficulties.is_empty() {
+            return self.search_songs(ctx);
+        }
+        if !self.settings.explorer_open || !self.settings.difficulties_open {
+            (self.settings.explorer_open, self.settings.difficulties_open) = (true, true);
+            self.save_settings();
+        }
+        difficulties::focus(ctx);
     }
 
     pub(super) fn toggle_explorer(&mut self) {
@@ -145,19 +206,35 @@ impl App {
     }
 
     /// Shows or hides the lower panel, or changes what is in it.
-    pub(super) fn toggle_panel(&mut self, history: bool) {
-        let shown = self.settings.panel_open && self.settings.panel_history == history;
-        (self.settings.panel_open, self.settings.panel_history) = (!shown, history);
+    pub(super) fn toggle_panel(&mut self, tab: PanelTab) {
+        let is_shown = self.shown_panel() == Some(tab);
+        (self.settings.panel_open, self.settings.panel_tab) = (!is_shown, tab);
         self.save_settings();
+    }
+
+    /// What the lower panel shows, if it is open.
+    pub(super) fn shown_panel(&self) -> Option<PanelTab> {
+        let tab = match self.settings.panel_tab {
+            // It is a window again.
+            PanelTab::Setup if !self.settings.attach_windows => PanelTab::AiMod,
+            tab => tab,
+        };
+        self.settings.panel_open.then_some(tab)
+    }
+
+    /// Shows a window that was opened in the lower panel, if windows are attached.
+    pub(super) fn show_attached(&mut self, tab: PanelTab) {
+        if self.settings.attach_windows && self.shown_panel() != Some(tab) {
+            (self.settings.panel_open, self.settings.panel_tab) = (true, tab);
+            self.save_settings();
+        }
     }
 
     /// Opens a folder in the file manager.
     pub(super) fn show_folder(&mut self, path: &Path) {
         let folder = if path.is_dir() { Some(path) } else { path.parent() };
         let Some(folder) = folder else { return };
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(folder);
-        if let Err(e) = crate::start(command) {
+        if let Err(e) = crate::folders::open(folder) {
             self.message = format!("The folder cannot be opened: {e}");
         }
     }
@@ -193,9 +270,8 @@ impl App {
     fn lower_panel(&mut self, ui: &mut egui::Ui, size: f32) -> Rect {
         // The playfield always keeps some room.
         let (low, high) = layout::PANEL.resizable.unwrap_or_default();
-        let high = (ui.available_height() - 140.0).clamp(low, high);
-        let panel =
-            layout::PANEL.panel(Some(size), layout::colours(ui.ctx()).sunken, Margin::symmetric(8, 4));
+        let high = (ui.available_height() - layout::SEEK.size - 140.0).clamp(low, high);
+        let panel = layout::PANEL.panel(Some(size), layout::colours(ui.ctx()).sunken, PANEL_MARGIN);
         let shown = panel.size_range(low..=high).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             self.panel(ui);
@@ -206,25 +282,48 @@ impl App {
 
     fn panel(&mut self, ui: &mut egui::Ui) {
         let mut action = None;
-        ui.horizontal(|ui| {
-            let history = self.settings.panel_history;
+        let mut is_hidden = false;
+        let Some(shown) = self.shown_panel() else { return };
+        // A bar of its own over the whole width, so that the tabs stand out from what is below.
+        let c = layout::colours(ui.ctx());
+        let row = Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.available_width(), PANEL_TAB));
+        let bar = row.expand2(egui::vec2(f32::from(PANEL_MARGIN.left), 0.0));
+        ui.painter().rect_filled(bar, 0.0, c.grey(44));
+        ui.painter().hline(bar.x_range(), bar.bottom(), (1.0, c.grey(80)));
+        let layout = Layout::left_to_right(Align::Center);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(row).layout(layout), |ui| {
+            ui.set_min_size(row.size());
+            ui.spacing_mut().item_spacing.x = 2.0;
             let (count, _) = self.aimod.count(&self.settings);
-            if ui.selectable_label(!history, crate::aimod::title(count)).clicked() && history {
-                action = Some(Action::AiMod);
-            }
-            if ui.selectable_label(history, "History").clicked() && !history {
-                action = Some(Action::History);
+            let tabs = [
+                (PanelTab::AiMod, crate::aimod::title(count), Action::AiMod),
+                (PanelTab::History, "History".into(), Action::History),
+                (PanelTab::Timing, "Timing".into(), Action::TimingLines),
+                (PanelTab::Setup, "Song setup".into(), Action::SetupWindow),
+            ];
+            let is_there = |tab: PanelTab| tab != PanelTab::Setup || self.settings.attach_windows;
+            for (tab, name, value) in tabs.into_iter().filter(|t| is_there(t.0)) {
+                if panel_tab(ui, &name, shown == tab, bar.y_range()).clicked() && shown != tab {
+                    action = Some(value);
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add(egui::Button::new("Hide").frame(false)).clicked() {
-                    action = Some(if history { Action::History } else { Action::AiMod });
+                    is_hidden = true;
                 }
             });
         });
-        if self.settings.panel_history {
-            self.history_panel(ui);
-        } else {
-            match self.aimod.show(ui, &mut self.settings) {
+        match shown {
+            PanelTab::History => self.history_panel(ui),
+            PanelTab::Timing => self.timing_lines(ui),
+            PanelTab::Setup => {
+                let Some(editor) = &self.tab.editor else { return };
+                // It can be hidden in this tab while it was opened in another.
+                self.tab.setup.open = true;
+                let request = self.tab.setup.show_attached(ui, editor);
+                self.finish_setup(request, ui.ctx());
+            }
+            PanelTab::AiMod => match self.aimod.show(ui, &mut self.settings) {
                 Ok(Some(message)) => {
                     if let Some(editor) = &mut self.tab.editor {
                         editor.show(&message.objects, message.time);
@@ -233,10 +332,31 @@ impl App {
                 }
                 Ok(None) => {}
                 Err(e) => self.message = e,
-            }
+            },
         }
         if let Some(action) = action {
             self.run(action, ui.ctx());
+        }
+        if is_hidden {
+            self.settings.panel_open = false;
+            self.save_settings();
+        }
+    }
+
+    /// The table of timing lines, or the whole timing window if that is attached.
+    fn timing_lines(&mut self, ui: &mut egui::Ui) {
+        let Some(editor) = &mut self.tab.editor else { return };
+        let revision = editor.revision();
+        if self.settings.attach_windows && self.tab.timing.open {
+            let request = self.tab.timing.show_attached(ui, editor, &self.settings.keys);
+            self.finish_timing(request, revision, ui.ctx());
+            return;
+        }
+        let is_staged = self.tab.timing.is_staged();
+        match self.tab.timing_panel.show(ui, editor, is_staged, &self.settings.keys) {
+            Some(timing_table::Request::Explain(why)) => self.message = why.into(),
+            Some(timing_table::Request::Window) => self.run(Action::TimingWindow, ui.ctx()),
+            None => {}
         }
     }
 
@@ -251,6 +371,7 @@ impl App {
         // As high as the buttons on the right, and in the middle like them.
         ui.add_space((ui.available_height() - TITLE_BUTTON.y) / 2.0);
         ui.spacing_mut().interact_size.y = TITLE_BUTTON.y;
+        let has_page = self.web_page().is_some();
         egui::MenuBar::new().ui(ui, |ui| {
             let mut item = |ui: &mut egui::Ui, text: &str, value: Action| {
                 let shortcut = keys.text(&value);
@@ -263,18 +384,18 @@ impl App {
                 }
             };
             ui.menu_button("File", |ui| {
-                item(ui, "Open…", Action::Open);
                 item(ui, "Import .osz…", Action::Import);
                 item(ui, "Search songs", Action::SearchSongs);
                 item(ui, "Save", Action::Save);
                 item(ui, "Close tab", Action::CloseTab);
                 ui.separator();
-                item(ui, "New beatmap…", Action::NewMap);
                 item(ui, "New difficulty…", Action::NewDifficulty);
+                item(ui, "New beatmapset…", Action::NewMap);
                 ui.separator();
                 item(ui, "Set background image…", Action::SetBackground);
                 item(ui, "Export as .osz", Action::Export);
                 item(ui, "Open folder", Action::ShowFolder);
+                ui.add_enabled_ui(has_page, |ui| item(ui, "Open beatmap page", Action::ShowWebsite));
             });
             ui.menu_button("Edit", |ui| {
                 item(ui, "Undo", Action::Undo);
@@ -303,6 +424,8 @@ impl App {
                 let (polygon, stream) = (generate_window::Kind::Polygon, generate_window::Kind::Stream);
                 item(ui, "Create polygon circles…", Action::Generate(polygon));
                 item(ui, "Convert slider to stream…", Action::Generate(stream));
+                item(ui, "Merge sliders", Action::MergeSliders);
+                item(ui, "Slider tumours…", Action::Tumours);
                 ui.separator();
                 item(ui, "Insert break", Action::AddBreak);
                 item(ui, "Remove break", Action::RemoveBreak);
@@ -310,10 +433,13 @@ impl App {
             });
             ui.menu_button("View", |ui| {
                 item(ui, "Explorer", Action::Explorer);
+                item(ui, "Difficulties of this mapset", Action::Difficulties);
                 item(ui, "AiMod", Action::AiMod);
                 item(ui, "Version history", Action::History);
+                item(ui, "Timing lines", Action::TimingLines);
                 ui.separator();
                 item(ui, "Text of this difficulty", Action::ShowText);
+                item(ui, "Draw on the playfield", Action::Pens);
                 ui.separator();
                 for (text, steps) in [("Zoom timeline in", 1), ("Zoom timeline out", -1)] {
                     if ui.add(egui::Button::new(text).shortcut_text("Alt+wheel")).clicked() {
@@ -382,46 +508,146 @@ impl App {
         ui.painter().galley(at, galley, layout::colours(ui.ctx()).text);
     }
 
-    /// AiMod, export and folder, from right to left.
+    /// The tabs of the lower panel, export and folder, from right to left.
     fn title_buttons(&self, ui: &mut egui::Ui) -> Option<Action> {
         let (has_map, has_tab) = (self.tab.editor.is_some(), self.tabs.active().is_some());
         let (count, has_error) = if has_map { self.aimod.count(&self.settings) } else { (0, false) };
-        let is_open = has_map && self.settings.panel_open && !self.settings.panel_history;
+        let has_page = self.web_page().is_some();
+        let page_hint = match has_page {
+            true => "Open the beatmap page in the browser",
+            false => "No beatmap page: this difficulty has no beatmap ID",
+        };
+        let is_open = |tab| has_map && self.shown_panel() == Some(tab);
         let aimod = format!("{}: find common mistakes", crate::aimod::title(count));
         ui.spacing_mut().item_spacing.x = 4.0;
         let mut action = None;
         for (icon, hint, value, enabled, on) in [
             (Icon::Folder, "Open the folder in the file manager", Action::ShowFolder, has_tab, false),
+            (Icon::Website, page_hint, Action::ShowWebsite, has_page, false),
             (Icon::Export, "Export as .osz", Action::Export, has_map, false),
-            (Icon::Check, aimod.as_str(), Action::AiMod, has_map, is_open),
+            (Icon::Timing, "Timing lines", Action::TimingLines, has_map, is_open(PanelTab::Timing)),
+            (Icon::History, "Version history", Action::History, has_map, is_open(PanelTab::History)),
+            (Icon::Check, aimod.as_str(), Action::AiMod, has_map, is_open(PanelTab::AiMod)),
         ] {
-            let (rect, _) = ui.allocate_exact_size(TITLE_BUTTON, Sense::hover());
-            let sense = if enabled { Sense::click() } else { Sense::hover() };
-            let response = ui.interact(rect, egui::Id::unique(("title button", icon as u8)), sense);
-            let painter = ui.painter();
-            let c = layout::colours(ui.ctx());
-            if on {
-                painter.rect_filled(rect, 3.0, c.active);
-            } else if enabled && response.hovered() {
-                painter.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
-            }
-            let colour = match (enabled, on || response.hovered()) {
-                (false, _) => c.dim.gamma_multiply(0.5),
-                (true, true) => c.strong,
-                (true, false) => c.text,
-            };
             let is_aimod = icon == Icon::Check;
             // To the left, where the badge leaves room.
-            let centre = rect.center() - egui::vec2(if is_aimod { 5.0 } else { 0.0 }, 0.0);
-            icon.paint(painter, centre, colour);
+            let shift = if is_aimod { -5.0 } else { 0.0 };
+            let response = icon_button(ui, TITLE_BUTTON, icon, shift, enabled, on);
             if is_aimod && count > 0 {
-                badge(painter, centre + egui::vec2(9.0, -4.0), count, has_error);
+                let centre = response.rect.center() + egui::vec2(shift, 0.0);
+                badge(ui.painter(), centre + egui::vec2(9.0, -4.0), count, has_error);
             }
             if response.on_hover_text(self.settings.keys.hint(hint, &value)).clicked() {
                 action = Some(value);
             }
         }
         action
+    }
+
+    /// New maps, and everything in the Edit menu.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        /// What a button needs.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Needs {
+            Nothing,
+            Map,
+            Selection,
+            Undo,
+            Redo,
+        }
+        use Action as A;
+        let transform = |t| A::Transform(t);
+        let (rotate, scale) = (transform_window::Kind::Rotate, transform_window::Kind::Scale);
+        let (polygon, stream) = (generate_window::Kind::Polygon, generate_window::Kind::Stream);
+        let groups = [
+            vec![
+                (Icon::NewDifficulty, "New difficulty", A::NewDifficulty, Needs::Map),
+                (Icon::NewMap, "New beatmapset", A::NewMap, Needs::Nothing),
+            ],
+            vec![(Icon::Undo, "Undo", A::Undo, Needs::Undo), (Icon::Redo, "Redo", A::Redo, Needs::Redo)],
+            vec![
+                (Icon::Cut, "Cut", A::Cut, Needs::Selection),
+                (Icon::Copy, "Copy", A::Copy, Needs::Map),
+                // The text is asked for first.
+                (Icon::Paste, "Paste", A::Paste(String::new()), Needs::Map),
+                (Icon::Clone, "Clone", A::Clone, Needs::Selection),
+            ],
+            vec![
+                (Icon::SelectAll, "Select all", A::SelectAll, Needs::Map),
+                (Icon::Delete, "Delete", A::Delete, Needs::Selection),
+            ],
+            vec![
+                (Icon::Reverse, "Reverse selection", A::Reverse, Needs::Selection),
+                (
+                    Icon::FlipHorizontally,
+                    "Flip horizontally",
+                    transform(Transform::FlipHorizontally),
+                    Needs::Selection,
+                ),
+                (
+                    Icon::FlipVertically,
+                    "Flip vertically",
+                    transform(Transform::FlipVertically),
+                    Needs::Selection,
+                ),
+                (Icon::QuarterRight, "Rotate 90° clockwise", quarter_turn(90.0), Needs::Selection),
+                (Icon::QuarterLeft, "Rotate 90° anticlockwise", quarter_turn(-90.0), Needs::Selection),
+                (Icon::Rotate, "Rotate by…", A::TransformBy(rotate), Needs::Selection),
+                (Icon::Scale, "Scale by…", A::TransformBy(scale), Needs::Selection),
+            ],
+            vec![
+                (Icon::Polygon, "Create polygon circles…", A::Generate(polygon), Needs::Map),
+                (Icon::Stream, "Convert slider to stream…", A::Generate(stream), Needs::Selection),
+                (Icon::Merge, "Merge sliders", A::MergeSliders, Needs::Selection),
+                (Icon::Tumour, "Slider tumours…", A::Tumours, Needs::Selection),
+            ],
+            vec![
+                (Icon::AddBreak, "Insert break", A::AddBreak, Needs::Map),
+                (Icon::RemoveBreak, "Remove break", A::RemoveBreak, Needs::Map),
+                (Icon::ResetBreaks, "Reset breaks", A::ResetBreaks, Needs::Map),
+            ],
+            vec![(Icon::Pen, "Draw on the playfield", A::Pens, Needs::Map)],
+        ];
+        const GAP: f32 = 9.0;
+        let count = groups.iter().map(Vec::len).sum::<usize>() as f32;
+        let room = ui.available_width() - GAP * (groups.len() - 1) as f32;
+        // Narrower beside a wide explorer.
+        let size = egui::vec2((room / count).floor().clamp(16.0, 28.0), 24.0);
+        // Some of them are for the changes in the timing window while it is open.
+        let timing = self.tab.timing.open;
+        let editor = self.tab.editor.as_ref();
+        let has = |needs| {
+            let Some(editor) = editor else { return needs == Needs::Nothing };
+            match needs {
+                Needs::Nothing | Needs::Map => true,
+                Needs::Selection => timing || !editor.selection().is_empty(),
+                Needs::Undo => timing || editor.can_undo(false),
+                Needs::Redo => timing || editor.can_undo(true),
+            }
+        };
+        let mut action = None;
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (i, group) in groups.into_iter().enumerate() {
+                if i > 0 {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(GAP, 16.0), Sense::hover());
+                    let line = layout::colours(ui.ctx()).line;
+                    ui.painter().vline(rect.center().x, rect.y_range(), (1.0, line));
+                }
+                for (icon, name, value, needs) in group {
+                    let on = icon == Icon::Pen && self.tab.pens.open;
+                    let response = icon_button(ui, size, icon, 0.0, has(needs), on);
+                    if response.on_hover_text(self.settings.keys.hint(name, &value)).clicked() {
+                        action = Some(value);
+                    }
+                }
+            }
+        });
+        match action {
+            Some(Action::Paste(_)) => self.keys.request_paste(ui.ctx()),
+            Some(action) => self.run(action, ui.ctx()),
+            None => {}
+        }
     }
 
     /// What the status bar says about the selection, with the colour of the combo.
@@ -478,19 +704,22 @@ impl App {
     fn toggles(&mut self, ui: &mut egui::Ui) {
         const SPACES: f32 = 2.0 * 9.0;
         ui.spacing_mut().item_spacing.y = 0.0;
-        // Nine buttons share the height, so that they also fit above the open panel.
+        // Seven buttons and the sample sets share the height, so that they also fit above the open
+        // panel.
         let colours = self.tab.editor.as_ref().map_or(0, |e| e.combo_colours().len());
         // Smaller if the open panel leaves little room.
         let dot = if ui.available_height() < 360.0 { 16.0 } else { 22.0 };
-        let height =
-            ((ui.available_height() - SPACES - dots_height(colours, dot)) / 9.0).clamp(20.0, 40.0).floor();
+        let room = ui.available_height() - SPACES - dots_height(colours, dot);
+        let height = |sets: f32| ((room - 2.0 * sets) / 7.0).floor();
+        let is_low = height(SETS_HEIGHT) < 30.0;
+        let height = height(if is_low { LOW_SETS_HEIGHT } else { SETS_HEIGHT }).clamp(18.0, 40.0);
         let area = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden);
-        area.show(ui, |ui| self.toggle_buttons(ui, height, dot));
+        area.show(ui, |ui| self.toggle_buttons(ui, height, dot, is_low));
     }
 
-    fn toggle_buttons(&mut self, ui: &mut egui::Ui, height: f32, dot: f32) {
+    fn toggle_buttons(&mut self, ui: &mut egui::Ui, height: f32, dot: f32, is_low: bool) {
         let combo = self.tab.editor.as_ref().map_or(self.tab.new_combo, |e| {
             let mut selected = e.selected_objects().peekable();
             if selected.peek().is_none() { self.tab.new_combo } else { selected.all(|o| o.new_combo) }
@@ -520,8 +749,8 @@ impl App {
             }
         }
         divider(ui);
-        self.sample_set(ui, Part::Normal, "Sample set", "Sample set", height);
-        self.sample_set(ui, Part::Additions, "Additions", "Sample set of additions", height);
+        self.sample_set(ui, Part::Normal, "Sample set", is_low);
+        self.sample_set(ui, Part::Additions, "Additions", is_low);
     }
 
     /// The map's combo colours, to choose one for the selected combos or the next one.
@@ -573,29 +802,63 @@ impl App {
         }
     }
 
-    fn sample_set(&mut self, ui: &mut egui::Ui, part: Part, name: &str, hint: &str, height: f32) {
+    /// The name of a sample set with a button for each choice.
+    fn sample_set(&mut self, ui: &mut egui::Ui, part: Part, name: &str, is_low: bool) {
         let Some(editor) = &self.tab.editor else { return };
         let mut sets = editor.current_hitsounds().into_iter().map(|h| h.sample_set(part));
         let first = sets.next().unwrap_or(0);
+        // Nothing is marked if the selected objects differ.
         let current = sets.all(|s| s == first).then_some(SampleSet::from_number(first));
-        let choices = [
+        let height = if is_low { LOW_SETS_HEIGHT } else { SETS_HEIGHT };
+        let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+        let area = area.shrink2(egui::vec2(3.0, 0.0));
+        let c = layout::colours(ui.ctx());
+        let (title, columns) = if is_low { (12.0, 4) } else { (20.0, 2) };
+        let font = |size| egui::FontId::proportional(size);
+        let at = egui::pos2(
+            area.center().x,
+            area.bottom() - height + title / 2.0 + if is_low { 0.0 } else { 2.0 },
+        );
+        ui.painter().text(
+            at,
+            egui::Align2::CENTER_CENTER,
+            name,
+            font(if is_low { 9.5 } else { 11.0 }),
+            c.dim,
+        );
+        let rows = 4 / columns;
+        let size = egui::vec2(area.width() / columns as f32, (height - title) / rows as f32);
+        let mut chosen = None;
+        for (i, (text, set)) in [
             ("Auto", None),
             ("Normal", Some(SampleSet::Normal)),
             ("Soft", Some(SampleSet::Soft)),
             ("Drum", Some(SampleSet::Drum)),
-        ];
-        let value = choices.iter().find(|c| current == Some(c.1)).map_or("Mixed", |c| c.0);
-        let face = Face { on: false, warn: false, icon: None, text: name, key: value };
-        let keys = choices.map(|c| Action::SampleSet(part, c.1));
-        let response = face.show(ui, height).on_hover_text(self.settings.keys.hint_all(hint, &keys));
-        let mut chosen = None;
-        egui::Popup::menu(&response).show(|ui| {
-            for (text, set) in choices {
-                if ui.selectable_label(current == Some(set), text).clicked() {
-                    chosen = Some(set);
-                }
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let corner = egui::vec2((i % columns) as f32 * size.x, title + (i / columns) as f32 * size.y);
+            let rect = Rect::from_min_size(area.min + corner, size);
+            let id = egui::Id::unique(("sample set", part == Part::Normal, i));
+            let response = ui.interact(rect, id, Sense::click());
+            let on = current == Some(set);
+            let painter = ui.painter();
+            if on {
+                painter.rect_filled(rect.shrink(1.0), 3.0, c.active);
+            } else if response.hovered() {
+                painter.rect_filled(rect.shrink(1.0), 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            } else {
+                painter.rect_filled(rect.shrink(1.0), 3.0, c.veil(14));
             }
-        });
+            let shown = if is_low { &text[..1] } else { text };
+            let colour = if on { c.strong } else { c.text };
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, shown, font(10.0), colour);
+            let hint = self.settings.keys.hint(&format!("{name}: {text}"), &Action::SampleSet(part, set));
+            if response.on_hover_text(hint).clicked() {
+                chosen = Some(set);
+            }
+        }
         if let Some(set) = chosen {
             self.run(Action::SampleSet(part, set), ui.ctx());
         }
@@ -676,6 +939,31 @@ impl App {
     }
 }
 
+/// The height of the bar with the tabs of the lower panel, which touches its upper edge.
+const PANEL_TAB: f32 = 26.0;
+const PANEL_MARGIN: Margin = Margin { left: 8, right: 8, top: 0, bottom: 4 };
+
+/// A tab of the lower panel, as high as its bar. The open one is marked like the tabs of files.
+fn panel_tab(ui: &mut egui::Ui, name: &str, is_open: bool, height: egui::Rangef) -> egui::Response {
+    let c = layout::colours(ui.ctx());
+    let font = egui::FontId::proportional(13.0);
+    let text = ui.painter().layout_no_wrap(name.into(), font, Color32::PLACEHOLDER);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(text.size().x + 24.0, height.span()), Sense::click());
+    let colour = if is_open {
+        ui.painter().rect_filled(rect, 0.0, c.active);
+        ui.painter().hline(rect.x_range(), rect.top() + 1.0, (2.0, c.accent));
+        c.strong
+    } else {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 0.0, c.veil(24));
+        }
+        c.grey(215)
+    };
+    ui.painter().galley_with_override_text_color(rect.center() - text.size() / 2.0, text, colour);
+    response
+}
+
 /// Combo colours in one row, and the width in which each can be clicked.
 const DOTS: usize = 2;
 const DOT_WIDTH: f32 = 30.0;
@@ -683,6 +971,38 @@ const DOT_WIDTH: f32 = 30.0;
 /// The height of the combo colours. A single one leaves nothing to choose.
 fn dots_height(colours: usize, row: f32) -> f32 {
     if colours < 2 { 0.0 } else { colours.div_ceil(DOTS) as f32 * row + 4.0 }
+}
+
+/// The height of the name and buttons of a sample set, and that if there is little room.
+const SETS_HEIGHT: f32 = 62.0;
+const LOW_SETS_HEIGHT: f32 = 26.0;
+
+/// A button with only an icon. `shift` moves the icon to the right.
+fn icon_button(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    icon: Icon,
+    shift: f32,
+    enabled: bool,
+    on: bool,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, egui::Id::unique(("icon button", icon as u8)), sense);
+    let painter = ui.painter();
+    let c = layout::colours(ui.ctx());
+    if on {
+        painter.rect_filled(rect, 3.0, c.active);
+    } else if enabled && response.hovered() {
+        painter.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let colour = match (enabled, on || response.hovered()) {
+        (false, _) => c.dim.gamma_multiply(0.5),
+        (true, true) => c.strong,
+        (true, false) => c.text,
+    };
+    icon.paint(painter, rect.center() + egui::vec2(shift, 0.0), colour);
+    response
 }
 
 /// Width and height of the buttons beside the title.

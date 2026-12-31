@@ -2,6 +2,8 @@
 
 use crate::aimod::AiMod;
 use crate::export;
+use crate::feedback::{Feedback, Heard};
+use crate::folders;
 use crate::history;
 use crate::import::{self, Imported, is_package};
 use crate::input::{self, Action, Keys, Tool, Typing, Wheel, quarter_turn};
@@ -11,25 +13,31 @@ use crate::recovery::{self, Found};
 use crate::rendering::background::Background;
 use crate::rendering::playfield::{Ghost, Scene, View};
 use crate::rendering::skin::Skin;
-use crate::rendering::sliders::SliderRenderer;
+use crate::rendering::sliders::{Shadow, SliderRenderer};
+use crate::rendering::storyboard::Storyboards;
 use crate::rendering::timeline::Timeline;
+use crate::rendering::waveform::SongWave;
 use crate::rendering::{SELECTED, colour};
 use crate::session;
-use crate::settings::Settings;
+use crate::settings::{PanelTab, Settings};
 use crate::sounds::SoundLibrary;
 use crate::ui::{
     Popup,
+    difficulties::{self, Difficulties},
     explorer::{self, Explorer},
     file_view::FileView,
     generate_window::{self, GenerateWindow},
     new_map_dialog::{self, NewMapDialog, is_song},
-    open_dialog::{self, OpenDialog, find_songs_folder, is_image, songs_folder},
+    open_dialog::{self, OpenDialog, is_image},
+    pens::Pens,
     seek_bar,
     settings_window::SettingsWindow,
     setup_window::{self, SetupWindow},
     speed_bar,
+    timing_table::{self, TimingPanel},
     timing_window::{Request, TimingWindow},
     transform_window::{self, TransformWindow},
+    tumour_window::{self, TumourWindow},
 };
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind};
 use osu_audio::Player;
@@ -37,8 +45,8 @@ use osu_core::beatmap::path::{SliderPath, Vec2};
 use osu_core::beatmap::{HitObject, ObjectId, Point, timing};
 use osu_core::editor::{
     Addition, Break, Copied, DIVISORS, Edges, Editor, GRID_SIZES, Generate, Mod, Mods, NewMap, Part,
-    Previews, SPACING_RANGE, SampleSet, SaveError, Saved, Timestamp, Transform, curve_for, is_outside,
-    timestamp,
+    Previews, SPACING_RANGE, SampleSet, SaveError, Saved, Stretched, Timestamp, Transform, curve_for,
+    is_outside, timestamp,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -85,6 +93,8 @@ enum Drag {
         grabbed: Vec2,
         anchor: Point,
         to: Point,
+        /// Whether the slider may end between two beat snap ticks.
+        free: bool,
     },
     /// Moving the end of an object on the timeline. The result is in `App::preview`.
     TimelineEnd {
@@ -190,10 +200,14 @@ pub struct App {
     keys: Keys,
     dialog: Dialog,
     background: Background,
+    /// Empty unless it is turned on.
+    storyboards: Storyboards,
+    wave: SongWave,
     /// `None` for the look of this editor.
     skin: Option<Skin>,
     /// Receives clicked timestamps. `None` in tests, or if it could not be started.
     links: Option<links::Listener>,
+    feedback: Feedback,
     /// Gives the result of an export that is running, and its thread.
     export: Option<Job<String>>,
     /// The same for an import.
@@ -204,6 +218,7 @@ pub struct App {
     /// then still take in what was being typed.
     closes_popup: bool,
     explorer: Explorer,
+    difficulties: Difficulties,
     /// A file to open at the end of this frame, whether to keep its tab, and whether to show
     /// a map as text.
     explorer_request: Option<(PathBuf, bool, bool)>,
@@ -226,6 +241,9 @@ pub struct App {
     seek_area: Rect,
 }
 
+const LOCKED: &str = "The notes are locked. Press L to unlock them.";
+const STAGED_FIRST: &str = "Apply or close the changes in the timing window first.";
+
 /// Mouse movement up to this many points is still a click.
 const CLICK_DISTANCE: f32 = 4.0;
 
@@ -239,16 +257,18 @@ impl App {
         let gl = cc.gl.as_ref().ok_or("OpenGL is not available")?;
         let mut app = Self::with_renderer(Some(SliderRenderer::new(gl)?));
         app.settings = Settings::load();
+        folders::choose_songs(&app.settings.songs_folder);
         app.recovery_folder = recovery::folder();
         app.session_file = session::file();
         app.history_folder = history::folder();
         app.links = links::Listener::start(&cc.egui_ctx);
+        app.feedback.start();
         app.choose_skin();
-        app.explorer = Explorer::new(find_songs_folder());
+        app.explorer = Explorer::new(folders::find_songs());
         app.restore_tabs(path, &cc.egui_ctx);
         // Otherwise maps are chosen in the explorer.
-        if app.tabs.is_empty() && find_songs_folder().is_none() {
-            app.dialog = Dialog::Open(OpenDialog::new(None));
+        if app.tabs.is_empty() && folders::find_songs().is_none() {
+            app.dialog = Dialog::Open(OpenDialog::songs());
         }
         Ok(app)
     }
@@ -280,14 +300,18 @@ impl App {
             keys: Keys::default(),
             dialog: Dialog::None,
             background: Background::default(),
+            storyboards: Storyboards::default(),
+            wave: SongWave::default(),
             skin: None,
             links: None,
+            feedback: Feedback::default(),
             export: None,
             import: None,
             settings: Settings::default(),
             settings_window: SettingsWindow::default(),
             closes_popup: false,
             explorer: Explorer::default(),
+            difficulties: Difficulties::default(),
             explorer_request: None,
             aimod: AiMod::default(),
             history: history::Panel::default(),
@@ -308,7 +332,7 @@ impl App {
 
     /// Asks for the names of a map for this song.
     fn ask_for_names(&mut self, song: &Path) {
-        match NewMapDialog::new(song, find_songs_folder(), &self.settings.creator) {
+        match NewMapDialog::new(song, folders::find_songs(), &self.settings.creator) {
             Ok(dialog) => self.dialog = Dialog::NewMap(Box::new(dialog)),
             Err(e) => {
                 self.dialog = Dialog::None;
@@ -413,8 +437,26 @@ impl App {
     /// Looks at the files again that are shown or checked.
     fn files_changed(&mut self) {
         self.explorer.refresh();
+        self.difficulties.refresh();
+        self.storyboards.look_again();
         self.aimod.look_again();
         self.history.look_again();
+    }
+
+    /// Takes over a songs folder that was chosen.
+    fn use_songs(&mut self, folder: &Path) {
+        self.dialog = Dialog::None;
+        self.settings.songs_folder = folders::songs_in(folder).to_string_lossy().into_owned();
+        self.save_settings();
+        self.follow_songs();
+        self.choose_skin();
+    }
+
+    /// Shows the maps of the songs folder in the settings.
+    fn follow_songs(&mut self) {
+        if folders::choose_songs(&self.settings.songs_folder) {
+            self.explorer = Explorer::new(folders::find_songs());
+        }
     }
 
     /// Uses the skin from the settings.
@@ -484,7 +526,7 @@ impl App {
             self.message = "Save first. The package has the files as they are on disk.".into();
             return;
         }
-        let target = match export::target(editor.map(), editor.path(), find_songs_folder().as_deref()) {
+        let target = match export::target(editor.map(), editor.path(), folders::find_songs().as_deref()) {
             Ok(target) => target,
             Err(e) => {
                 self.message = e;
@@ -523,8 +565,8 @@ impl App {
             self.message = "The last import is still running.".into();
             return;
         }
-        let Some(songs) = self.explorer.root().map(Path::to_path_buf).or_else(find_songs_folder) else {
-            self.message = "The songs folder was not found. Set OSU_SONGS_DIR and start again.".into();
+        let Some(songs) = self.explorer.root().map(Path::to_path_buf).or_else(folders::find_songs) else {
+            self.message = "The songs folder was not found. Choose it under Settings → Folders.".into();
             return;
         };
         let (send, result) = mpsc::channel();
@@ -588,8 +630,33 @@ impl App {
         }
     }
 
+    /// Reads the storyboard if it is turned on.
+    fn follow_storyboard(&mut self, ctx: &egui::Context) {
+        let editor = self.tab.editor.as_ref().filter(|_| self.settings.storyboard);
+        let Some(editor) = editor else {
+            if self.storyboards.board().is_some_and(|b| !b.sounds.is_empty()) {
+                self.sounds_revision = None;
+            }
+            self.storyboards.close();
+            return;
+        };
+        if self.storyboards.follow(ctx, editor.map(), editor.path(), editor.revision()) {
+            // It can have sounds.
+            self.sounds_revision = None;
+        }
+    }
+
+    /// Reads the waveform of the song if it is turned on.
+    fn follow_wave(&mut self, ctx: &egui::Context) {
+        let has_song = self.player.is_some() && self.tab.editor.is_some() && self.settings.waveform;
+        let song = self.song.as_deref().filter(|_| has_song);
+        if let Err(e) = self.wave.follow(ctx, song) {
+            self.message = format!("The waveform cannot be shown: {e}");
+        }
+    }
+
     fn update_title(&self, ctx: &egui::Context) {
-        let other = self.tabs.active().map_or("osu! editor", |t| &t.name).to_string();
+        let other = self.tabs.active().map_or("eclipsu", |t| &t.name).to_string();
         let title = self.tab.editor.as_ref().map_or(other, |e| {
             let get = |key| e.map().get("Metadata", key).unwrap_or("");
             format!("{} - {} [{}]", get("Artist"), get("Title"), get("Version"))
@@ -599,15 +666,33 @@ impl App {
 
     // --- Actions ---
 
+    /// Runs the action of a key. All that a held key changes until it is released is one undo step.
+    fn run_key(&mut self, action: Action, is_held: bool, ctx: &egui::Context) {
+        let newest = |app: &Self| app.tab.editor.as_ref().map(Editor::newest_step);
+        let before = newest(self);
+        self.run(action, ctx);
+        let after = newest(self);
+        let first = self.tab.held_step.filter(|_| is_held);
+        if after == before {
+            self.tab.held_step = first;
+            return;
+        }
+        if let (Some(first), Some(editor)) = (first, &mut self.tab.editor) {
+            editor.join_step(first);
+        }
+        self.tab.held_step = after;
+    }
+
+    /// The page of the open difficulty on the osu! website, if it was uploaded.
+    fn web_page(&self) -> Option<String> {
+        let id = self.tab.editor.as_ref()?.beatmap_id()?;
+        Some(format!("https://osu.ppy.sh/beatmaps/{id}"))
+    }
+
     fn run(&mut self, action: Action, ctx: &egui::Context) {
         // The action may change the object that a preview was made from.
         if self.tab.drag.has_preview() {
             self.tab.drag = Drag::None;
-        }
-        if action == Action::Open {
-            let current = self.tab.editor.as_ref().map(Editor::path);
-            self.dialog = Dialog::Open(OpenDialog::new(current));
-            return;
         }
         if let Action::SwitchTab(by) = action {
             // The fields of open windows apply what was typed before the tab changes.
@@ -638,12 +723,22 @@ impl App {
             }
             Action::Explorer => return self.toggle_explorer(),
             Action::SearchSongs => return self.search_songs(ctx),
-            Action::AiMod => return self.toggle_panel(false),
-            Action::History => return self.toggle_panel(true),
+            Action::Difficulties => return self.choose_difficulty(ctx),
+            Action::AiMod => return self.toggle_panel(PanelTab::AiMod),
+            Action::History => return self.toggle_panel(PanelTab::History),
+            Action::TimingLines => return self.toggle_panel(PanelTab::Timing),
             Action::ShowFolder => {
                 if let Some(path) = self.tabs.active().map(|t| t.path.clone()) {
                     self.show_folder(&path);
                 }
+                return;
+            }
+            Action::ShowWebsite => {
+                self.message = match self.web_page().map(crate::folders::open) {
+                    Some(Ok(())) => String::new(),
+                    Some(Err(e)) => format!("Could not open the browser: {e}"),
+                    None => "This difficulty has no beatmap ID, so it has no page.".into(),
+                };
                 return;
             }
             Action::ShowText => {
@@ -686,14 +781,22 @@ impl App {
             if egui::Popup::is_any_open(ctx) {
                 return;
             }
+            // Only what is being typed is given up.
+            if self.tab.timing.is_editing() || self.tab.timing_panel.is_editing() {
+                return;
+            }
             if matches!(self.tab.draft, Draft::None) && self.has_popup() {
                 self.closes_popup = true;
                 return;
             }
         }
+        let shown_panel = self.shown_panel();
+        let is_hidden = |tab| self.settings.attach_windows && shown_panel != Some(tab);
+        let hidden_timing = is_hidden(PanelTab::Timing);
+        let hidden_setup = is_hidden(PanelTab::Setup);
         let Some(editor) = &mut self.tab.editor else { return };
         match action {
-            Action::Open
+            Action::Difficulties
             | Action::Import
             | Action::Settings
             | Action::SearchSongs
@@ -705,7 +808,9 @@ impl App {
             | Action::Explorer
             | Action::AiMod
             | Action::History
+            | Action::TimingLines
             | Action::ShowFolder
+            | Action::ShowWebsite
             | Action::ShowText
             | Action::ChangeVolume(_) => {}
             Action::Export => self.start_export(ctx),
@@ -765,21 +870,24 @@ impl App {
                 self.update_title(ctx);
             }
             Action::TimingWindow => {
-                if self.tab.timing.open {
+                if self.tab.timing.open && !hidden_timing {
                     self.close_window(Staged::Timing);
                 } else {
                     self.tab.timing.open(editor);
+                    self.show_attached(PanelTab::Timing);
                 }
             }
             Action::SetupWindow => {
-                if self.tab.setup.open {
+                if self.tab.setup.open && !hidden_setup {
                     self.close_window(Staged::Setup);
                 } else {
                     self.tab.setup.open = true;
+                    self.show_attached(PanelTab::Setup);
                 }
             }
             Action::AddTimingPoint(red) => {
                 let result = self.tab.timing.add(editor, red);
+                self.show_attached(PanelTab::Timing);
                 self.report(result);
             }
             Action::DeleteTimingPoint => {
@@ -823,8 +931,41 @@ impl App {
             Action::TransformBy(kind) => {
                 if self.can_transform() {
                     self.tab.transform = Some(TransformWindow::new(kind));
-                    self.tab.generate = None;
+                    (self.tab.generate, self.tab.tumours) = (None, None);
                 }
+            }
+            Action::MergeSliders => {
+                if self.can_transform()
+                    && let Some(editor) = &mut self.tab.editor
+                {
+                    let result = editor.merge_sliders();
+                    self.report(result);
+                }
+            }
+            Action::Tumours => {
+                if self.can_transform() {
+                    (self.tab.transform, self.tab.generate) = (None, None);
+                    self.tab.tumours = Some(TumourWindow::default());
+                }
+            }
+            Action::Pens => self.tab.pens.toggle(),
+            Action::ChangeVelocity(hundredths) => {
+                if self.tab.timing.is_staged() {
+                    self.message = STAGED_FIRST.into();
+                    return;
+                }
+                if self.locked && !editor.selection().is_empty() {
+                    self.message = LOCKED.into();
+                    return;
+                }
+                let time = match self.tab.draft {
+                    Draft::Slider { time, .. } => time,
+                    _ => editor.placement_time(),
+                };
+                self.message = match editor.change_velocity(f64::from(hundredths) / 100.0, time) {
+                    Ok(velocity) => format!("Slider velocity {velocity:.2}x"),
+                    Err(why) => why.into(),
+                };
             }
             Action::Generate(kind) => {
                 if kind == generate_window::Kind::Stream {
@@ -836,7 +977,7 @@ impl App {
                         return;
                     }
                 }
-                self.tab.transform = None;
+                (self.tab.transform, self.tab.tumours) = (None, None);
                 self.tab.generate = self.tab.editor.as_ref().map(|e| GenerateWindow::new(kind, e));
             }
             Action::Cancel => {
@@ -880,7 +1021,10 @@ impl App {
                     (self.tab.new_combo, editor.next_colour) = (true, Some((colour + now) % count));
                 }
             }
-            Action::Addition(addition) => drop(editor.toggle_addition(addition)),
+            Action::Addition(addition) => {
+                editor.toggle_addition(addition);
+                self.play_addition(addition);
+            }
             Action::SampleSet(part, set) => drop(editor.set_sample_set(part, set)),
             Action::GridSnap => self.grid_snap = !self.grid_snap,
             Action::DistanceSnap => self.distance_snap = !self.distance_snap,
@@ -942,7 +1086,11 @@ impl App {
         }
         // While the selection is dragged, it is not where the result would be.
         let dragging = !matches!(self.tab.drag, Drag::None | Drag::Box { .. } | Drag::TimelineBox { .. });
-        self.tab.transform.as_ref().filter(|_| !dragging)?.previews()
+        if dragging {
+            return None;
+        }
+        let tumours = self.tab.tumours.as_ref().and_then(TumourWindow::previews);
+        tumours.or_else(|| self.tab.transform.as_ref()?.previews())
     }
 
     /// Whether objects are selected and may be moved. Says why if not.
@@ -950,7 +1098,7 @@ impl App {
         let empty = self.tab.editor.as_ref().is_none_or(|e| e.selection().is_empty());
         self.message = match (empty, self.locked) {
             (true, _) => "Select some objects first.",
-            (_, true) => "The notes are locked. Press L to unlock them.",
+            (_, true) => LOCKED,
             _ => "",
         }
         .into();
@@ -982,6 +1130,27 @@ impl App {
         }
     }
 
+    fn show_tumours(&mut self, ctx: &egui::Context) {
+        let (Some(editor), Some(window)) = (&mut self.tab.editor, &mut self.tab.tumours) else { return };
+        let corner = self.playfield_area.min + egui::vec2(8.0, 8.0);
+        match window.show(ctx, editor, corner) {
+            Some(tumour_window::Request::Apply(grown)) => {
+                if self.locked {
+                    self.message = LOCKED.into();
+                } else if grown.velocity().is_some() && self.tab.timing.is_staged() {
+                    self.message = STAGED_FIRST.into();
+                    return;
+                } else {
+                    editor.grow(&grown);
+                }
+                self.tab.tumours = None;
+                ctx.request_repaint();
+            }
+            Some(tumour_window::Request::Close) => self.tab.tumours = None,
+            None => {}
+        }
+    }
+
     fn show_generate(&mut self, ctx: &egui::Context) {
         let (Some(editor), Some(window)) = (&mut self.tab.editor, &mut self.tab.generate) else { return };
         let corner = self.playfield_area.min + egui::vec2(8.0, 8.0);
@@ -990,7 +1159,7 @@ impl App {
                 let what = window.what(editor);
                 let makes_polygon = matches!(what, Generate::Polygon { .. });
                 if !makes_polygon && self.locked {
-                    self.message = "The notes are locked. Press L to unlock them.".into();
+                    self.message = LOCKED.into();
                 } else if editor.generate(what, makes_polygon && self.tab.new_combo) {
                     self.tab.new_combo &= !makes_polygon;
                 }
@@ -1034,15 +1203,43 @@ impl App {
 
     /// Gives the player the hitsounds of the map as it is now.
     fn send_sounds(&mut self) {
-        let (Some(editor), Some(player)) = (&self.tab.editor, &mut self.player) else { return };
-        let Some(folder) = editor.path().parent() else { return };
-        if self.sounds_revision == Some(editor.revision()) {
+        let Some(revision) = self.tab.editor.as_ref().map(Editor::revision) else { return };
+        if self.player.is_none() || self.sounds_revision == Some(revision) {
             return;
         }
+        self.open_sounds();
+        let (Some(editor), Some(library)) = (&self.tab.editor, &mut self.sounds) else { return };
+        let mut sounds = library.resolve(editor.hit_sounds());
+        if let Some(board) = self.storyboards.board().filter(|b| !b.sounds.is_empty()) {
+            sounds.extend(library.storyboard(&board.sounds));
+            sounds.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
+        if let Some(player) = &mut self.player {
+            player.set_sounds(sounds);
+        }
+        self.sounds_revision = Some(revision);
+    }
+
+    /// Plays a whistle, finish or clap that was just added.
+    fn play_addition(&mut self, addition: Addition) {
+        if !self.settings.play_additions {
+            return;
+        }
+        let Some(sound) = self.tab.editor.as_ref().and_then(|e| e.addition_sound(addition)) else { return };
+        self.open_sounds();
+        let Some(library) = &mut self.sounds else { return };
+        for sound in library.resolve(vec![sound]) {
+            self.feedback.play_sample(sound.sample, sound.volume * self.settings.volume().effects);
+        }
+    }
+
+    /// Finds the sounds for the folder of the map.
+    fn open_sounds(&mut self) {
+        let Some(folder) = self.tab.editor.as_ref().and_then(|e| e.path().parent()) else { return };
         let library = match self.sounds.take() {
             Some(library) if library.map_folder() == folder => library,
             _ => {
-                let library = SoundLibrary::new(folder, &songs_folder());
+                let library = SoundLibrary::new(folder, &folders::songs());
                 if !library.has_built_in() {
                     self.message = "osu! was not found, so only this map's own hitsounds are played.".into();
                 }
@@ -1051,8 +1248,6 @@ impl App {
         };
         let library = self.sounds.insert(library);
         library.set_skin(self.settings.skin_folder(&self.settings.hitsound_skin));
-        player.set_sounds(library.resolve(editor.hit_sounds()));
-        self.sounds_revision = Some(editor.revision());
     }
 
     /// Uses the volumes after `Settings` changed them.
@@ -1158,7 +1353,7 @@ impl App {
         let Some(editor) = &mut self.tab.editor else { return };
         editor.set_mods(self.mods);
         let view = View::fit(area).flipped(editor.is_flipped());
-        let (pointer, modifiers) = ui.input(|i| (i.pointer.clone(), i.modifiers));
+        let (pointer, modifiers) = ui.input(|i| (i.pointer.clone(), input::held(i)));
         let hover = response.contains_pointer().then(|| pointer.latest_pos()).flatten();
         let to_grid = self.grid_snap != modifiers.shift;
         let by_distance = self.distance_snap != modifiers.alt;
@@ -1171,6 +1366,35 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
+        let is_drawing = self.tab.pens.is_drawing();
+        if is_drawing {
+            let pixel = 1.0 / view.scale;
+            // Every movement counts, because there can be several in one frame.
+            let mut is_down = self.tab.pens.is_held();
+            for event in ui.input(|i| i.events.clone()) {
+                match event {
+                    egui::Event::PointerMoved(p) => {
+                        self.tab.pens.draw(view.to_osu(p), false, is_down, false, pixel);
+                    }
+                    egui::Event::PointerButton { pos, button, pressed, .. } => {
+                        let starts = pressed && hover.is_some();
+                        let left = button == egui::PointerButton::Primary;
+                        let remove = starts && button == egui::PointerButton::Secondary;
+                        is_down = if left { starts } else { is_down };
+                        self.tab.pens.draw(view.to_osu(pos), starts && left, is_down, remove, pixel);
+                    }
+                    _ => {}
+                }
+            }
+            if !pointer.primary_down() {
+                self.tab.pens.release(pixel);
+            }
+            if hover.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+        }
+        // The pens take the mouse, and everything below sees none.
+        let hover = hover.filter(|_| !is_drawing);
         let mut snaps_outside = false;
         // Presses only count over the playfield; a drag may leave it.
         let pressed = hover.filter(|_| pointer.primary_pressed()).map(|p| view.to_osu(p));
@@ -1224,7 +1448,7 @@ impl App {
                 } else if modifiers.ctrl {
                     editor.toggle_red_anchor(index);
                 } else if let Some(anchor) = editor.anchor(index) {
-                    self.tab.drag = Drag::Anchor { index, grabbed: at, anchor, to: anchor };
+                    self.tab.drag = Drag::Anchor { index, grabbed: at, anchor, to: anchor, free: false };
                 }
             } else if let Some(at) = pressed
                 && modifiers.ctrl
@@ -1234,7 +1458,9 @@ impl App {
                 // The new point can be dragged right away.
                 self.tab.drag =
                     match editor.add_anchor(at, to_grid).and_then(|i| Some((i, editor.anchor(i)?))) {
-                        Some((index, anchor)) => Drag::Anchor { index, grabbed: at, anchor, to: anchor },
+                        Some((index, anchor)) => {
+                            Drag::Anchor { index, grabbed: at, anchor, to: anchor, free: false }
+                        }
                         None => Drag::None,
                     };
             } else if let Some(at) = pressed {
@@ -1282,17 +1508,19 @@ impl App {
                     *delta = editor.clamp_move(x, y);
                 }
             }
-            if let (Drag::Anchor { index, grabbed, anchor, to }, Some(at)) = (&mut self.tab.drag, cursor) {
+            if let (Drag::Anchor { index, grabbed, anchor, to, free }, Some(at)) =
+                (&mut self.tab.drag, cursor)
+            {
                 let moved = at - *grabbed;
                 if to != anchor || moved.length() * view.scale > CLICK_DISTANCE {
                     let target = editor.snap_anchor(Vec2::from(*anchor) + moved, to_grid);
-                    if target != *to {
-                        *to = target;
+                    if target != *to || *free != modifiers.alt {
+                        (*to, *free) = (target, modifiers.alt);
                         // Back at the start means no change, not even to the length.
                         self.tab.preview = if target == *anchor {
                             None
                         } else {
-                            editor.move_anchor(*index, target).map(Previews::from)
+                            editor.move_anchor(*index, target, *free).map(Previews::from)
                         };
                         // The timeline was already drawn in this frame.
                         ui.ctx().request_repaint();
@@ -1320,6 +1548,7 @@ impl App {
             }
             if let Some(index) = cursor.and_then(|at| anchor_at(editor, at))
                 && response.double_clicked()
+                && !is_drawing
                 && self.tab.anchor_presses >= 2
                 && !modifiers.ctrl
                 && !self.locked
@@ -1397,6 +1626,12 @@ impl App {
             self.message = format!("The background image cannot be shown: {e}");
         }
         let brightness = self.settings.background_brightness as f32 / 100.0;
+        let opacity = self.settings.background_opacity as f32 / 100.0;
+        // Never upside down, like the background.
+        let storyboard = self.tab.editor.as_ref().and_then(|editor| {
+            let (image, place) = (editor.map().background(), (view.origin, view.scale));
+            self.storyboards.frame(ui.ctx(), editor.time, image, place, (brightness, opacity))
+        });
         let background = &self.background;
         let previews = self.previews();
         let Some(editor) = &self.tab.editor else { return };
@@ -1409,7 +1644,9 @@ impl App {
             area,
             view,
             background,
+            storyboard: storyboard.as_ref(),
             brightness,
+            background_opacity: opacity,
             drag,
             previews,
             skin,
@@ -1418,11 +1655,16 @@ impl App {
             node_size: self.settings.node_size as f32,
             glass_brightness: self.settings.glass_brightness as f32 / 100.0,
             glass_colour: self.settings.glass_colour as f32 / 100.0,
+            shadow: Shadow {
+                blur: self.settings.shadow_blur as f32,
+                opacity: self.settings.shadow_opacity as f32 / 100.0,
+            },
             follow_circle: self.settings.follow_circle,
             follow_points: self.settings.follow_points,
             hovered: self.tab.hovered,
         };
         scene.paint(&painter, &ghosts);
+        self.tab.pens.paint(&painter, |p| view.to_screen(p), view.scale);
         if let (Drag::Box { from }, Some(to)) = (self.tab.drag, cursor) {
             selection_box(&painter, Rect::from_two_pos(view.to_screen(from), view.to_screen(to)));
         }
@@ -1454,7 +1696,7 @@ impl App {
             let first = || editor.selected_objects().next().map(|o| o.id);
             let start = self.tab.range_start.filter(selected).or_else(first).unwrap_or(id);
             self.tab.range_start = Some(start);
-            editor.select_range(start, id, ctx.input(|i| i.modifiers.ctrl));
+            editor.select_range(start, id, ctx.input(|i| input::held(i).ctrl));
             ctx.request_repaint();
         }
     }
@@ -1465,7 +1707,7 @@ impl App {
         let (area, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         self.timeline_area = area;
         let Some(editor) = &mut self.tab.editor else { return };
-        let (pointer, modifiers) = ui.input(|i| (i.pointer.clone(), i.modifiers));
+        let (pointer, modifiers) = ui.input(|i| (i.pointer.clone(), input::held(i)));
         let hover: Option<Pos2> = response.contains_pointer().then(|| pointer.latest_pos()).flatten();
         let zoom = self.zoom;
         let cursor =
@@ -1496,7 +1738,7 @@ impl App {
                     && (editor.selection().contains(&id) || (modifiers.shift && !modifiers.ctrl))
                     && !self.locked
                 {
-                    self.tab.preview = None;
+                    (self.tab.preview, self.tab.stretched) = (None, None);
                     let timeline = Timeline { editor, area, zoom, drag: 0, previews: None };
                     self.tab.drag = if timeline.is_on_end(id, at) {
                         let end = editor.objects().nth(i).map_or(time, |(_, d)| d.end_time);
@@ -1536,8 +1778,21 @@ impl App {
         if let (Drag::TimelineEnd { id, grabbed, end }, Some(time)) = (self.tab.drag, cursor) {
             let moved = time - grabbed;
             if self.tab.preview.is_some() || (moved as f32 * zoom).abs() > CLICK_DISTANCE {
-                let length = if modifiers.shift { editor.drag_length(id, end + moved) } else { None };
-                self.tab.preview = length.or_else(|| editor.drag_end(id, end + moved)).map(Previews::from);
+                let to = end + moved;
+                self.tab.stretched = if modifiers.alt && self.tab.timing.is_staged() {
+                    self.message = STAGED_FIRST.into();
+                    None
+                } else {
+                    // `Shift` leaves the beat, as for whole objects.
+                    editor.stretched(id, to, !modifiers.shift).filter(|_| modifiers.alt)
+                };
+                self.tab.preview = if let Some(stretched) = &self.tab.stretched {
+                    self.message = format!("Slider velocity {:.2}x", stretched.velocity);
+                    Some(stretched.preview.clone().into())
+                } else {
+                    let length = if modifiers.shift { editor.drag_length(id, to) } else { None };
+                    length.or_else(|| editor.drag_end(id, to)).map(Previews::from)
+                };
             }
         }
         if let (Drag::Break { index, is_end, grabbed, old, new }, Some(time)) = (&mut self.tab.drag, cursor) {
@@ -1556,7 +1811,10 @@ impl App {
                     self.tab.drag = Drag::None;
                 }
                 (Drag::TimelineEnd { .. }, _) => {
-                    if let Some(preview) = self.tab.preview.take() {
+                    let preview = self.tab.preview.take();
+                    if let Some(stretched) = self.tab.stretched.take() {
+                        editor.stretch(&stretched);
+                    } else if let Some(preview) = preview {
                         editor.apply(preview);
                     }
                     self.tab.drag = Drag::None;
@@ -1586,7 +1844,9 @@ impl App {
         let painter = ui.painter_at(area);
         let dragged =
             if let Drag::Break { index, new, .. } = self.tab.drag { Some((index, new)) } else { None };
-        timeline.paint(&painter, dragged, self.tab.draft_times);
+        let offset = f64::from(self.settings.song_offset);
+        let wave = self.wave.shown().map(|wave| (wave, offset));
+        timeline.paint(&painter, dragged, self.tab.draft_times, wave);
         // Objects are in front of breaks, so they get the click.
         let on_edge = |at| timeline.pick(at).is_none() && timeline.break_edge_at(at).is_some();
         if dragged.is_some() || (matches!(self.tab.drag, Drag::None) && hover.is_some_and(on_edge)) {
@@ -1611,7 +1871,7 @@ impl App {
     }
 
     fn handle_wheel(&mut self, ctx: &egui::Context) {
-        let (modifiers, pointer) = ctx.input(|i| (i.modifiers, i.pointer.latest_pos()));
+        let (modifiers, pointer) = ctx.input(|i| (input::held(i), i.pointer.latest_pos()));
         // Windows and menus scroll what is in them, or nothing.
         let layer = pointer.and_then(|at| ctx.layer_id_at(at));
         let is_covered = layer.is_some_and(|l| l.order != egui::Order::Background);
@@ -1635,13 +1895,22 @@ impl App {
     fn show_settings(&mut self, ctx: &egui::Context) {
         // Over the playfield, so that it does not hide the timeline.
         let corner = self.playfield_area.min + egui::vec2(8.0, 8.0);
+        let before = self.settings.feedback;
         let shown = self.settings_window.show(ctx, &mut self.settings, corner);
+        if self.settings.feedback != before {
+            // To hear how loud it is.
+            self.feedback.play(Heard::BeatSnap, 0.5, self.settings.feedback_volume());
+        }
         if let Some(message) = shown.message {
             self.message = message;
+        }
+        if shown.choose_songs {
+            self.dialog = Dialog::Open(OpenDialog::songs());
         }
         if !shown.changed {
             return;
         }
+        self.follow_songs();
         self.choose_skin();
         let Some(editor) = &mut self.tab.editor else { return };
         self.settings.apply(editor);
@@ -1659,10 +1928,18 @@ impl App {
     }
 
     fn show_timing(&mut self, ctx: &egui::Context) {
-        let Some(editor) = self.tab.editor.as_mut().filter(|_| self.tab.timing.open) else { return };
+        let is_window = self.tab.timing.open && !self.settings.attach_windows;
+        let Some(editor) = self.tab.editor.as_mut().filter(|_| is_window) else { return };
         let revision = editor.revision();
         let corner = self.playfield_area.min + egui::vec2(8.0, 8.0);
-        match self.tab.timing.show(ctx, editor, corner, &self.settings.keys) {
+        let request = self.tab.timing.show(ctx, editor, corner, &self.settings.keys);
+        self.finish_timing(request, revision, ctx);
+    }
+
+    /// Does what the timing window asked for. `revision` is that of the map before.
+    fn finish_timing(&mut self, request: Option<Request>, revision: u64, ctx: &egui::Context) {
+        let Some(editor) = &mut self.tab.editor else { return };
+        match request {
             Some(Request::Add { red }) => {
                 let result = self.tab.timing.add(editor, red);
                 self.report(result);
@@ -1682,9 +1959,15 @@ impl App {
     }
 
     fn show_setup(&mut self, ctx: &egui::Context) {
-        let Some(editor) = self.tab.editor.as_ref().filter(|_| self.tab.setup.open) else { return };
+        let is_window = self.tab.setup.open && !self.settings.attach_windows;
+        let Some(editor) = self.tab.editor.as_ref().filter(|_| is_window) else { return };
         let corner = self.playfield_area.min + egui::vec2(32.0, 32.0);
-        match self.tab.setup.show(ctx, editor, corner) {
+        let request = self.tab.setup.show(ctx, editor, corner);
+        self.finish_setup(request, ctx);
+    }
+
+    fn finish_setup(&mut self, request: Option<setup_window::Request>, ctx: &egui::Context) {
+        match request {
             Some(setup_window::Request::Apply) => self.apply_staged(Staged::Setup, ctx),
             Some(setup_window::Request::Close) => self.close_window(Staged::Setup),
             None => {}
@@ -1704,12 +1987,15 @@ impl App {
     }
 
     fn popups(&self) -> impl Iterator<Item = Popup> {
+        let are_windows = !self.settings.attach_windows;
         let all = [
             (Popup::Settings, self.settings_window.open),
-            (Popup::Timing, self.tab.timing.open),
-            (Popup::Setup, self.tab.setup.open),
+            (Popup::Timing, self.tab.timing.open && are_windows),
+            (Popup::Setup, self.tab.setup.open && are_windows),
             (Popup::Transform, self.tab.transform.is_some()),
             (Popup::Generate, self.tab.generate.is_some()),
+            (Popup::Tumours, self.tab.tumours.is_some()),
+            (Popup::Pens, self.tab.pens.open),
         ];
         all.into_iter().filter(|(_, open)| *open).map(|(popup, _)| popup)
     }
@@ -1728,6 +2014,8 @@ impl App {
             Some(Popup::Setup) => self.close_window(Staged::Setup),
             Some(Popup::Transform) => self.tab.transform = None,
             Some(Popup::Generate) => self.tab.generate = None,
+            Some(Popup::Tumours) => self.tab.tumours = None,
+            Some(Popup::Pens) => self.tab.pens.open = false,
             None => {}
         }
         // The windows were already drawn in this frame.
@@ -1752,6 +2040,11 @@ impl App {
             Staged::Timing => self.tab.timing.close(),
             Staged::Setup => self.tab.setup.close(),
         }
+        let tab = if window == Staged::Timing { PanelTab::Timing } else { PanelTab::Setup };
+        if self.settings.attach_windows && self.shown_panel() == Some(tab) {
+            self.settings.panel_open = false;
+            self.save_settings();
+        }
     }
 
     /// Continues after the question about staged changes was answered.
@@ -1773,17 +2066,12 @@ impl App {
                 if let Some(path) = dialog.show(ui) {
                     let ctx = ctx.clone();
                     result = Some(match dialog.kind {
-                        open_dialog::Kind::Beatmap => Box::new(move |app| {
-                            app.dialog = Dialog::None;
-                            // A preview tab is replaced, as by a click in the explorer.
-                            let keep = !app.tabs.active().is_some_and(|t| t.preview);
-                            app.open_file(&path, keep, &ctx);
-                        }),
                         open_dialog::Kind::Song => Box::new(move |app| app.ask_for_names(&path)),
                         open_dialog::Kind::Package => Box::new(move |app| {
                             app.dialog = Dialog::None;
                             app.start_import(&path, &ctx);
                         }),
+                        open_dialog::Kind::SongsFolder => Box::new(move |app| app.use_songs(&path)),
                         open_dialog::Kind::Image => Box::new(move |app| app.set_background(&path)),
                     });
                 }
@@ -1979,22 +2267,38 @@ impl App {
         self.follow_import(&ctx);
         self.follow_link(&ctx);
         self.settings_window.take_keys(&ctx, &self.settings);
+        self.difficulties.follow(self.tabs.active().map(|t| t.path.as_path()));
+        let in_difficulties = difficulties::is_focused(&ctx);
+        if in_difficulties && matches!(self.dialog, Dialog::None) {
+            let active = self.tabs.active().map(|t| t.path.clone());
+            let request = self.difficulties.take_keys(&ctx, active.as_deref());
+            self.use_difficulties(request);
+        }
         // Keys typed into a field are not shortcuts.
         let typing = if self.tabs.active_text().is_some_and(|t| t.has_focus(&ctx)) {
             Typing::Document
-        } else if ctx.egui_wants_keyboard_input() {
+        } else if ctx.egui_wants_keyboard_input() && !in_difficulties {
             Typing::Field
         } else {
             Typing::No
         };
         let actions = self.keys.actions(&ctx, &self.settings.keys, typing);
         if matches!(self.dialog, Dialog::None) {
-            for action in actions {
-                self.run(action, &ctx);
+            let toggles = |app: &Self| [app.grid_snap, app.distance_snap, app.locked];
+            for (action, is_held) in actions {
+                let before = toggles(self);
+                self.run_key(action, is_held, &ctx);
+                let after = toggles(self);
+                if let Some(i) = (0..after.len()).find(|&i| after[i] != before[i]) {
+                    let place = if after[i] { 1.0 } else { 0.0 };
+                    self.feedback.play(Heard::Toggle, place, self.settings.feedback_volume());
+                }
             }
             self.handle_wheel(&ctx);
         }
         self.follow_background();
+        self.follow_storyboard(&ctx);
+        self.follow_wave(&ctx);
         let is_busy = self.import.is_some() || self.export.is_some();
         self.notice.follow(&mut self.message, is_busy, &ctx);
         let before = self.shown_state();
@@ -2005,6 +2309,11 @@ impl App {
         self.show_setup(&ctx);
         self.show_transform(&ctx);
         self.show_generate(&ctx);
+        self.show_tumours(&ctx);
+        let corner = self.playfield_area.right_top() + egui::vec2(-8.0, 8.0);
+        if self.tab.editor.is_some() {
+            self.tab.pens.show(&ctx, corner);
+        }
         if std::mem::take(&mut self.closes_popup) {
             self.close_front_popup(&ctx);
         }
@@ -2015,9 +2324,13 @@ impl App {
         {
             // Opening a file takes the keys away from everything, but a look at one keeps them here.
             let in_list = !keep && explorer::is_list_focused(&ctx);
+            let in_difficulties = !keep && difficulties::is_focused(&ctx);
             self.open(&path, keep, as_text, &ctx);
             if in_list && matches!(self.dialog, Dialog::None) {
                 explorer::focus_list(&ctx);
+            }
+            if in_difficulties && matches!(self.dialog, Dialog::None) {
+                difficulties::focus(&ctx);
             }
             ctx.request_repaint();
         }

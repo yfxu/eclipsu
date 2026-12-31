@@ -16,7 +16,8 @@ pub enum Tool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    Open,
+    /// Lets the keys choose among the difficulties of the open mapset.
+    Difficulties,
     /// Asks for an `.osz` file to unpack.
     Import,
     /// Shows or hides the settings.
@@ -52,6 +53,14 @@ pub enum Action {
     Transform(Transform),
     /// Asks for an angle or a factor.
     TransformBy(transform_window::Kind),
+    /// Makes one slider of the selected ones.
+    MergeSliders,
+    /// Asks what the tumours on a slider should be like.
+    Tumours,
+    /// Shows or hides the pens to draw on the playfield with.
+    Pens,
+    /// Changes the slider velocity of the selection, in hundredths.
+    ChangeVelocity(i32),
     /// Asks what the polygon or stream should be like.
     Generate(generate_window::Kind),
     Cancel,
@@ -104,10 +113,14 @@ pub enum Action {
     AiMod,
     /// The same with the versions of the map.
     History,
+    /// The same with its timing lines.
+    TimingLines,
     /// Opens the text of the difficulty in its own tab.
     ShowText,
     /// Opens the folder of the active tab's file in the file manager.
     ShowFolder,
+    /// Opens the page of the difficulty on the osu! website.
+    ShowWebsite,
 }
 
 /// Ticks moved per step while Shift is held.
@@ -115,6 +128,12 @@ pub const FAST: i32 = 4;
 
 pub fn quarter_turn(degrees: f64) -> Action {
     Action::Transform(Transform::Rotate { degrees, origin: Origin::Playfield })
+}
+
+/// The keys that are held with the mouse. The Command key of a Mac counts as Ctrl.
+pub fn held(input: &egui::InputState) -> egui::Modifiers {
+    let held = input.modifiers;
+    egui::Modifiers { ctrl: held.ctrl || held.command, ..held }
 }
 
 /// Turns key presses into actions.
@@ -130,14 +149,15 @@ pub struct Keys {
 impl Keys {
     /// Shortcuts pressed since the last frame. Call every frame, even if unused. While a text
     /// is typed, only a few of them count, and the text field does not get those keys: `Ctrl+W`
-    /// and `Ctrl+K` would also delete words there.
-    pub fn actions(&mut self, ctx: &egui::Context, keymap: &Keymap, typing: Typing) -> Vec<Action> {
+    /// and `Ctrl+K` would also delete words there. Each comes with whether its key was already held.
+    pub fn actions(&mut self, ctx: &egui::Context, keymap: &Keymap, typing: Typing) -> Vec<(Action, bool)> {
         let mut actions = vec![];
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 let action = self.action(event, keymap, typing);
                 let is_free = action.is_none() || typing == Typing::No;
-                actions.extend(action);
+                let is_held = matches!(event, Event::Key { repeat: true, .. });
+                actions.extend(action.map(|a| (a, is_held)));
                 is_free
             });
         });
@@ -196,6 +216,7 @@ fn may_repeat(action: &Action) -> bool {
             | Explorer
             | AiMod
             | History
+            | TimingLines
             | TogglePlay
             | Mod(_)
             | NewCombo
@@ -207,6 +228,9 @@ fn may_repeat(action: &Action) -> bool {
             | LockNotes
             | TimingWindow
             | SetupWindow
+            | MergeSliders
+            | Tumours
+            | Pens
             | Reverse
             | Transform(_)
     )
@@ -224,7 +248,7 @@ pub enum Typing {
 
 fn works_while(typing: Typing, action: &Action) -> bool {
     match action {
-        Action::SwitchTab(_) | Action::SearchSongs => true,
+        Action::SwitchTab(_) | Action::SearchSongs | Action::Difficulties => true,
         Action::Save | Action::CloseTab => typing == Typing::Document,
         _ => false,
     }

@@ -3,26 +3,19 @@
 
 use super::STAGED;
 use super::field::Field;
+use super::timing_table::{Event, GREEN, RED, TimingTable, WIDTH as LIST_WIDTH, velocity};
 use crate::input::Action;
 use crate::keymap::Keymap;
-use crate::rendering::SELECTED;
-use egui::{Align2, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
+use egui::{Ui, vec2};
 use osu_core::beatmap::TimingPoint;
 use osu_core::editor::{
     BPM_RANGE, Editor, ObjectOptions, PointChange, SampleSet, TimingDraft, VELOCITY_RANGE, VOLUME_RANGE,
-    timestamp,
 };
 
-const ROW: f32 = 20.0;
 const FORM_WIDTH: f32 = 210.0;
-const LIST_WIDTH: f32 = 350.0;
 const LIST_HEIGHT: f32 = 340.0;
-/// Left edges of the columns.
-const COLUMNS: [(f32, &str); 6] =
-    [(18.0, "Offset"), (96.0, "BPM"), (164.0, "Meter"), (208.0, "Sample"), (260.0, "Vol."), (302.0, "Kiai")];
-
-pub const RED: Color32 = Color32::from_rgb(255, 80, 80);
-pub const GREEN: Color32 = Color32::from_rgb(90, 210, 90);
+/// The table with its header.
+const TABLE_HEIGHT: f32 = LIST_HEIGHT + 24.0;
 
 #[derive(Default)]
 pub struct TimingWindow {
@@ -35,8 +28,7 @@ pub struct TimingWindow {
     draft: Option<TimingDraft>,
     /// The row that Shift+click selects from.
     anchor: Option<u32>,
-    /// A row to scroll to.
-    reveal: Option<u32>,
+    table: TimingTable,
 }
 
 /// What the user asked for, run by the app.
@@ -68,6 +60,11 @@ impl TimingWindow {
         (self.open, self.draft) = (false, None);
     }
 
+    /// Whether a value is being typed in the table.
+    pub fn is_editing(&self) -> bool {
+        self.table.is_editing()
+    }
+
     /// Returns whether the map changed.
     pub fn apply(&mut self, editor: &mut Editor) -> bool {
         let Some(draft) = &mut self.draft else { return false };
@@ -88,8 +85,8 @@ impl TimingWindow {
     }
 
     fn reveal_selection(&mut self) {
-        self.reveal = self.draft.as_ref().and_then(|d| Some(d.selected().next()?.id));
-        self.anchor = self.reveal;
+        self.table.reveal = self.draft.as_ref().and_then(|d| Some(d.selected().next()?.id));
+        self.anchor = self.table.reveal;
     }
 
     pub fn add(&mut self, editor: &mut Editor, red: bool) -> Result<(), &'static str> {
@@ -116,112 +113,123 @@ impl TimingWindow {
         let shown = window.collapsible(false).resizable(false).show(ctx, |ui| {
             let mut request = None;
             // A fixed height, or the vertical separator would grow with the window.
-            let size = vec2(FORM_WIDTH + LIST_WIDTH + 20.0, LIST_HEIGHT + ROW + 40.0);
+            let size = vec2(FORM_WIDTH + LIST_WIDTH + 20.0, TABLE_HEIGHT + 36.0);
             ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(FORM_WIDTH);
                     self.form(ui, &mut draft, editor);
+                    if !draft.selection().is_empty() {
+                        ui.separator();
+                        self.options(ui, editor);
+                    }
                 });
                 ui.separator();
                 ui.vertical(|ui| {
                     ui.set_width(LIST_WIDTH);
-                    self.list(ui, &mut draft, editor);
-                    let theme = crate::layout::colours(ui.ctx());
-                    let plain = ui.visuals().text_color();
+                    self.list(ui, &mut draft, editor, TABLE_HEIGHT);
                     ui.horizontal(|ui| {
-                        let mut button = |name: &str, colour, action, value| {
-                            let text = egui::RichText::new(name).color(theme.legible(colour));
-                            if ui.button(text).on_hover_text(keys.hint(name, &action)).clicked() {
-                                request = Some(value);
-                            }
-                        };
-                        button("Add red line", RED, Action::AddTimingPoint(true), Request::Add { red: true });
-                        button(
-                            "Add green line",
-                            GREEN,
-                            Action::AddTimingPoint(false),
-                            Request::Add { red: false },
-                        );
-                        button("Delete", plain, Action::Delete, Request::Delete);
+                        line_buttons(ui, keys, &mut request);
+                        self.current_button(ui, &mut draft, editor);
                     });
                 });
             });
             ui.separator();
             ui.horizontal(|ui| {
-                // Always enabled: a click on it also ends typing in a field, which may be
-                // the first change.
-                if ui.add(egui::Button::new("Apply").min_size(vec2(80.0, 26.0))).clicked() {
-                    request = Some(Request::Apply);
-                }
-                if ui.add(egui::Button::new("Close").min_size(vec2(80.0, 26.0))).clicked() {
-                    request = Some(Request::Close);
-                }
-                if draft.is_staged() {
-                    ui.colored_label(
-                        crate::layout::colours(ui.ctx()).legible(STAGED),
-                        "Changes are staged. Apply them to change the map.",
-                    );
-                }
+                finish_buttons(ui, &mut request);
+                staged_note(ui, &draft);
             });
             request
         });
         self.draft = Some(draft);
         let shown = shown?;
+        self.follow_clicks(ctx, shown.response.rect);
+        if open { shown.inner? } else { Some(Request::Close) }
+    }
+
+    /// Shows the same in the lower panel, side by side because there is little height.
+    pub fn show_attached(&mut self, ui: &mut Ui, editor: &mut Editor, keys: &Keymap) -> Option<Request> {
+        let mut draft = self.draft.take().unwrap_or_else(|| TimingDraft::new(editor));
+        draft.follow(editor);
+        let mut request = None;
+        let area = ui.max_rect();
+        let height = ui.available_height();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(LIST_WIDTH);
+                self.list(ui, &mut draft, editor, height);
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.set_width(FORM_WIDTH + 12.0);
+                let form = egui::ScrollArea::vertical().id_salt("attached form").auto_shrink([false, false]);
+                form.max_height(height).show(ui, |ui| self.form(ui, &mut draft, editor));
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                let rest = egui::ScrollArea::both().id_salt("attached options").auto_shrink([false, false]);
+                rest.max_height(height).show(ui, |ui| {
+                    ui.horizontal(|ui| finish_buttons(ui, &mut request));
+                    ui.horizontal(|ui| {
+                        line_buttons(ui, keys, &mut request);
+                        self.current_button(ui, &mut draft, editor);
+                    });
+                    staged_note(ui, &draft);
+                    self.options(ui, editor);
+                });
+            });
+        });
+        self.draft = Some(draft);
+        self.follow_clicks(ui.ctx(), area);
+        request
+    }
+
+    fn current_button(&mut self, ui: &mut Ui, draft: &mut TimingDraft, editor: &Editor) {
+        if super::timing_table::current_button(ui)
+            && let Some(id) = draft.current(editor.time).or(draft.points().first()).map(|p| p.id)
+        {
+            draft.select([id]);
+            (self.table.reveal, self.anchor) = (Some(id), Some(id));
+            // The table was already drawn in this frame.
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn follow_clicks(&mut self, ctx: &egui::Context, area: egui::Rect) {
         ctx.input(|i| {
             if i.pointer.any_pressed()
                 && let Some(at) = i.pointer.interact_pos()
             {
-                self.focused = shown.response.rect.contains(at);
+                self.focused = area.contains(at);
             }
         });
-        if open { shown.inner? } else { Some(Request::Close) }
     }
 
     // --- List ---
 
-    fn list(&mut self, ui: &mut Ui, draft: &mut TimingDraft, editor: &mut Editor) {
-        let (header, _) = ui.allocate_exact_size(vec2(LIST_WIDTH, ROW), Sense::hover());
-        for (x, name) in COLUMNS {
-            text(ui, header, x, name, ui.visuals().weak_text_color());
-        }
-        let points = draft.points();
+    fn list(&mut self, ui: &mut Ui, draft: &mut TimingDraft, editor: &mut Editor, height: f32) {
         let current = draft.current(editor.time).map(|p| p.id);
-        let mut area = egui::ScrollArea::vertical().auto_shrink(false).max_height(LIST_HEIGHT);
-        if let Some(i) = self.reveal.take().and_then(|id| points.iter().position(|p| p.id == id)) {
-            area = area.vertical_scroll_offset((i as f32 * ROW - LIST_HEIGHT / 2.0).max(0.0));
-        }
-        let mut clicked = None;
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            area.show_rows(ui, ROW, points.len(), |ui, rows| {
-                for i in rows {
-                    let p = &points[i];
-                    let (rect, response) = ui.allocate_exact_size(vec2(LIST_WIDTH, ROW), Sense::click());
-                    if draft.selection().contains(&p.id) {
-                        ui.painter().rect_filled(rect, 2.0, SELECTED.gamma_multiply(0.35));
-                    } else if response.hovered() {
-                        ui.painter().rect_filled(rect, 2.0, crate::layout::colours(ui.ctx()).veil(12));
-                    }
-                    paint_row(ui, rect, p, current == Some(p.id), draft.is_changed(p));
-                    if response.clicked() {
-                        clicked = Some((i, response.double_clicked()));
+        let is_changed = |p: &TimingPoint| draft.is_changed(p);
+        for event in self.table.show(ui, height, draft.points(), draft.selection(), current, is_changed) {
+            match event {
+                Event::Click(line) => self.click(ui, draft, line),
+                Event::GoTo(time) => editor.seek(time),
+                Event::Change(line, changes) => {
+                    let moves = changes.iter().any(|c| matches!(c, PointChange::MoveTo(_)));
+                    if draft.change_point(line, &changes) && moves {
+                        // Sorting may have moved it out of view.
+                        self.table.reveal = Some(line);
                     }
                 }
-            });
-        });
-        if let Some((i, double)) = clicked {
-            self.click(ui, draft, i);
-            if double {
-                editor.seek(draft.points()[i].time);
             }
+            ui.ctx().request_repaint();
         }
     }
 
     /// Selects like most lists do: Ctrl adds or removes a row, Shift selects up to it.
-    fn click(&mut self, ui: &Ui, draft: &mut TimingDraft, row: usize) {
-        let modifiers = ui.input(|i| i.modifiers);
+    fn click(&mut self, ui: &Ui, draft: &mut TimingDraft, id: u32) {
+        let modifiers = ui.input(crate::input::held);
         let points = draft.points();
-        let id = points[row].id;
+        let Some(row) = points.iter().position(|p| p.id == id) else { return };
         let anchor = self.anchor.and_then(|a| points.iter().position(|p| p.id == a));
         let selection = match anchor {
             Some(from) if modifiers.shift => {
@@ -341,7 +349,17 @@ impl TimingWindow {
             change = Some(PointChange::Shift((editor.time - first.time).floor() as i32));
         }
 
-        ui.separator();
+        if let Some(change) = change
+            && draft.change(change)
+        {
+            // Sorting may have moved it out of view.
+            self.table.reveal = matches!(change, PointChange::Shift(_)).then_some(first.id);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// What happens to the objects.
+    fn options(&mut self, ui: &mut Ui, editor: &Editor) {
         ui.weak("When applying changes:");
         ui.checkbox(&mut self.options.scale, "Keep objects on their beats")
             .on_hover_text("Objects and green lines move along with the red line before them.");
@@ -349,56 +367,38 @@ impl TimingWindow {
             .on_hover_text("Only objects after a red line whose offset or BPM changed.");
         ui.checkbox(&mut self.options.resnap_lengths, format!("Snap slider lengths to 1/{}", editor.divisor))
             .on_hover_text("Only sliders whose velocity changed.");
+    }
+}
 
-        if let Some(change) = change
-            && draft.change(change)
-        {
-            // Sorting may have moved it out of view.
-            self.reveal = matches!(change, PointChange::Shift(_)).then_some(first.id);
-            ui.ctx().request_repaint();
+fn line_buttons(ui: &mut Ui, keys: &Keymap, request: &mut Option<Request>) {
+    let theme = crate::layout::colours(ui.ctx());
+    let plain = ui.visuals().text_color();
+    let (red, green) = (Request::Add { red: true }, Request::Add { red: false });
+    for (name, colour, action, value) in [
+        ("Add red line", RED, Action::AddTimingPoint(true), red),
+        ("Add green line", GREEN, Action::AddTimingPoint(false), green),
+        ("Delete", plain, Action::Delete, Request::Delete),
+    ] {
+        let text = egui::RichText::new(name).color(theme.legible(colour));
+        if ui.button(text).on_hover_text(keys.hint(name, &action)).clicked() {
+            *request = Some(value);
         }
     }
 }
 
-fn velocity(p: &TimingPoint) -> f64 {
-    if p.beat_length < 0.0 { (-100.0 / p.beat_length).clamp(0.1, 10.0) } else { 1.0 }
-}
-
-fn text(ui: &Ui, row: Rect, x: f32, text: impl ToString, colour: Color32) {
-    let at = pos2(row.left() + x, row.center().y);
-    ui.painter().text(at, Align2::LEFT_CENTER, text, FontId::proportional(13.0), colour);
-}
-
-fn paint_row(ui: &Ui, row: Rect, p: &TimingPoint, current: bool, staged: bool) {
-    let c = crate::layout::colours(ui.ctx());
-    let normal = if staged {
-        c.legible(STAGED)
-    } else if current {
-        c.strong
-    } else {
-        ui.visuals().text_color()
-    };
-    let dot = pos2(row.left() + 9.0, row.center().y);
-    ui.painter().circle_filled(dot, 4.0, if p.uninherited { RED } else { GREEN });
-    if current {
-        ui.painter().circle_stroke(dot, 6.5, egui::Stroke::new(1.5, c.strong));
+/// Always enabled: a click on Apply also ends typing in a field, which may be the first change.
+fn finish_buttons(ui: &mut Ui, request: &mut Option<Request>) {
+    for (name, value) in [("Apply", Request::Apply), ("Close", Request::Close)] {
+        if ui.add(egui::Button::new(name).min_size(vec2(80.0, 26.0))).clicked() {
+            *request = Some(value);
+        }
     }
-    let set = SampleSet::from_number(p.sample_set).map_or("–", |s| match s {
-        SampleSet::Normal => "N",
-        SampleSet::Soft => "S",
-        SampleSet::Drum => "D",
-    });
-    let index = if p.sample_index > 0 { format!(":C{}", p.sample_index) } else { String::new() };
-    let (speed, meter) = if p.uninherited {
-        (format!("{:.3}", 60_000.0 / p.beat_length), format!("{}/4", p.meter))
-    } else {
-        (format!("x{:.2}", velocity(p)), String::new())
-    };
-    let kiai = if p.is_kiai() { "★" } else { "" };
-    let time = timestamp(p.time);
-    let values = [time, speed, meter, format!("{set}{index}"), format!("{}%", p.volume), kiai.to_string()];
-    for ((x, _), value) in COLUMNS.into_iter().zip(values) {
-        text(ui, row, x, value, normal);
+}
+
+fn staged_note(ui: &mut Ui, draft: &TimingDraft) {
+    if draft.is_staged() {
+        let colour = crate::layout::colours(ui.ctx()).legible(STAGED);
+        ui.colored_label(colour, "Changes are staged. Apply them to change the map.");
     }
 }
 
@@ -419,7 +419,7 @@ fn steps(ui: &mut Ui, [fine, normal, coarse]: [f64; 3], unit: &str) -> Option<f6
             pressed = Some(sign);
         }
     }
-    let modifiers = ui.input(|i| i.modifiers);
+    let modifiers = ui.input(crate::input::held);
     let size = if modifiers.ctrl {
         fine
     } else if modifiers.shift {

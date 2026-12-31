@@ -176,7 +176,7 @@ fn reverse_slider(o: &mut HitObject, version: i32, keep_sounds: bool) {
 }
 
 /// Control points, with the head, of only the part of the curve that is played.
-fn visible_points(o: &HitObject, version: i32) -> Vec<Point> {
+pub(super) fn visible_points(o: &HitObject, version: i32) -> Vec<Point> {
     let (head, all) = (o.pos, all_points(o));
     let Some(s) = o.slider() else { return all };
     let length_of = |curve, points: &[Point]| {

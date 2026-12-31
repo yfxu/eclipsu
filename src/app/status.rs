@@ -2,9 +2,10 @@
 //! what the timing lines say at the current time on the right.
 
 use super::*;
+use crate::feedback::Heard;
 use crate::layout;
 use crate::ui::icons::Icon;
-use crate::ui::{entry, timing_window};
+use crate::ui::{entry, timing_table};
 use egui::{Align, FontId, Id, Key, Layout, Modifiers, RichText, vec2};
 use osu_core::editor::{BPM_RANGE, PointChange, VELOCITY_RANGE, VOLUME_RANGE};
 
@@ -29,17 +30,32 @@ impl Chips {
         [f64::from(editor.divisor), f64::from(editor.grid_size), editor.spacing()]
     }
 
-    fn follow(&mut self, tab: Option<TabId>, editor: &Editor, now: f64) {
+    /// Returns which values were changed.
+    fn follow(&mut self, tab: Option<TabId>, editor: &Editor, now: f64) -> [bool; 3] {
         let values = Self::values(editor);
         if self.tab != tab {
             *self = Self { tab, seen: values, changed: [None; 3] };
         }
-        for ((value, seen), changed) in values.iter().zip(&self.seen).zip(&mut self.changed) {
-            if value != seen {
-                *changed = Some(now);
-            }
+        let is_new = [0, 1, 2].map(|i| values[i] != self.seen[i]);
+        for (changed, _) in self.changed.iter_mut().zip(is_new).filter(|(_, is_new)| *is_new) {
+            *changed = Some(now);
         }
         self.seen = values;
+        is_new
+    }
+
+    /// What each value sounds like, and where it is in its range, from 0 to 1.
+    fn sounds(editor: &Editor) -> [(Heard, f32); 3] {
+        let place = |i: Option<usize>, count: usize| i.unwrap_or(0) as f32 / (count - 1) as f32;
+        let divisor = DIVISORS.iter().position(|&d| d == editor.divisor);
+        let grid = GRID_SIZES.iter().position(|&g| g == editor.grid_size);
+        // Each doubling sounds the same.
+        let (low, high) = (SPACING_RANGE.start().ln(), SPACING_RANGE.end().ln());
+        [
+            (Heard::BeatSnap, place(divisor, DIVISORS.len())),
+            (Heard::GridSize, place(grid, GRID_SIZES.len())),
+            (Heard::Spacing, ((editor.spacing().ln() - low) / (high - low)) as f32),
+        ]
     }
 
     /// How strongly a value is lit, from 0 to 1.
@@ -192,7 +208,11 @@ impl App {
         let divisor_hint = keys.hint_all("Beat snap divisor", &[4, 6, 8].map(Action::SetDivisor));
         let grid_hint = keys.hint("Grid size in osu! pixels", &Action::CycleGrid);
         let Some(editor) = &mut self.tab.editor else { return area.left() };
-        self.chips.follow(self.tabs.active().map(|t| t.id), editor, ui.input(|i| i.time));
+        let is_new = self.chips.follow(self.tabs.active().map(|t| t.id), editor, ui.input(|i| i.time));
+        for ((what, place), _) in Chips::sounds(editor).into_iter().zip(is_new).filter(|(_, is_new)| *is_new)
+        {
+            self.feedback.play(what, place, self.settings.feedback_volume());
+        }
         let light = [0, 1, 2].map(|i| self.chips.light(i, ui.ctx()));
         let layout = Layout::left_to_right(Align::Center);
         let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(layout), |ui| {
@@ -536,10 +556,10 @@ fn show_quick(ui: &mut egui::Ui, quick: &mut Quick, editor: &Editor, window_key:
     let theme = layout::colours(ui.ctx());
     let (colour, text) = match line {
         Some(p) if p.uninherited => {
-            (theme.legible(timing_window::RED), format!("From the red line at {}", timestamp(p.time)))
+            (theme.legible(timing_table::RED), format!("From the red line at {}", timestamp(p.time)))
         }
         Some(p) => {
-            (theme.legible(timing_window::GREEN), format!("From the green line at {}", timestamp(p.time)))
+            (theme.legible(timing_table::GREEN), format!("From the green line at {}", timestamp(p.time)))
         }
         None => (theme.dim, "No green line is in effect here".into()),
     };

@@ -122,6 +122,44 @@ impl Editor {
         out
     }
 
+    /// What an addition sounds like where a change of hitsounds goes now: at the first selected
+    /// object or edge that has it, or at the current time if nothing is selected. `None` if
+    /// not everything there has it, as after it was removed.
+    pub fn addition_sound(&self, addition: Addition) -> Option<HitSound> {
+        if !self.current_hitsounds().iter().all(|h| h.has(addition)) {
+            return None;
+        }
+        let sounds = addition.flag();
+        let points = &self.map.timing_points;
+        let mut builder = Builder { points, default: self.default_sample_set(), out: vec![] };
+        if self.selection().is_empty() {
+            let h = self.next_hitsound;
+            let (normal_set, addition_set) = (h.normal_set, h.addition_set);
+            let wanted = Wanted { sounds, normal_set, addition_set, ..Wanted::default() };
+            builder.hit(self.time, wanted, &SampleInfo::default());
+        } else {
+            let (o, d) = self.objects().find(|(o, _)| self.selection().contains(&o.id))?;
+            let sample = o.sample.clone().unwrap_or_default();
+            let (index, volume) = (sample.index, sample.volume);
+            let (start, mut time, mut h) = (f64::from(o.time), d.end_time, of_object(o));
+            if let Some(s) = o.slider() {
+                let selected = self.selected_edges();
+                let edge = (0..edge_count(s)).find(|&e| selected.is_none_or(|s| s.contains(e)))?;
+                h = of_edge(s, edge, h);
+                time = start + ((d.end_time - start) / f64::from(s.slides.max(1)) * edge as f64).floor();
+            } else if !o.is_spinner() {
+                time = start;
+            }
+            let (normal_set, addition_set) = (h.normal_set, h.addition_set);
+            let wanted = Wanted { sounds, normal_set, addition_set, index, volume };
+            // The edges of sliders do not use a file of their own.
+            let own = if o.is_slider() { SampleInfo::default() } else { sample };
+            builder.hit(time, wanted, &own);
+        }
+        // The normal sound comes first, unless a file replaces both.
+        builder.out.pop()
+    }
+
     fn slider_sounds(&self, b: &mut Builder, o: &HitObject, d: &Derived, s: &Slider, wanted: Wanted) {
         let start = f64::from(o.time);
         let slides = s.slides.max(1);
@@ -298,6 +336,42 @@ mod tests {
     fn spinners_sound_at_their_end() {
         let got = sounds("", "0,400,4,1,0,100,1,0", "256,192,1000,12,8,3000,0:0:0:0:");
         assert_eq!(got, ["3000 normal-hitnormal:0 100", "3000 normal-hitclap:0 100"]);
+    }
+
+    #[test]
+    fn an_addition_sounds_as_it_does_in_the_map() {
+        let map = "osu file format v14\n[Difficulty]\nSliderMultiplier:1\n[TimingPoints]\n0,400,4,2,1,60,1,0\n\
+            1400,-100,4,3,2,30,0,0\n[HitObjects]\n1,1,500,1,0,1:0:0:0:\n1,1,600,1,0,0:0:0:45:own.wav\n\
+            0,0,1000,2,0,L|100:0,1,100\n";
+        let mut e = Editor::new(Beatmap::parse(map.as_bytes()).unwrap(), "x".into());
+        let sound = |e: &Editor, a| {
+            e.addition_sound(a).map(|s| {
+                let name = match s.sample {
+                    SampleName::Named { set, name, index } => format!("{}-{name}:{index}", set.name()),
+                    SampleName::File(name) => name,
+                };
+                format!("{name} {:.0}", s.volume * 100.0)
+            })
+        };
+        // For the next object, at the current time.
+        assert_eq!(sound(&e, Addition::Clap), None);
+        e.toggle_addition(Addition::Clap);
+        assert_eq!(sound(&e, Addition::Clap).unwrap(), "soft-hitclap:1 60");
+        e.time = 1500.0;
+        assert_eq!(sound(&e, Addition::Clap).unwrap(), "drum-hitclap:2 30");
+        e.toggle_addition(Addition::Clap);
+        assert_eq!(sound(&e, Addition::Clap), None, "it was turned off");
+
+        let ids: Vec<_> = e.map().objects.iter().map(|o| o.id).collect();
+        let mut added = |id, edges| {
+            e.select_only(id);
+            e.select_edges(edges);
+            e.toggle_addition(Addition::Whistle);
+            sound(&e, Addition::Whistle).unwrap()
+        };
+        assert_eq!(added(ids[0], None), "normal-hitwhistle:1 60");
+        assert_eq!(added(ids[1], None), "own.wav 45");
+        assert_eq!(added(ids[2], Some(crate::editor::Edges::One(1))), "drum-hitwhistle:2 30");
     }
 
     #[test]

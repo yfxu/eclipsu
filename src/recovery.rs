@@ -1,11 +1,13 @@
 //! Keeps a copy of unsaved changes, in case the editor or the system stops without warning.
-//! The copies are in `~/.local/state/osu-stable-editor/recovery` and never in the songs folder.
+//! The copies are in `~/.local/state/eclipsu/recovery` and never in the songs folder.
 
 use osu_core::editor::Editor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const HEADER: &str = "osu-stable-editor recovery 1";
+const HEADER: &str = "eclipsu recovery 1";
+/// From before the program was renamed.
+const OLD_HEADER: &str = "osu-stable-editor recovery 1";
 
 /// How long changes may exist without a copy.
 const DELAY: Duration = Duration::from_secs(5);
@@ -34,7 +36,7 @@ impl Found {
         let data = std::fs::read(&file).ok()?;
         let mut parts = data.splitn(4, |&b| b == b'\n');
         let mut line = || std::str::from_utf8(parts.next()?).ok();
-        if line()? != HEADER {
+        if ![HEADER, OLD_HEADER].contains(&line()?) {
             return None;
         }
         let path = PathBuf::from(line()?);
@@ -101,10 +103,14 @@ impl Recovery {
         let disk_time = editor.disk_time().and_then(nanos).unwrap_or_default();
         let text = format!("{HEADER}\n{name}\n{disk_time}\n{}", editor.map().serialize());
         std::fs::create_dir_all(folder).map_err(failed)?;
+        #[cfg(not(target_os = "linux"))]
+        running::show(folder);
         // Each running editor has its own files, even for the same map.
         let file = folder.join(format!("{:016x}-{}.osu", hash(name), std::process::id()));
         let temporary = file.with_extension("tmp");
-        std::fs::write(&temporary, text).and_then(|()| std::fs::rename(&temporary, &file)).map_err(failed)?;
+        std::fs::write(&temporary, text)
+            .and_then(|()| osu_core::editor::replace(&temporary, &file))
+            .map_err(failed)?;
         if let Some(old) = self.own.replace(file.clone()).filter(|old| *old != file) {
             // The map was renamed, or the changes came from an older copy.
             let _ = std::fs::remove_file(old);
@@ -141,14 +147,7 @@ impl Recovery {
 
 /// Where the copies are kept.
 pub fn folder() -> Option<PathBuf> {
-    Some(state_folder()?.join("recovery"))
-}
-
-/// Where this editor keeps what should survive a restart but is no setting.
-pub fn state_folder() -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-    let state = state.or_else(|| Some(std::env::home_dir()?.join(".local/state")));
-    state.map(|s| s.join("osu-stable-editor"))
+    Some(crate::folders::state()?.join("recovery"))
 }
 
 /// The difficulties with changes that were left behind, the latest first.
@@ -174,9 +173,69 @@ fn left_behind(folder: &Path) -> impl Iterator<Item = Found> {
 fn is_in_use(file: &Path) -> bool {
     let pid = file.file_stem().and_then(|s| s.to_str()?.rsplit_once('-')?.1.parse::<u32>().ok());
     let Some(pid) = pid.filter(|p| *p != std::process::id()) else { return false };
-    // After a restart, the number may belong to another program.
-    let name = |pid: String| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok();
-    name(pid.to_string()).is_some_and(|n| Some(n) == name("self".into()))
+    running::is_running(file.parent().unwrap_or(Path::new(".")), pid)
+}
+
+#[cfg(target_os = "linux")]
+mod running {
+    use std::path::Path;
+
+    pub fn is_running(_: &Path, pid: u32) -> bool {
+        // After a restart, the number may belong to another program.
+        let name = |pid: String| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok();
+        let is_own = |n: &String| Some(n) == name("self".into()).as_ref();
+        name(pid.to_string()).is_some_and(|n| is_own(&n) || crate::folders::is_editor(&n))
+    }
+}
+
+/// Other systems have no list of programs as files. There, each editor locks a file with its
+/// number for as long as it runs. The system unlocks it, also after a crash.
+#[cfg(not(target_os = "linux"))]
+mod running {
+    use std::collections::HashMap;
+    use std::fs::{File, OpenOptions, TryLockError};
+    use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex, PoisonError};
+
+    static LOCKED: LazyLock<Mutex<HashMap<PathBuf, File>>> = LazyLock::new(Mutex::default);
+
+    fn lock_file(folder: &Path, pid: u32) -> PathBuf {
+        folder.join(format!("{pid}.lock"))
+    }
+
+    pub fn show(folder: &Path) {
+        let mut locked = LOCKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !locked.contains_key(folder)
+            && let Ok(file) = File::create(lock_file(folder, std::process::id()))
+            && file.try_lock().is_ok()
+        {
+            locked.insert(folder.into(), file);
+        }
+    }
+
+    pub fn is_running(folder: &Path, pid: u32) -> bool {
+        let path = lock_file(folder, pid);
+        let Ok(file) = OpenOptions::new().write(true).open(&path) else { return false };
+        if matches!(file.try_lock(), Err(TryLockError::WouldBlock)) {
+            return true;
+        }
+        drop(file);
+        // Left behind by an editor that is gone.
+        let _ = std::fs::remove_file(path);
+        false
+    }
+
+    #[test]
+    fn a_locked_file_belongs_to_a_running_editor() {
+        let folder = std::env::temp_dir().join(format!("osu-running-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(!is_running(&folder, std::process::id()));
+        show(&folder);
+        assert!(is_running(&folder, std::process::id()));
+        LOCKED.lock().unwrap().remove(&folder);
+        assert!(!is_running(&folder, std::process::id()));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }
 
 /// FNV-1a. Unlike the standard library's, it is the same in every version.

@@ -57,59 +57,92 @@ impl SetupWindow {
         editor.apply_setup(&draft.base, &draft.setup, self.resnap_lengths)
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, editor: &Editor, corner: egui::Pos2) -> Option<Request> {
+    /// What is staged, or the map's own setup.
+    fn take_draft(&mut self, editor: &Editor) -> Draft {
         let staged = self.is_staged();
-        let mut draft = self.draft.take().filter(|_| staged).unwrap_or_else(|| {
+        self.draft.take().filter(|_| staged).unwrap_or_else(|| {
             let base = editor.map().setup();
             Draft { setup: base.clone(), base }
-        });
+        })
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, editor: &Editor, corner: egui::Pos2) -> Option<Request> {
+        let mut draft = self.take_draft(editor);
         let mut open = true;
         let window =
             egui::Window::new("Song setup").id(super::Popup::Setup.id()).open(&mut open).default_pos(corner);
         let shown = window.collapsible(false).resizable(false).show(ctx, |ui| {
             ui.set_width(WIDTH);
-            ui.horizontal(|ui| {
-                for (tab, name) in [
-                    (Tab::General, "General"),
-                    (Tab::Difficulty, "Difficulty"),
-                    (Tab::Colours, "Colours"),
-                    (Tab::Design, "Design"),
-                ] {
-                    ui.selectable_value(&mut self.tab, tab, name);
-                }
-            });
+            ui.horizontal(|ui| self.show_tabs(ui));
             ui.separator();
             // The same height for all tabs, so that the buttons stay in place.
             ui.allocate_ui(vec2(WIDTH, HEIGHT), |ui| {
                 ui.set_min_height(HEIGHT);
-                let setup = &mut draft.setup;
-                egui::Grid::new(self.tab as u8).num_columns(2).show(ui, |ui| match self.tab {
-                    Tab::General => general(ui, setup),
-                    Tab::Difficulty => difficulty(ui, setup, &mut self.resnap_lengths, editor.divisor),
-                    Tab::Colours => colours(ui, setup),
-                    Tab::Design => design(ui, setup),
-                });
+                self.show_fields(ui, &mut draft.setup, editor);
             });
             ui.separator();
-            let mut request = None;
-            ui.horizontal(|ui| {
-                // Always enabled: a click on it also ends typing in a field, which may be
-                // the first change.
-                if ui.add(egui::Button::new("Apply").min_size(vec2(80.0, 26.0))).clicked() {
-                    request = Some(Request::Apply);
-                }
-                if ui.add(egui::Button::new("Close").min_size(vec2(80.0, 26.0))).clicked() {
-                    request = Some(Request::Close);
-                }
-                if draft.setup != draft.base {
-                    ui.colored_label(crate::layout::colours(ui.ctx()).legible(STAGED), "Changes are staged.");
-                }
-            });
-            request
+            ui.horizontal(|ui| finish_buttons(ui, &draft)).inner
         });
         self.draft = Some(draft);
         if open { shown?.inner? } else { Some(Request::Close) }
     }
+
+    /// Shows the same in the lower panel, side by side because there is little height.
+    pub fn show_attached(&mut self, ui: &mut Ui, editor: &Editor) -> Option<Request> {
+        let mut draft = self.take_draft(editor);
+        let mut request = None;
+        let height = ui.available_height();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(90.0);
+                self.show_tabs(ui);
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.set_width(WIDTH + 12.0);
+                let area = egui::ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink([false, false]);
+                area.max_height(height).show(ui, |ui| self.show_fields(ui, &mut draft.setup, editor));
+            });
+            ui.separator();
+            ui.vertical(|ui| request = finish_buttons(ui, &draft));
+        });
+        self.draft = Some(draft);
+        request
+    }
+
+    fn show_tabs(&mut self, ui: &mut Ui) {
+        for (tab, name) in [
+            (Tab::General, "General"),
+            (Tab::Difficulty, "Difficulty"),
+            (Tab::Colours, "Colours"),
+            (Tab::Design, "Design"),
+        ] {
+            ui.selectable_value(&mut self.tab, tab, name);
+        }
+    }
+
+    fn show_fields(&mut self, ui: &mut Ui, setup: &mut Setup, editor: &Editor) {
+        egui::Grid::new(self.tab as u8).num_columns(2).show(ui, |ui| match self.tab {
+            Tab::General => general(ui, setup),
+            Tab::Difficulty => difficulty(ui, setup, &mut self.resnap_lengths, editor.divisor),
+            Tab::Colours => colours(ui, setup),
+            Tab::Design => design(ui, setup),
+        });
+    }
+}
+
+fn finish_buttons(ui: &mut Ui, draft: &Draft) -> Option<Request> {
+    let mut request = None;
+    // Always enabled: a click on it also ends typing in a field, which may be the first change.
+    for (name, value) in [("Apply", Request::Apply), ("Close", Request::Close)] {
+        if ui.add(egui::Button::new(name).min_size(vec2(80.0, 26.0))).clicked() {
+            request = Some(value);
+        }
+    }
+    if draft.setup != draft.base {
+        ui.colored_label(crate::layout::colours(ui.ctx()).legible(STAGED), "Changes are staged.");
+    }
+    request
 }
 
 fn general(ui: &mut Ui, s: &mut Setup) {

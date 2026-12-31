@@ -16,5 +16,5 @@ for d in deps build .fingerprint; do
     [ -e "$work/target/release/$d" ] || cp -a "$root/target/release/$d" "$work/target/release/"
 done
 CARGO_TARGET_DIR="$work/target" cargo build --release 2>&1 | grep -E '^error|Finished' -A6
-MEASURE="$map" "$work/target/release/osu-stable-editor"
+MEASURE="$map" "$work/target/release/eclipsu"
 echo "$work has the build, about 3 GB. Delete it when done."

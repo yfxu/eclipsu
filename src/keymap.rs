@@ -6,6 +6,9 @@ use egui::{Key, Modifiers};
 use osu_core::editor::{Addition, GRID_SIZES, Mod, Part, SampleSet, Transform};
 use std::sync::LazyLock;
 
+/// What the key is called.
+const CTRL: &str = if cfg!(target_os = "macos") { "Cmd+" } else { "Ctrl+" };
+
 /// A key with the modifiers that are held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shortcut {
@@ -17,7 +20,9 @@ pub struct Shortcut {
 
 impl Shortcut {
     pub fn new(modifiers: Modifiers, key: Key) -> Self {
-        Self { ctrl: modifiers.ctrl, shift: modifiers.shift, alt: modifiers.alt, key }
+        // The Command key of a Mac does what Ctrl does elsewhere. Both work there.
+        let ctrl = modifiers.ctrl || modifiers.command;
+        Self { ctrl, shift: modifiers.shift, alt: modifiers.alt, key }
     }
 
     /// Reads one that `save` wrote.
@@ -27,7 +32,7 @@ impl Shortcut {
         let mut shortcut = Self::new(Modifiers::NONE, key);
         for part in parts {
             match part {
-                "Ctrl" => shortcut.ctrl = true,
+                "Ctrl" | "Cmd" => shortcut.ctrl = true,
                 "Shift" => shortcut.shift = true,
                 "Alt" => shortcut.alt = true,
                 _ => return None,
@@ -36,32 +41,36 @@ impl Shortcut {
         Some(shortcut)
     }
 
-    fn with_key(self, key: &str) -> String {
-        let held = [(self.ctrl, "Ctrl+"), (self.shift, "Shift+"), (self.alt, "Alt+")];
+    fn with_key(self, ctrl: &'static str, key: &str) -> String {
+        let held = [(self.ctrl, ctrl), (self.shift, "Shift+"), (self.alt, "Alt+")];
         held.into_iter().filter(|h| h.0).map(|h| h.1).collect::<String>() + key
     }
 
     fn save(self) -> String {
-        self.with_key(self.key.name())
+        self.with_key("Ctrl+", self.key.name())
     }
 
     /// As it is shown.
     pub fn text(self) -> String {
-        self.with_key(match self.key {
-            Key::Comma => ",",
-            Key::Period => ".",
-            Key::Minus => "-",
-            Key::Equals => "=",
-            Key::Semicolon => ";",
-            Key::Slash => "/",
-            Key::Backslash => "\\",
-            Key::OpenBracket => "[",
-            Key::CloseBracket => "]",
-            Key::Backtick => "`",
-            Key::Quote => "'",
-            Key::Escape => "Esc",
-            key => key.name(),
-        })
+        self.with_key(
+            CTRL,
+            match self.key {
+                Key::Comma => ",",
+                Key::Period => ".",
+                Key::Minus => "-",
+                Key::Equals => "=",
+                Key::Plus => "+",
+                Key::Semicolon => ";",
+                Key::Slash => "/",
+                Key::Backslash => "\\",
+                Key::OpenBracket => "[",
+                Key::CloseBracket => "]",
+                Key::Backtick => "`",
+                Key::Quote => "'",
+                Key::Escape => "Esc",
+                key => key.name(),
+            },
+        )
     }
 
     /// Why it cannot be chosen, if so.
@@ -81,7 +90,14 @@ impl Shortcut {
     }
 
     fn modifiers(self) -> Modifiers {
-        Modifiers { ctrl: self.ctrl, shift: self.shift, alt: self.alt, ..Modifiers::NONE }
+        let is_mac = cfg!(target_os = "macos");
+        Modifiers {
+            ctrl: self.ctrl && !is_mac,
+            command: self.ctrl && is_mac,
+            shift: self.shift,
+            alt: self.alt,
+            ..Modifiers::NONE
+        }
     }
 
     /// Keeps the widgets from using it too.
@@ -115,15 +131,16 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
         (
             "Files",
             vec![
-                ("open", "Open", A::Open, "Ctrl+O"),
-                ("import", "Import .osz", A::Import, ""),
+                ("open", "Difficulties of this mapset", A::Difficulties, "Ctrl+O"),
+                ("import", "Import .osz", A::Import, "Ctrl+Shift+I"),
                 ("search_songs", "Search songs", A::SearchSongs, "Ctrl+F Ctrl+K"),
                 ("save", "Save", A::Save, "Ctrl+S"),
-                ("new_map", "New beatmap", A::NewMap, ""),
-                ("new_difficulty", "New difficulty", A::NewDifficulty, ""),
+                ("new_map", "New beatmapset", A::NewMap, "Ctrl+Shift+N"),
+                ("new_difficulty", "New difficulty", A::NewDifficulty, "Ctrl+N"),
                 ("set_background", "Set background image", A::SetBackground, ""),
                 ("export", "Export as .osz", A::Export, ""),
                 ("show_folder", "Open folder", A::ShowFolder, ""),
+                ("show_website", "Open beatmap page", A::ShowWebsite, ""),
                 ("show_text", "Text of this difficulty", A::ShowText, ""),
             ],
         ),
@@ -136,8 +153,10 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 ("explorer", "Explorer", A::Explorer, "Ctrl+Shift+E"),
                 ("aimod", "AiMod", A::AiMod, "Ctrl+Shift+A"),
                 ("history", "Version history", A::History, "Ctrl+Shift+H"),
+                ("timing_lines", "Timing lines in the panel", A::TimingLines, ""),
                 ("song_setup", "Song setup", A::SetupWindow, "F4"),
                 ("timing", "Timing and control points", A::TimingWindow, "F6"),
+                ("pens", "Draw on the playfield", A::Pens, ""),
                 ("settings", "Settings", A::Settings, "Ctrl+Shift+O"),
             ],
         ),
@@ -168,6 +187,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                     A::Generate(generate_window::Kind::Stream),
                     "Ctrl+Shift+F",
                 ),
+                ("merge_sliders", "Merge sliders", A::MergeSliders, "Ctrl+Shift+M"),
+                ("tumours", "Slider tumours", A::Tumours, ""),
                 ("nudge_back", "Move one tick back", A::NudgeTime(-1), "J"),
                 ("nudge_forward", "Move one tick forward", A::NudgeTime(1), "K"),
                 ("nudge_left", "Move left, previous bookmark", A::NudgeOrBookmark(-1, 0), "Ctrl+Left"),
@@ -225,6 +246,16 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             vec![
                 ("add_red", "Add red line", A::AddTimingPoint(true), "Ctrl+P"),
                 ("add_green", "Add green line", A::AddTimingPoint(false), "Ctrl+Shift+P"),
+                // Shift makes a plus of the equals sign on many keyboards, and others have a key for it.
+                ("velocity_up", "Slider velocity +0.01x", A::ChangeVelocity(1), "Ctrl+Equals Ctrl+Plus"),
+                ("velocity_down", "Slider velocity -0.01x", A::ChangeVelocity(-1), "Ctrl+Minus"),
+                (
+                    "velocity_up_fast",
+                    "Slider velocity +0.1x",
+                    A::ChangeVelocity(10),
+                    "Ctrl+Shift+Equals Ctrl+Shift+Plus",
+                ),
+                ("velocity_down_fast", "Slider velocity -0.1x", A::ChangeVelocity(-10), "Ctrl+Shift+Minus"),
                 ("delete_line", "Delete current line", A::DeleteTimingPoint, "Ctrl+I"),
                 ("add_bookmark", "Add bookmark", A::AddBookmark, "Ctrl+B"),
                 ("remove_bookmark", "Remove nearest bookmark", A::RemoveBookmark, "Ctrl+Shift+B"),
@@ -319,9 +350,9 @@ impl Keymap {
     /// The first shortcut of an action, or nothing.
     pub fn text(&self, action: &Action) -> String {
         match action {
-            Action::Cut => "Ctrl+X".into(),
-            Action::Copy => "Ctrl+C".into(),
-            Action::Paste(_) => "Ctrl+V".into(),
+            Action::Cut => format!("{CTRL}X"),
+            Action::Copy => format!("{CTRL}C"),
+            Action::Paste(_) => format!("{CTRL}V"),
             _ => self.shortcuts(action).first().map_or(String::new(), |s| s.text()),
         }
     }

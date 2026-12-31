@@ -76,7 +76,9 @@ fn long_edit_sequences_stay_consistent() {
                     0 => drop(e.add_anchor(to, true)),
                     1 => drop(e.remove_anchor(1)),
                     2 => drop(e.toggle_red_anchor(1)),
-                    _ => drop(e.move_anchor(1, Point::new(to.x as i32, to.y as i32)).map(|p| e.apply(p))),
+                    _ => drop(
+                        e.move_anchor(1, Point::new(to.x as i32, to.y as i32), false).map(|p| e.apply(p)),
+                    ),
                 }
             }
             6 => {
@@ -177,6 +179,7 @@ fn saving_is_guarded_against_outside_changes() {
 
     let other = File::options().write(true).open(&file).unwrap();
     other.set_modified(SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    drop(other);
     assert!(matches!(e.save(false), Err(SaveError::ChangedOnDisk)));
     assert_eq!(e.save(true).unwrap(), Saved::SameName);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary files are left behind");
@@ -192,7 +195,9 @@ fn finds_the_song_whatever_its_case() {
         let map = format!("osu file format v14\n[General]\nAudioFilename: {name}\n");
         Editor::new(Beatmap::parse(map.as_bytes()).unwrap(), dir.join("map.osu")).song_path()
     };
-    assert_eq!(song("sub\\song.mp3"), Some(dir.join("Sub/Song.MP3")));
+    // Windows finds it by the other name.
+    let found = song("sub\\song.mp3").unwrap().canonicalize().unwrap();
+    assert_eq!(found, dir.join("Sub/Song.MP3").canonicalize().unwrap());
     assert_eq!(song("other.mp3"), None);
     assert_eq!(song("../map.osu"), None, "stays inside the folder");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -225,7 +230,7 @@ fn shape(e: &Editor) -> String {
 }
 
 fn drag_anchor(e: &mut Editor, index: usize, x: i32, y: i32) {
-    let preview = e.move_anchor(index, Point::new(x, y)).unwrap();
+    let preview = e.move_anchor(index, Point::new(x, y), false).unwrap();
     assert!(e.apply(preview));
 }
 
@@ -247,7 +252,7 @@ fn moving_the_head_keeps_the_other_anchors() {
     let mut e = slider_editor("L|100:0");
     drag_anchor(&mut e, 0, 50, 0);
     assert_eq!((e.map.objects[0].pos, shape(&e).as_str()), (Point::new(50, 0), "L|100:0 50"));
-    assert!(e.move_anchor(0, Point::new(50, -20)).is_none(), "it stays inside the playfield");
+    assert!(e.move_anchor(0, Point::new(50, -20), false).is_none(), "it stays inside the playfield");
     e.undo();
     assert_eq!((e.map.objects[0].pos, shape(&e).as_str()), (Point::new(0, 0), "L|100:0 100"));
 }
@@ -392,6 +397,20 @@ fn objects_fade_out_as_long_as_configured() {
     assert!(at(200.0, 1200.9).unwrap() < 0.01, "it does not vanish before it has faded");
     assert_eq!(at(200.0, 1202.0), None);
     assert!(at(2000.0, 2500.0).is_some());
+}
+
+#[test]
+fn spinners_always_fade_out_fast() {
+    let text = "osu file format v14\n[HitObjects]\n256,192,1000,12,0,2000,0:0:0:0:\n";
+    let mut e = Editor::new(Beatmap::parse(text.as_bytes()).unwrap(), "x".into());
+    for fade_out in [0.0, 700.0, 5000.0] {
+        let mut at = |time| {
+            (e.fade_out, e.time) = (fade_out, time);
+            let (o, d) = e.objects().next().unwrap();
+            e.opacity(o, d)
+        };
+        assert_eq!((at(2000.0), at(2051.0), at(2102.0)), (Some(1.0), Some(0.5), None));
+    }
 }
 
 #[test]
@@ -616,4 +635,16 @@ fn moved_sliders_keep_both_ends_inside_the_playfield() {
     // Outside already, it can only come back.
     e.clamp_to_playfield = true;
     assert!(!e.move_selection(1, 0) && e.move_selection(-1, 0));
+}
+
+#[test]
+fn a_free_control_point_ends_the_slider_where_it_is() {
+    let map = "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1\n\n[TimingPoints]\n0,400,4,2,1,60,1,0\n\n\
+        [HitObjects]\n100,100,1000,2,0,L|200:100,1,100\n";
+    let mut e = Editor::new(Beatmap::parse(map.as_bytes()).unwrap(), PathBuf::from("unused"));
+    e.select_all();
+    let length = |e: &Editor, free| {
+        e.move_anchor(1, Point::new(237, 100), free).unwrap().object.slider().unwrap().length
+    };
+    assert_eq!((length(&e, true), length(&e, false)), (137.0, 125.0));
 }

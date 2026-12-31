@@ -1,6 +1,7 @@
 //! Drives the whole window with simulated input, without a display.
 
 use super::*;
+use crate::ui::icons::Icon;
 use crate::ui::settings_window::Section;
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, pos2};
 
@@ -199,6 +200,26 @@ impl Window {
     }
 }
 
+/// Removes the folder of a test. Windows may refuse because the window of the test still has a song
+/// open. It is only a temporary folder, so there it can stay.
+fn remove(folder: &Path) {
+    for _ in 0..25 {
+        if std::fs::remove_dir_all(folder).is_ok() || !folder.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !cfg!(windows) {
+        panic!("{} is still in use", folder.display());
+    }
+}
+
+/// How many copies of unsaved changes there are.
+fn copies(folder: &Path) -> usize {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    files.filter(|f| f.path().extension().is_some_and(|e| e == "osu")).count()
+}
+
 #[test]
 fn edits_control_points_with_the_mouse() {
     let mut w = window_with_slider();
@@ -351,7 +372,7 @@ fn copied_objects_survive_changing_the_difficulty() {
     let file = dir.join("other.osu");
     std::fs::write(&file, "osu file format v14\n\n[TimingPoints]\n0,400,4,2,1,60,1,0\n").unwrap();
     w.load(&file);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
     w.paste("00:01:000 (1,2) - ");
     assert_eq!(w.lines(), ["100,100,0,5,0,0:0:0:0:", "200,200,200,1,0,0:0:0:0:"]);
 }
@@ -692,19 +713,21 @@ fn hitsounds_one_edge_of_a_slider_on_the_timeline() {
 }
 
 #[test]
-fn sample_set_lists_work_with_shortcuts_afterwards() {
+fn sample_sets_are_chosen_with_one_click() {
     let mut w = Window::new();
     w.click(100, 100, LEFT);
-    let list = w.text_position("Sample set");
-    w.button(list, LEFT, true);
-    w.button(list, LEFT, false);
-    w.frame(vec![]);
-    let drum = w.text_position("Drum");
-    w.button(drum, LEFT, true);
-    w.button(drum, LEFT, false);
-    assert_eq!(w.lines()[0], "100,100,1000,5,0,3:0:0:0:");
+    let mut choose = |text: &str, which: usize| {
+        let at = w.text_positions(text)[which];
+        w.button(at, LEFT, true);
+        w.button(at, LEFT, false);
+        w.lines()[0].clone()
+    };
+    assert_eq!(choose("Drum", 0), "100,100,1000,5,0,3:0:0:0:");
+    assert_eq!(choose("Soft", 1), "100,100,1000,5,0,3:2:0:0:", "those of the additions come second");
+    assert_eq!(choose("Auto", 0), "100,100,1000,5,0,0:2:0:0:");
+    // The keys still go to the playfield.
     w.key(Modifiers::NONE, Key::E);
-    assert_eq!(w.lines()[0], "100,100,1000,5,4,3:0:0:0:");
+    assert_eq!(w.lines()[0], "100,100,1000,5,4,0:2:0:0:");
 }
 
 #[test]
@@ -735,7 +758,7 @@ fn the_fade_out_setting_changes_what_is_visible() {
     let shown = |w: &mut Window| w.editor().pick(Vec2::new(100.0, 100.0)).is_some();
     assert!(shown(&mut w));
     w.app.settings_window.open = true;
-    w.app.settings_window.section = Section::Appearance;
+    w.app.settings_window.section = Section::Objects;
     w.frame(vec![]);
     w.frame(vec![]);
     let field = w.text_position("Object fade out") + egui::vec2(85.0, 0.0);
@@ -980,7 +1003,7 @@ fn a_new_difficulty_opens_in_its_own_tab() {
     assert!(!w.editor().is_dirty());
     w.load(&file);
     assert!(w.editor().is_dirty(), "the other tab keeps its changes");
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -1248,7 +1271,7 @@ fn a_song_becomes_a_new_map() {
     let ctx = w.ctx.clone();
     w.app.apply_staged(Staged::Timing, &ctx);
     assert_eq!(w.editor().map().timing_points.len(), 1);
-    std::fs::remove_dir_all(&songs).unwrap();
+    remove(&songs);
 }
 
 #[test]
@@ -1277,7 +1300,7 @@ fn the_background_is_shown_unless_it_is_hidden() {
         }
         false
     };
-    assert!(wait(&mut w), "{}", w.app.message);
+    assert!(wait(&mut w));
     w.app.settings.show_background = false;
     w.frame(vec![]);
     assert!(!w.app.background.is_shown(), "hiding it also frees it");
@@ -1293,7 +1316,7 @@ fn the_background_is_shown_unless_it_is_hidden() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(w.app.message.starts_with("The background image cannot be shown"));
-    std::fs::remove_dir_all(&folder).unwrap();
+    remove(&folder);
 }
 
 fn temporary(name: &str) -> PathBuf {
@@ -1307,7 +1330,7 @@ fn unsaved_changes_are_offered_after_a_crash() {
     let root = temporary("recovery");
     let (file, copies) = (root.join("map.osu"), root.join("copies"));
     std::fs::write(&file, MAP).unwrap();
-    let count = || std::fs::read_dir(&copies).map_or(0, |d| d.count());
+    let count = || self::copies(&copies);
     let start = || {
         let mut w = Window::new();
         w.app.recovery_folder = Some(copies.clone());
@@ -1346,7 +1369,7 @@ fn unsaved_changes_are_offered_after_a_crash() {
     assert_eq!(count(), 1, "still kept until it is saved");
     w.key(Modifiers::CTRL, Key::S);
     w.frame(vec![]);
-    assert!(!w.editor().is_dirty(), "{}", w.app.message);
+    assert!(!w.editor().is_dirty());
     assert_eq!(count(), 0);
 
     w.editor().delete_selection();
@@ -1366,7 +1389,7 @@ fn unsaved_changes_are_offered_after_a_crash() {
     w.app.proceed(Next::Quit, &ctx);
     w.frame(vec![]);
     assert_eq!(count(), 0);
-    std::fs::remove_dir_all(&root).unwrap();
+    remove(&root);
 }
 
 #[test]
@@ -1434,12 +1457,12 @@ fn sets_a_background_and_exports_the_map() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(w.app.message.starts_with("Exported to "), "{}", w.app.message);
+    assert!(w.app.message.starts_with("Exported to "));
     assert_eq!(std::fs::read_dir(root.join("Exports")).unwrap().count(), 1);
     w.editor().undo();
     w.frame(vec![]);
     assert_eq!(w.app.tab.background_file, None);
-    std::fs::remove_dir_all(&root).unwrap();
+    remove(&root);
 }
 
 #[test]
@@ -1510,7 +1533,7 @@ fn escape_keeps_what_was_typed_and_asks() {
 #[test]
 fn escape_closes_dialogs_and_menus_first() {
     let dialogs = [
-        Dialog::Open(OpenDialog::new(Some(Path::new("/nonexistent/map.osu")))),
+        Dialog::Open(OpenDialog::image()),
         Dialog::NewDifficulty { name: String::new(), copy_objects: false, taken: vec![] },
         Dialog::Unsaved(Next::Quit),
     ];
@@ -1675,7 +1698,7 @@ fn tabs_keep_their_own_changes_and_positions() {
     assert_eq!(tab_names(&w), ["*(no name)", "One", "Two"]);
     w.load(&files[0]);
     assert_eq!(tab_names(&w), ["(no name)", "*One", "Two"]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -1701,7 +1724,7 @@ fn the_preview_tab_is_reused_until_it_is_edited() {
     }
     w.app.open_file(&files[3], false, &ctx);
     assert_eq!(tab_names(&w), ["(no name)", "Two", "Three", "*Four"]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -1739,7 +1762,7 @@ fn closing_asks_about_each_tab_with_changes() {
     click_text(&mut w, "Discard changes");
     assert!(w.app.quitting);
     assert_eq!((read(0) == before[0], read(1) == before[1]), (false, true));
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -1761,7 +1784,7 @@ fn staged_changes_belong_to_their_tab() {
     assert!(!w.app.tab.setup.open && w.app.has_changes());
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
     assert!(w.app.tab.setup.open && w.app.tab.setup.is_staged());
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -1801,7 +1824,7 @@ fn tabs_come_back_at_the_next_start() {
         w.key(Modifiers::CTRL, Key::Tab);
     }
     w.key(Modifiers::CTRL, Key::Tab);
-    assert_eq!(std::fs::read_dir(dir.join("copies")).unwrap().count(), 2, "copied when they are hidden");
+    assert_eq!(copies(&dir.join("copies")), 2, "copied when they are hidden");
     let mut w = start(Some(&files[2]));
     for _ in 0..2 {
         assert!(!w.editor().is_dirty());
@@ -1814,7 +1837,7 @@ fn tabs_come_back_at_the_next_start() {
         assert!(w.editor().is_dirty());
         w.key(Modifiers::CTRL, Key::Tab);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -1831,13 +1854,26 @@ fn the_window_follows_the_layout_file() {
         w.frame(vec![]);
         w.frame(vec![]);
         let is_shown = |r: &&Defined| (r.id != "explorer" || explorer) && (r.id != "panel" || panel);
+        let is_shown = |r: &&Defined| is_shown(r) && (r.parent != "explorer" || explorer);
         let shown: Vec<&Defined> = definition.regions.iter().filter(is_shown).collect();
-        let drawn = &w.app.drawn.0;
-        let ids: Vec<&str> = drawn.iter().map(|d| d.0).collect();
+        let ids: Vec<&str> = w.app.drawn.0.iter().map(|d| d.0).collect();
         assert_eq!(ids, shown.iter().map(|r| r.id.as_str()).collect::<Vec<_>>());
+        if explorer {
+            // Inside of another one, which has a margin.
+            let get = |id| w.app.drawn.get(id).unwrap();
+            let (outer, inner) = (get("explorer").shrink(2.0), get("difficulties"));
+            let expected = outer.with_min_y(outer.bottom() - crate::layout::DIFFICULTIES.size);
+            let apart = (inner.min - expected.min).length().max((inner.max - expected.max).length());
+            // The line at the edge of the explorer is not part of it.
+            assert!(apart < 1.5, "{inner} and not {expected}");
+        }
+        // The others share the window.
+        let shown: Vec<&Defined> = shown.into_iter().filter(|r| r.parent.is_empty()).collect();
+        let is_part = |id: &str| shown.iter().any(|r| r.id == id);
+        let drawn: Vec<_> = w.app.drawn.0.iter().filter(|d| is_part(d.0)).copied().collect();
         // Each takes its side of what the ones before left.
         let mut left = Rect::from_min_size(pos2(0.0, 0.0), size);
-        for (region, (id, rect)) in shown.iter().zip(drawn) {
+        for (region, (id, rect)) in shown.iter().zip(&drawn) {
             let mut expected = left;
             match region.dock.as_str() {
                 "top" => (expected.max.y, left.min.y) = (left.min.y + region.size, left.min.y + region.size),
@@ -1948,7 +1984,7 @@ fn the_explorer_opens_files_and_its_wheel_does_not_move_the_song() {
     w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::E);
     w.frame(vec![]);
     assert!(w.app.drawn.get("explorer").is_none());
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -2000,7 +2036,7 @@ fn aimod_finds_problems_and_goes_to_them() {
     click_text(&mut w, "Hide this kind of message");
     assert_eq!(w.app.aimod.count(&w.app.settings).0, before - 1);
     w.text_position("1 kind hidden");
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -2026,7 +2062,7 @@ fn saves_add_versions_that_can_be_restored() {
     assert!(w.editor().is_dirty());
     w.key(Modifiers::CTRL, Key::Z);
     assert!(!w.editor().is_dirty());
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -2059,12 +2095,20 @@ fn images_and_sounds_are_shown_in_tabs() {
     wait_for("40 x 30 pixels, shown at 100%", &mut w);
     w.load(&dir.join("b.wav"));
     wait_for("00:00:000 / 00:01:000", &mut w);
+    // Drawn from another thread.
+    for _ in 0..500 {
+        if w.app.tabs.active_file().unwrap().audio().unwrap().has_wave() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        w.frame(vec![]);
+    }
     assert!(w.app.tabs.active_file().unwrap().audio().unwrap().has_wave());
     w.key(NONE, Key::V);
     w.text_position("00:01:000 / 00:01:000");
     w.key(NONE, Key::ArrowLeft);
     w.text_position("00:00:000 / 00:01:000");
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -2097,7 +2141,7 @@ fn a_skin_changes_the_look_and_the_combo_colours() {
     // As in maps, the first combo has the second colour.
     assert_eq!(w.editor().colour(combo), [4, 5, 6]);
     assert_ne!(own, [1, 2, 3]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -2115,7 +2159,7 @@ fn objects_keep_their_beats_in_another_map() {
     w.paste("x");
     let times: Vec<i32> = w.editor().map().objects.iter().map(|o| o.time).collect();
     assert_eq!(times, [1000, 1100], "half a beat");
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -2159,38 +2203,223 @@ fn new_objects_snap_to_those_nearby() {
 }
 
 #[test]
-fn the_open_dialog_works_with_the_keyboard() {
-    let dir = temporary("open-keys");
-    std::fs::create_dir_all(dir.join("folder")).unwrap();
-    for name in ["a.osu", "b.osu", "c.osu"] {
-        std::fs::write(dir.join(name), MAP).unwrap();
-    }
+fn the_difficulties_are_switched_with_the_keyboard() {
+    let dir = temporary("difficulties");
+    let files = maps(&dir, &["Hard", "Easy", "Normal"]);
+    let taiko = "osu file format v14\n[General]\nMode: 1\n[Metadata]\nVersion:Oni\n";
+    std::fs::write(dir.join("taiko.osu"), taiko).unwrap();
     let mut w = Window::new();
     let ctx = w.ctx.clone();
-    w.app.open_file(&dir.join("a.osu"), false, &ctx);
-    let tabs = w.app.tabs.list.len();
+    // Without a mapset, one has to be found first.
+    w.app.settings.explorer_open = false;
     w.key(Modifiers::CTRL, Key::O);
     w.frame(vec![]);
-    w.key(NONE, Key::ArrowDown);
-    w.key(NONE, Key::ArrowDown);
-    w.key(NONE, Key::ArrowDown);
-    w.key(NONE, Key::ArrowUp);
-    w.key(NONE, Key::Enter);
-    assert!(matches!(w.app.dialog, Dialog::None));
-    assert_eq!(w.editor().path(), dir.join("b.osu"), "the open one was marked first");
-    assert_eq!(w.app.tabs.list.len(), tabs, "the preview tab is replaced");
+    assert!(w.app.settings.explorer_open && !difficulties::is_focused(&ctx));
+    ctx.memory_mut(|m| m.stop_text_input());
 
-    // A permanent tab stays.
-    w.app.tabs.list[tabs - 1].preview = false;
+    w.load(&files[1]);
+    w.editor().seek(1200.0);
+    (w.app.settings.explorer_open, w.app.settings.difficulties_open) = (false, false);
+    w.frame(vec![]);
     w.key(Modifiers::CTRL, Key::O);
     w.frame(vec![]);
-    w.key(NONE, Key::Tab);
-    w.frame(vec![Event::Text("c.o".into())]);
+    assert!(w.app.settings.explorer_open && w.app.settings.difficulties_open);
+    assert!(difficulties::is_focused(&ctx) && matches!(w.app.dialog, Dialog::None));
+    assert_eq!(w.app.difficulties.names(), ["Easy", "Hard", "Normal"]);
+    text_in(&mut w, "difficulties", "DIFFICULTIES (3)");
+
+    let press = |w: &mut Window, key| {
+        w.key(NONE, key);
+        w.frame(vec![]);
+        w.app.tabs.active().unwrap().name.clone()
+    };
+    assert_eq!(press(&mut w, Key::ArrowDown), "Hard");
+    assert_eq!(w.editor().time, 1200.0, "the keys do not seek, and the time stays");
+    assert_eq!(press(&mut w, Key::ArrowDown), "Normal");
+    assert_eq!(press(&mut w, Key::ArrowDown), "Normal", "the last one");
+    assert_eq!(tab_names(&w), ["(no name)", "Easy", "*Normal"], "the preview tab is replaced");
+    assert_eq!(press(&mut w, Key::ArrowUp), "Hard");
+    // Other keys do what they always do.
+    let time = w.editor().time;
+    press(&mut w, Key::ArrowRight);
+    assert!(w.editor().time > time && difficulties::is_focused(&ctx));
+    // Enter keeps the tab, and gives the keys back.
+    assert_eq!(press(&mut w, Key::Enter), "Hard");
+    assert!(!difficulties::is_focused(&ctx) && !w.app.tabs.active().unwrap().preview);
+    press(&mut w, Key::ArrowDown);
+    assert_eq!(w.app.tabs.active().unwrap().name, "Hard");
+    assert_ne!(w.editor().time, 1200.0);
+
+    // Esc only gives the keys back.
+    w.editor().select_all();
+    w.key(Modifiers::CTRL, Key::O);
     w.frame(vec![]);
+    assert!(difficulties::is_focused(&ctx));
+    press(&mut w, Key::Escape);
+    assert!(!difficulties::is_focused(&ctx) && w.editor().selection().len() == 2);
+
+    let at = text_in(&mut w, "difficulties", "Normal");
+    click_at(&mut w, at);
+    assert_eq!(tab_names(&w), ["(no name)", "Easy", "Hard", "*Normal"]);
+    // A click on the title folds the list.
+    let title = text_in(&mut w, "difficulties", "DIFFICULTIES (3)");
+    click_at(&mut w, title);
+    assert_eq!(w.app.drawn.get("difficulties").unwrap().height(), difficulties::TITLE);
+    text_in(&mut w, "difficulties", "DIFFICULTIES (3)");
+    remove(&dir);
+}
+
+#[test]
+fn an_added_hitsound_is_played() {
+    let dir = temporary("additions");
+    let files = maps(&dir, &["One"]);
+    // The map uses custom set 1 of the soft sounds, at 60%.
+    std::fs::write(dir.join("soft-hitwhistle.wav"), song()).unwrap();
+    let mut w = Window::new();
+    w.load(&files[0]);
+    w.frame(vec![]);
+    let heard = |w: &mut Window| std::mem::take(&mut w.app.feedback.samples);
+    let volume = 0.6 * w.app.settings.volume().effects;
+    w.key(NONE, Key::W);
+    assert_eq!(heard(&mut w), [volume], "without a selection");
+    w.key(NONE, Key::W);
+    assert_eq!(heard(&mut w), [], "it was removed");
+    w.editor().select_all();
+    let at = w.text_position("Whistle");
+    click_at(&mut w, at);
+    assert_eq!(heard(&mut w), [volume], "once for the whole selection");
+    w.key(NONE, Key::W);
+    w.app.settings.play_additions = false;
+    w.key(NONE, Key::W);
+    assert_eq!(heard(&mut w), []);
+    remove(&dir);
+}
+
+fn double_click(w: &mut Window, at: Pos2) {
+    for _ in 0..2 {
+        w.button(at, LEFT, true);
+        w.button(at, LEFT, false);
+    }
+    w.frame(vec![]);
+}
+
+/// Replaces what is in the field that has the keys.
+fn type_over(w: &mut Window, text: &str) {
+    w.key(Modifiers::CTRL, Key::A);
+    w.frame(vec![Event::Text(text.into())]);
     w.key(NONE, Key::Enter);
-    assert_eq!(w.editor().path(), dir.join("c.osu"));
-    assert_eq!(w.app.tabs.list.len(), tabs + 1);
-    std::fs::remove_dir_all(&dir).unwrap();
+    w.frame(vec![]);
+    w.time += 1.0;
+}
+
+#[test]
+fn timing_lines_are_changed_in_the_panel() {
+    let mut w = Window::new();
+    w.app.run(Action::TimingLines, &w.ctx.clone());
+    w.editor().seek(1000.0);
+    w.frame(vec![]);
+    let at = text_in(&mut w, "panel", "Add green line");
+    click_at(&mut w, at);
+    assert_eq!(timing_lines(&mut w), [START, "1000,-100,4,2,1,60,0,0"]);
+    let change = |w: &mut Window, value: &str, new: &str| {
+        let at = text_in(w, "panel", value);
+        double_click(w, at);
+        type_over(w, new);
+        timing_lines(w)
+    };
+    assert_eq!(change(&mut w, "x1.00", "1.25")[1], "1000,-80,4,2,1,60,0,0");
+    assert_eq!(change(&mut w, "150.000", "200")[0], "0,300,4,2,1,60,1,0");
+    assert_eq!(change(&mut w, "00:01:000", "1200")[1], "1200,-80,4,2,1,60,0,0");
+    assert_eq!(change(&mut w, "S:C1", "d2")[0], "0,300,4,3,2,60,1,0");
+    assert_eq!(w.lines().len(), 2);
+    // Each was one step.
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(timing_lines(&mut w)[0], "0,300,4,2,1,60,1,0");
+
+    // Kiai has no field. It is right of the volume.
+    let kiai = text_in(&mut w, "panel", "x1.25") + egui::vec2(215.0, 0.0);
+    double_click(&mut w, kiai);
+    assert_eq!(timing_lines(&mut w)[1], "1200,-80,4,2,1,60,0,1");
+    w.time += 1.0;
+    // Esc keeps the value, and does nothing else.
+    w.editor().select_all();
+    let at = text_in(&mut w, "panel", "x1.25");
+    double_click(&mut w, at);
+    w.frame(vec![Event::Text("3".into())]);
+    w.key(NONE, Key::Escape);
+    w.frame(vec![]);
+    assert_eq!(timing_lines(&mut w)[1], "1200,-80,4,2,1,60,0,1");
+    assert_eq!(w.editor().selection().len(), 2);
+    w.time += 1.0;
+    // What is out of range is refused, and stays open to be corrected.
+    let at = text_in(&mut w, "panel", "x1.25");
+    double_click(&mut w, at);
+    type_over(&mut w, "99");
+    assert!(w.app.tab.timing_panel.is_editing());
+    type_over(&mut w, "2");
+    assert_eq!(timing_lines(&mut w)[1], "1200,-50,4,2,1,60,0,1");
+
+    // The dot goes to the line.
+    let dot = text_in(&mut w, "panel", "x2.00") - egui::vec2(105.0, 0.0);
+    w.editor().seek(0.0);
+    click_at(&mut w, dot);
+    assert_eq!(w.editor().time, 1200.0);
+    // The timing window comes first if it has staged changes.
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
+    click_text(&mut w, "Kiai time");
+    let before = timing_lines(&mut w);
+    assert_eq!(change(&mut w, "200.000", "100"), before);
+    assert!(w.app.notice.text.contains("timing window first"), "{}", w.app.notice.text);
+}
+
+#[test]
+fn values_in_the_timing_window_are_typed_and_staged() {
+    let mut w = window_with_staged_line();
+    let at = w.last_text_position("x1.00");
+    double_click(&mut w, at);
+    type_over(&mut w, "0.5");
+    let at = w.last_text_position("60%");
+    double_click(&mut w, at);
+    // Esc gives up the value, and the window stays.
+    w.key(NONE, Key::Escape);
+    w.frame(vec![]);
+    assert!(w.app.tab.timing.open && !w.app.tab.timing.is_editing());
+    assert_eq!(timing_lines(&mut w), [START], "nothing is applied yet");
+    click_text(&mut w, "Apply");
+    assert_eq!(timing_lines(&mut w), [START, "1000,-200,4,2,1,60,0,0"]);
+}
+
+#[test]
+fn song_setup_and_timing_can_be_attached() {
+    let mut w = Window::new();
+    w.app.settings.attach_windows = true;
+    w.key(NONE, Key::F6);
+    w.frame(vec![]);
+    text_in(&mut w, "panel", "Keep objects on their beats");
+    assert!(!w.app.has_popup());
+    // Another tab hides it, and the key brings it back.
+    w.key(NONE, Key::F4);
+    w.frame(vec![]);
+    text_in(&mut w, "panel", "Romanised artist");
+    w.key(NONE, Key::F6);
+    w.frame(vec![]);
+    let at = text_in(&mut w, "panel", "150.000");
+    double_click(&mut w, at);
+    type_over(&mut w, "100");
+    assert!(w.app.tab.timing.is_staged());
+    w.key(NONE, Key::F6);
+    assert!(matches!(w.app.dialog, Dialog::Staged(Staged::Timing, None)));
+    w.frame(vec![]);
+    click_text(&mut w, "Apply changes");
+    assert_eq!(timing_lines(&mut w), ["0,600,4,2,1,60,1,0"]);
+    assert!(!w.app.tab.timing.open);
+    w.frame(vec![]);
+    assert!(w.app.drawn.get("panel").is_none());
+    // A new line shows it again.
+    w.editor().seek(1000.0);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
+    w.frame(vec![]);
+    text_in(&mut w, "panel", "Velocity");
 }
 
 #[test]
@@ -2325,7 +2554,12 @@ fn saving_shows_a_banner_for_a_moment() {
     w.frame(vec![]);
     assert!(!w.has_text("Beatmap saved"));
     assert!(w.app.banner.is_none());
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
+}
+
+/// A dialog that shows a folder.
+fn choose_image(folder: &Path) -> Dialog {
+    Dialog::Open(OpenDialog::at(open_dialog::Kind::Image, folder.into()))
 }
 
 /// The folder that the open dialog shows.
@@ -2340,8 +2574,9 @@ fn the_open_dialog_has_two_sections() {
     for folder in ["one", "two", "two/inner"] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
     }
-    for name in ["two/a.osu", "two/b.osu"] {
-        std::fs::write(dir.join(name), MAP).unwrap();
+    std::fs::write(dir.join("two/a.osu"), MAP).unwrap();
+    for name in ["two/a.jpg", "two/b.jpg"] {
+        std::fs::write(dir.join(name), b"\xff\xd8\xff").unwrap();
     }
     let mut w = Window::new();
     let ctx = w.ctx.clone();
@@ -2352,8 +2587,10 @@ fn the_open_dialog_has_two_sections() {
             w.frame(vec![]);
         }
     };
-    w.key(Modifiers::CTRL, Key::O);
+    w.app.dialog = choose_image(&dir.join("two"));
     w.frame(vec![]);
+    // From the folder in it to the first file.
+    keys(&mut w, &[Key::ArrowDown]);
     let list = ctx.memory(|m| m.focused());
     // Right does nothing on a file.
     keys(&mut w, &[Key::ArrowRight]);
@@ -2388,8 +2625,8 @@ fn the_open_dialog_has_two_sections() {
     assert_eq!(open_folder(&w), dir.join("two"));
     assert_eq!(ctx.memory(|m| m.focused()), list, "then the arrows choose a file");
     keys(&mut w, &[Key::ArrowDown, Key::ArrowDown, Key::Enter]);
-    assert_eq!(w.editor().path(), dir.join("two/b.osu"));
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(w.editor().map().background(), Some("b.jpg"));
+    remove(&dir);
 }
 
 #[test]
@@ -2433,7 +2670,7 @@ fn ctrl_k_goes_to_the_filter_of_the_explorer() {
     assert_eq!(w.app.explorer.filter(), "fourth");
     // The dialog keeps its keys.
     ctx.memory_mut(|m| m.stop_text_input());
-    w.key(Modifiers::CTRL, Key::O);
+    w.app.run(Action::Import, &ctx);
     w.frame(vec![]);
     w.key(Modifiers::CTRL, Key::K);
     assert!(matches!(w.app.dialog, Dialog::Open(_)));
@@ -2444,14 +2681,12 @@ fn ctrl_k_goes_to_the_filter_of_the_explorer() {
 fn the_marked_file_is_always_in_view() {
     let dir = temporary("open-scroll");
     std::fs::create_dir_all(&dir).unwrap();
-    let name = |i: usize| format!("{i:03}.osu");
+    let name = |i: usize| format!("{i:03}.jpg");
     for i in 0..150 {
         std::fs::write(dir.join(name(i)), MAP).unwrap();
     }
     let mut w = Window::new();
-    let ctx = w.ctx.clone();
-    w.app.open_file(&dir.join(name(100)), false, &ctx);
-    w.key(Modifiers::CTRL, Key::O);
+    w.app.dialog = choose_image(&dir);
     w.frame(vec![]);
     let check = |w: &mut Window, i: usize| {
         let input = egui::RawInput {
@@ -2470,16 +2705,16 @@ fn the_marked_file_is_always_in_view() {
         });
         assert!(in_view, "{} is out of view", name(i));
     };
-    check(&mut w, 100);
-    for i in (0..100).rev() {
-        w.key(NONE, Key::ArrowUp);
-        check(&mut w, i);
-    }
+    check(&mut w, 0);
     for i in 1..150 {
         w.key(NONE, Key::ArrowDown);
         check(&mut w, i);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    for i in (0..149).rev() {
+        w.key(NONE, Key::ArrowUp);
+        check(&mut w, i);
+    }
+    remove(&dir);
 }
 
 #[test]
@@ -2566,7 +2801,7 @@ fn the_explorer_works_with_the_keyboard() {
     assert_eq!(ctx.memory(|m| m.focused()), list);
     w.click(256, 192, LEFT);
     assert_eq!(ctx.memory(|m| m.focused()), None);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -2584,12 +2819,11 @@ fn the_settings_are_in_sections() {
             "Behaviour",
             vec!["Keep objects inside the playfield", "Snap to objects within", "Rewind while playing"],
         ),
-        (
-            "Appearance",
-            vec!["Object fade out", "Show the background image", "Look from skin", "Skins folder"],
-        ),
-        ("Audio", vec!["Song offset", "Hitsounds from skin"]),
+        ("Appearance", vec!["Show the background image", "Background opacity", "Look from skin"]),
+        ("Objects", vec!["Object fade out", "Object shadow: opacity", "Size of slider nodes"]),
+        ("Audio", vec!["Song offset", "Hitsounds from skin", "Volume of clicks for changed values"]),
         ("Performance", vec!["Save power during playback"]),
+        ("Folders", vec!["Songs folder", "Skins folder", "Choose…"]),
         ("Keybinds", vec!["Search by name or key", "Reset all to default", "Import .osz"]),
     ];
     assert_eq!(sections.each_ref().map(|s| s.0), Section::ALL.map(Section::name));
@@ -2765,31 +2999,30 @@ fn staged_timing_is_safe_from_the_status_bar() {
     w.key(NONE, Key::Enter);
     w.frame(vec![]);
     assert_eq!(timing_lines(&mut w), before);
-    assert!(w.app.message.starts_with("Apply or close"), "{}", w.app.message);
+    assert!(w.app.message.starts_with("Apply or close"));
 }
 
 #[test]
 fn the_open_dialog_is_large_after_a_small_one() {
     let dir = temporary("open-size");
     for i in 0..60 {
-        std::fs::write(dir.join(format!("{i:02}.osu")), MAP).unwrap();
+        std::fs::write(dir.join(format!("{i:02}.jpg")), "").unwrap();
     }
     let mut w = Window::new();
     let ctx = w.ctx.clone();
-    w.app.open_file(&dir.join("00.osu"), false, &ctx);
     w.app.run(Action::NewDifficulty, &ctx);
     for _ in 0..3 {
         w.frame(vec![]);
     }
     w.key(NONE, Key::Escape);
-    w.key(Modifiers::CTRL, Key::O);
+    w.app.dialog = choose_image(&dir);
     for _ in 0..3 {
         w.frame(vec![]);
     }
     let (_, seen) = w.find_text("no such text");
-    let rows = seen.iter().filter(|t| t.ends_with(".osu") && t.len() == 6).count();
+    let rows = seen.iter().filter(|t| t.ends_with(".jpg") && t.len() == 6).count();
     assert!(rows > 12, "{rows} rows");
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 /// Opens the page for the keys with a search, which leaves only a few commands.
@@ -2885,14 +3118,14 @@ fn a_package_is_imported_and_opened() {
     };
     import(&mut w);
     // It has no song, which is more important than that it was imported.
-    assert!(w.app.message.contains("song cannot be played"), "{}", w.app.message);
+    assert!(w.app.message.contains("song cannot be played"));
     let map = songs.join("7 A - B/One.osu");
     assert_eq!(w.editor().path(), map);
     std::fs::write(&map, "edited").unwrap();
     import(&mut w);
-    assert!(w.app.message.contains("already"), "{}", w.app.message);
+    assert!(w.app.message.contains("already"));
     assert_eq!(std::fs::read_to_string(&map).unwrap(), "edited");
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -3022,10 +3255,10 @@ fn text_can_be_edited() {
     focus(&mut w);
     typed(&mut w, "//\n");
     w.key(Modifiers::CTRL, Key::S);
-    assert!(w.app.message.contains("unsaved changes"), "{}", w.app.message);
+    assert!(w.app.message.contains("unsaved changes"));
     w.app.open_file(&file, true, &ctx);
     assert!(w.lines().is_empty() && w.editor().is_dirty());
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -3120,7 +3353,7 @@ fn backgrounds_are_kept_while_their_tabs_are_open() {
     w.app.run(Action::CloseTab, &ctx);
     w.frame(vec![]);
     assert_eq!(w.app.background.kept(), 1);
-    std::fs::remove_dir_all(&dir).unwrap();
+    remove(&dir);
 }
 
 #[test]
@@ -3149,4 +3382,511 @@ fn the_light_theme_leaves_the_playfield_dark() {
     assert_eq!(fill(corner("menu")), crate::layout::LIGHT.background);
     assert_eq!(fill(corner("explorer")), crate::layout::LIGHT.sunken);
     assert!(fill(corner("playfield")).r() < 20);
+}
+
+#[test]
+fn the_toolbar_does_what_the_edit_menu_does() {
+    let mut w = Window::new();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let bar = w.app.drawn.get("toolbar").unwrap();
+    let (explorer, tabs) = (w.app.drawn.get("explorer").unwrap(), w.app.drawn.get("tabs").unwrap());
+    assert!(bar.left() >= explorer.right() - 1.0 && bar.bottom() <= tabs.top() + 1.0);
+    let click = |w: &mut Window, icon: Icon| {
+        let id = egui::Id::unique(("icon button", icon as u8));
+        let at = w.ctx.read_response(id).unwrap().rect.center();
+        assert!(bar.contains(at));
+        w.button(at, LEFT, true);
+        w.button(at, LEFT, false);
+        w.frame(vec![]);
+    };
+    let before = w.lines();
+    click(&mut w, Icon::Delete);
+    assert_eq!(w.lines(), before, "nothing is selected");
+    click(&mut w, Icon::SelectAll);
+    click(&mut w, Icon::FlipHorizontally);
+    let flipped = w.lines();
+    assert_ne!(flipped, before);
+    click(&mut w, Icon::Undo);
+    assert_eq!(w.lines(), before);
+    click(&mut w, Icon::Redo);
+    assert_eq!(w.lines(), flipped);
+    click(&mut w, Icon::Delete);
+    assert!(w.lines().is_empty());
+    click(&mut w, Icon::NewDifficulty);
+    assert!(matches!(w.app.dialog, Dialog::NewDifficulty { .. }));
+}
+
+#[test]
+fn ctrl_n_makes_a_difficulty_and_with_shift_a_beatmapset() {
+    let mut w = Window::new();
+    w.key(Modifiers::CTRL, Key::N);
+    assert!(matches!(w.app.dialog, Dialog::NewDifficulty { .. }));
+    w.key(NONE, Key::Escape);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::N);
+    assert!(matches!(&w.app.dialog, Dialog::Open(d) if d.kind == open_dialog::Kind::Song));
+}
+
+#[test]
+fn a_long_folder_can_be_closed_from_its_end() {
+    let dir = temporary("sticky-folder");
+    for name in ["A - Long", "B - Short"] {
+        std::fs::create_dir_all(dir.join("Songs").join(name)).unwrap();
+        for i in 0..80 {
+            let map = format!("osu file format v14\n\n[Metadata]\nVersion:Diff {i:02}\n");
+            std::fs::write(dir.join("Songs").join(name).join(format!("{i:02}.osu")), map).unwrap();
+        }
+    }
+    let mut w = Window::new();
+    w.app.explorer = Explorer::new(Some(dir.join("Songs")));
+    w.frame(vec![]);
+    click_text(&mut w, "A - Long");
+    assert!(w.has_text("Diff 03"));
+    let first = w.text_position("A - Long");
+    w.frame(vec![Event::PointerMoved(first)]);
+    let wheel = |w: &mut Window, points: f32| {
+        for _ in 0..40 {
+            w.frame(vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, points / 40.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        for _ in 0..20 {
+            w.frame(vec![]);
+        }
+    };
+    wheel(&mut w, -800.0);
+    assert!(!w.has_text("Diff 03") && w.has_text("Diff 40"));
+    let shown = w.last_text_position("A - Long");
+    assert!((shown.y - first.y).abs() < 1.0, "at the top of the list: {shown} and {first}");
+    click_text(&mut w, "A - Long");
+    assert_eq!(w.app.explorer.names(), ["A - Long", "B - Short"]);
+    assert!(!w.has_text("Diff 40"));
+    assert!((w.text_position("A - Long").y - first.y).abs() < 1.0);
+    remove(&dir);
+}
+
+#[test]
+fn the_background_can_be_one_colour() {
+    let mut w = Window::new();
+    // The colour behind everything on the playfield.
+    let shade = |w: &mut Window, brightness: i32, opacity: i32| {
+        w.app.settings.background_brightness = brightness;
+        w.app.settings.background_opacity = opacity;
+        let area = w.app.playfield_area;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), w.size)),
+            ..Default::default()
+        };
+        let app = &mut w.app;
+        let mut output = w.ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let mut fills = output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect == area && r.fill.a() == 255 => Some(r.fill),
+            _ => None,
+        });
+        fills.next_back().unwrap()
+    };
+    w.frame(vec![]);
+    let usual = shade(&mut w, 100, 100);
+    assert!(usual.r() < 30, "without an image it stays dark: {usual:?}");
+    assert_eq!(shade(&mut w, 100, 0), Color32::WHITE);
+    assert_eq!(shade(&mut w, 0, 0), Color32::BLACK);
+    assert_eq!(shade(&mut w, 50, 0), Color32::from_gray(128));
+}
+
+#[test]
+fn values_changed_by_keys_and_the_wheel_can_be_heard() {
+    use crate::feedback::Heard;
+    let mut w = Window::new();
+    w.frame(vec![]);
+    let heard = |w: &mut Window| {
+        w.frame(vec![]);
+        std::mem::take(&mut w.app.feedback.played)
+    };
+    assert_eq!(heard(&mut w), [], "nothing was changed yet");
+    w.key(Modifiers::SHIFT, Key::Num6);
+    w.key(Modifiers::SHIFT, Key::Num2);
+    let played = heard(&mut w);
+    assert_eq!(played.iter().map(|p| p.0).collect::<Vec<_>>(), [Heard::BeatSnap; 2]);
+    assert!(played[0].1 > played[1].1, "a finer one sounds higher");
+    assert_eq!(played[0].2, w.app.settings.feedback_volume());
+    w.key(Modifiers::SHIFT, Key::Num2);
+    assert_eq!(heard(&mut w), [], "it was chosen already");
+    w.key(NONE, Key::G);
+    assert_eq!(heard(&mut w)[0].0, Heard::GridSize);
+
+    let over = w.at(256, 192);
+    w.frame(vec![Event::PointerMoved(over)]);
+    w.modifiers = Modifiers::ALT;
+    w.wheel(1.0);
+    w.modifiers = NONE;
+    assert_eq!(heard(&mut w)[0].0, Heard::Spacing);
+    w.modifiers = Modifiers::CTRL;
+    w.wheel(1.0);
+    w.modifiers = NONE;
+    assert_eq!(heard(&mut w)[0].0, Heard::BeatSnap);
+
+    w.key(NONE, Key::Y);
+    w.key(NONE, Key::Y);
+    let played = heard(&mut w);
+    assert_eq!((played[0].0, played[0].1, played[1].1), (Heard::Toggle, 1.0, 0.0));
+    // With the mouse the change is in view anyway.
+    click_text(&mut w, "Distance");
+    assert_eq!(heard(&mut w), []);
+}
+
+#[test]
+fn a_right_click_on_a_setting_offers_its_default() {
+    let mut w = Window::new();
+    w.app.settings.shadow_blur = 20;
+    w.app.settings.shadow_opacity = 70;
+    w.app.settings.follow_circle = !crate::settings::Settings::default().follow_circle;
+    w.app.settings.skins_folder = "/nowhere".into();
+    w.app.settings_window.open = true;
+    w.app.settings_window.section = Section::Objects;
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    let right_click = |w: &mut Window, text: &str| {
+        let at = w.last_text_position(text) + egui::vec2(3.0, 3.0);
+        w.button(at, RIGHT, true);
+        w.button(at, RIGHT, false);
+        w.frame(vec![]);
+        w.frame(vec![]);
+    };
+    // On the slider itself, which is left of its name.
+    let slider = w.last_text_position("Object shadow: blur radius") + egui::vec2(-150.0, 6.0);
+    w.button(slider, RIGHT, true);
+    w.button(slider + egui::vec2(5.0, 0.0), RIGHT, false);
+    w.frame(vec![]);
+    assert_eq!(w.app.settings.shadow_blur, 20, "the slider stays");
+    assert!(w.has_text("Reset to default (3 px)"));
+    w.key(NONE, Key::Escape);
+    w.app.settings_window.open = true;
+    w.frame(vec![]);
+    // The left button does move it there.
+    w.button(slider, LEFT, true);
+    w.button(slider, LEFT, false);
+    assert_ne!(w.app.settings.shadow_blur, 20);
+    w.app.settings.shadow_blur = 20;
+    right_click(&mut w, "Object shadow: blur radius");
+    assert_eq!(w.app.settings.shadow_blur, 20, "nothing changes yet");
+    click_text(&mut w, "Reset to default (3 px)");
+    assert_eq!((w.app.settings.shadow_blur, w.app.settings.shadow_opacity), (3, 70), "only this one");
+    w.frame(vec![]);
+    assert!(!w.has_text("Reset to default (3 px)"), "the menu has closed");
+
+    right_click(&mut w, "Follow circle");
+    let default = crate::settings::Settings::default().follow_circle;
+    click_text(&mut w, if default { "Reset to default (on)" } else { "Reset to default (off)" });
+    assert_eq!(w.app.settings.follow_circle, default);
+
+    // It has its default already.
+    right_click(&mut w, "Object shadow: blur radius");
+    click_text(&mut w, "Reset to default (3 px)");
+    assert_eq!(w.app.settings.shadow_blur, 3);
+    w.key(NONE, Key::Escape);
+
+    w.app.settings_window.open = true;
+    w.app.settings_window.section = Section::Folders;
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    // Also while something is being typed.
+    let field = w.last_text_position("Skins folder") + egui::vec2(120.0, 3.0);
+    w.button(field, LEFT, true);
+    w.button(field, LEFT, false);
+    w.frame(vec![Event::Text("abc".into())]);
+    right_click(&mut w, "Skins folder");
+    click_text(&mut w, "Reset to default (found by itself)");
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    assert_eq!(w.app.settings.skins_folder, "");
+}
+
+#[test]
+fn storyboards_and_waveforms_are_shown_if_turned_on() {
+    let dir = temporary("storyboard");
+    let files = maps(&dir, &["One"]);
+    let map = std::fs::read_to_string(&files[0]).unwrap();
+    let events = "[Events]\n0,0,\"bg.png\",0,0\nSprite,Foreground,Centre,\"sb/A.png\",320,240\n F,0,0,5000,1\n\
+        Sprite,Overlay,Centre,\"sb/missing.png\",320,240\n F,0,0,5000,1\n\n[Difficulty]";
+    let map = map
+        .replace("[Difficulty]", events)
+        .replace("format v14", "format v14\n[General]\nAudioFilename: a.wav");
+    std::fs::write(&files[0], map).unwrap();
+    std::fs::create_dir_all(dir.join("SB")).unwrap();
+    image::RgbImage::new(4, 4).save(dir.join("SB/a.png")).unwrap();
+    std::fs::write(dir.join("a.wav"), song()).unwrap();
+    let board =
+        "[Events]\nSprite,Background,Centre,\"bg.png\",320,240\n F,0,0,,1\nSample,500,0,\"a.wav\",50\n";
+    std::fs::write(dir.join("board.osb"), board).unwrap();
+    let mut w = Window::new();
+    w.load(&files[0]);
+    w.frame(vec![]);
+    assert!(w.app.storyboards.board().is_none() && w.app.wave.shown().is_none(), "both are off at first");
+    (w.app.settings.storyboard, w.app.settings.waveform) = (true, true);
+    for _ in 0..500 {
+        w.frame(vec![]);
+        if w.app.storyboards.loaded() == 1 && w.app.wave.shown().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let board = w.app.storyboards.board().unwrap();
+    assert_eq!((board.sprites.len(), board.sounds.len()), (3, 1));
+    assert!(board.uses("bg.png"));
+    assert_eq!((w.app.storyboards.loaded(), w.app.wave.shown().unwrap().parts.len()), (1, 500));
+    // Moving an object does not read it again, and turning it off frees it.
+    w.editor().select_all();
+    w.editor().move_selection(1, 1);
+    w.frame(vec![]);
+    assert_eq!(w.app.storyboards.loaded(), 1);
+    (w.app.settings.storyboard, w.app.settings.waveform) = (false, false);
+    w.frame(vec![]);
+    assert!(w.app.storyboards.board().is_none() && w.app.wave.shown().is_none());
+    remove(&dir);
+}
+
+/// Only the slider at 100,300 from 1000 to 1400 ms, selected.
+fn window_with_only_slider() -> Window {
+    let mut w = window_with_slider();
+    let ids: Vec<ObjectId> =
+        w.editor().map().objects.iter().filter(|o| !o.is_slider()).map(|o| o.id).collect();
+    ids.into_iter().for_each(|id| w.editor().delete(id));
+    w
+}
+
+#[test]
+fn alt_lets_sliders_leave_the_beat_and_changes_their_velocity() {
+    let mut w = window_with_only_slider();
+    // A control point, without grid snap. The length is that of the whole curve.
+    w.modifiers = Modifiers::ALT | Modifiers::SHIFT;
+    w.drag_field((200, 300), (237, 300));
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|237:300,1,137");
+    w.modifiers = Modifiers::NONE;
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|200:300,1,100");
+
+    // The end on the timeline: from 400 to 200 ms with the same shape.
+    let end = |w: &Window, ms: f32| w.app.timeline_area.center() + egui::vec2(ms * w.app.zoom, 0.0);
+    let (from, to) = (end(&w, 400.0), end(&w, 210.0));
+    w.modifiers = Modifiers::ALT;
+    w.drag(from, to);
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|200:300,1,100");
+    assert_eq!(timing_lines(&mut w), [START, "1000,-50,4,2,1,60,0,0"]);
+    let ends = |w: &mut Window| w.editor().objects().map(|(_, d)| d.end_time).collect::<Vec<_>>();
+    assert_eq!(ends(&mut w), [1200.0]);
+    // Letting go of Alt before the button goes back to repeats.
+    w.time += 1.0;
+    let (from, to) = (end(&w, 200.0), end(&w, 390.0));
+    w.button(from, LEFT, true);
+    w.frame(vec![Event::PointerMoved(to)]);
+    assert!(w.app.tab.stretched.is_some());
+    w.modifiers = Modifiers::NONE;
+    w.button(to, LEFT, false);
+    assert_eq!(w.slider(), "100,300,1000,2,0,L|200:300,2,100");
+    assert_eq!(timing_lines(&mut w).len(), 2);
+}
+
+#[test]
+fn keys_change_the_slider_velocity() {
+    let mut w = window_with_only_slider();
+    let shift = Modifiers::CTRL | Modifiers::SHIFT;
+    w.key(Modifiers::CTRL, Key::Equals);
+    // As keyboards with the plus above the equals sign report it.
+    w.key(shift, Key::Plus);
+    assert_eq!(w.editor().velocity_at(1000), 1.11);
+    w.key(shift, Key::Minus);
+    w.key(Modifiers::CTRL, Key::Minus);
+    assert_eq!(w.editor().velocity_at(1000), 1.0);
+    assert!(w.app.notice.text.contains("1.00x"), "{}", w.app.notice.text);
+    let end = w.editor().objects().next().unwrap().1.end_time;
+    assert_eq!(end, 1400.0);
+    // Staged timing comes first.
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
+    w.editor().seek(3000.0);
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::P);
+    let before = timing_lines(&mut w);
+    w.key(Modifiers::CTRL, Key::Equals);
+    assert_eq!(timing_lines(&mut w), before);
+}
+
+#[test]
+fn selected_sliders_are_merged() {
+    let mut w = window_with_only_slider();
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::M);
+    w.frame(vec![]);
+    assert!(w.app.notice.text.contains("Select the sliders"), "{}", w.app.notice.text);
+    w.editor().place_slider(Point::new(200, 300), &[Point::new(200, 200)], 1400, false);
+    w.editor().select_all();
+    w.key(Modifiers::CTRL | Modifiers::SHIFT, Key::M);
+    assert_eq!(w.lines().len(), 1);
+    assert!(w.slider().starts_with("100,300,1000,2,0,B|200:300|200:300|200:200,1,200"), "{}", w.slider());
+}
+
+#[test]
+fn tumours_are_shown_before_they_are_applied() {
+    let mut w = window_with_only_slider();
+    let before = w.lines();
+    w.app.run(Action::Tumours, &w.ctx.clone());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let shown = |w: &Window| w.app.previews().and_then(|p| p.iter().next()).map(|p| p.object.to_line());
+    let triangles = shown(&w).unwrap();
+    click_text(&mut w, "Square");
+    w.frame(vec![]);
+    assert_ne!(shown(&w).unwrap(), triangles);
+    assert_eq!(w.lines(), before);
+    click_text(&mut w, "Cancel");
+    assert!(w.app.tab.tumours.is_none() && shown(&w).is_none());
+    w.app.run(Action::Tumours, &w.ctx.clone());
+    w.frame(vec![]);
+    w.key(NONE, Key::Enter);
+    w.frame(vec![]);
+    assert_eq!(w.lines(), [triangles]);
+    assert_eq!(timing_lines(&mut w).len(), 2);
+    assert_eq!(w.editor().objects().next().unwrap().1.end_time, 1400.0);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!((w.lines(), timing_lines(&mut w).len()), (before, 1));
+}
+
+#[test]
+fn pens_draw_over_the_playfield_and_leave_the_map() {
+    let mut w = window_with_only_slider();
+    let before = w.lines();
+    w.app.run(Action::Pens, &w.ctx.clone());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let count = |w: &Window| w.app.tab.pens.drawings().len();
+    w.drag_field((100, 300), (150, 250));
+    click_text(&mut w, "Line");
+    w.time += 1.0;
+    w.drag_field((50, 50), (100, 50));
+    assert_eq!((count(&w), w.lines()), (2, before.clone()));
+    let line = &w.app.tab.pens.drawings()[1].points;
+    assert!(line.len() == 2 && line[1].distance(Vec2::new(100.0, 50.0)) < 0.01, "{line:?}");
+    w.click(75, 50, PointerButton::Secondary);
+    assert_eq!((count(&w), w.lines()), (1, before.clone()));
+    // A press and quick movements can come in one frame.
+    click_text(&mut w, "Brush");
+    let [a, b, c] = [(50, 180), (80, 210), (50, 230)].map(|(x, y)| w.at(x, y));
+    let press = |pressed, pos| Event::PointerButton { pos, button: LEFT, pressed, modifiers: NONE };
+    w.time += 1.0;
+    w.frame(vec![Event::PointerMoved(a)]);
+    w.frame(vec![press(true, a), Event::PointerMoved(b), Event::PointerMoved(c), press(false, c)]);
+    assert_eq!(w.app.tab.pens.drawings()[1].points.len(), 3);
+    w.frame(vec![Event::PointerMoved(a)]);
+    assert_eq!(w.app.tab.pens.drawings()[1].points.len(), 3);
+    click_text(&mut w, "Undo");
+    assert_eq!(count(&w), 1);
+    // The map can be edited under the drawing, and the window closed.
+    click_text(&mut w, "Edit map");
+    w.time += 1.0;
+    w.drag_field((150, 300), (150, 304));
+    assert_ne!(w.lines(), before);
+    w.key(NONE, Key::Escape);
+    w.frame(vec![]);
+    assert!(!w.app.tab.pens.open && count(&w) == 1);
+    w.app.run(Action::Pens, &w.ctx.clone());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    click_text(&mut w, "Clear");
+    assert_eq!(count(&w), 0);
+}
+
+#[test]
+fn the_table_shows_the_current_line() {
+    let mut w = Window::new();
+    let lines: String = (1..200).map(|i| format!("{},-100,4,2,1,{},0,0\n", i * 1000, 5 + i % 90)).collect();
+    let text = MAP.replace("0,400,4,2,1,60,1,0\n", &format!("{START}\n{lines}"));
+    let map = osu_core::beatmap::Beatmap::parse(text.as_bytes()).unwrap();
+    let (path, ctx) = (Path::new("/nonexistent/lines.osu"), w.ctx.clone());
+    w.app.show_map(Editor::new(map, path.into()), path, true, &ctx);
+    w.frame(vec![]);
+    // The buttons beside the title open the panel.
+    let id = egui::Id::unique(("icon button", Icon::Timing as u8));
+    let at = ctx.read_response(id).unwrap().rect.center();
+    click_at(&mut w, at);
+    assert_eq!(w.app.shown_panel(), Some(PanelTab::Timing));
+    w.editor().seek(150_500.0);
+    w.frame(vec![]);
+    assert!(!w.has_text("02:30:000"));
+    let at = text_in(&mut w, "panel", "Show current");
+    click_at(&mut w, at);
+    w.frame(vec![]);
+    text_in(&mut w, "panel", "02:30:000");
+    // The same in the window.
+    w.key(NONE, Key::F6);
+    w.editor().seek(50_500.0);
+    w.frame(vec![]);
+    let at = w.last_text_position("Show current");
+    click_at(&mut w, at);
+    w.frame(vec![]);
+    assert!(w.has_text("00:50:000"));
+    let id = egui::Id::unique(("icon button", Icon::History as u8));
+    let at = ctx.read_response(id).unwrap().rect.center();
+    click_at(&mut w, at);
+    assert_eq!(w.app.shown_panel(), Some(PanelTab::History));
+}
+
+#[test]
+fn a_held_key_is_one_undo_step() {
+    let mut w = window_with_only_slider();
+    let press = |w: &mut Window, modifiers, key, repeats: usize| {
+        w.modifiers = modifiers;
+        for i in 0..=repeats {
+            w.frame(vec![Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: i > 0,
+                modifiers,
+            }]);
+        }
+        w.frame(vec![Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers }]);
+        w.modifiers = NONE;
+    };
+    let state = |w: &mut Window| (w.lines(), timing_lines(w));
+    let start = state(&mut w);
+    press(&mut w, Modifiers::CTRL, Key::Equals, 0);
+    let once = state(&mut w);
+    press(&mut w, Modifiers::CTRL, Key::Equals, 20);
+    assert_eq!(w.editor().velocity_at(1000), 1.22);
+    let held = state(&mut w);
+    press(&mut w, NONE, Key::K, 3);
+    let moved = state(&mut w);
+    assert_ne!(moved, held);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(state(&mut w), held);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(state(&mut w), once, "a press before is a step of its own");
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(state(&mut w), start);
+    // Held undo and redo go through the steps, and join nothing.
+    press(&mut w, Modifiers::CTRL, Key::Y, 2);
+    assert_eq!(state(&mut w), moved);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!(state(&mut w), held);
+}
+
+#[test]
+fn the_page_of_an_uploaded_difficulty_can_be_opened() {
+    let mut w = Window::new();
+    for (id, page) in [("0", None), ("-1", None), ("77", Some("https://osu.ppy.sh/beatmaps/77"))] {
+        let text = format!("osu file format v14\n\n[Metadata]\nBeatmapID:{id}\n\n[TimingPoints]\n{START}\n");
+        let map = osu_core::beatmap::Beatmap::parse(text.as_bytes()).unwrap();
+        let (path, ctx) = (Path::new("/nonexistent/page.osu"), w.ctx.clone());
+        w.app.show_map(Editor::new(map, path.into()), path, true, &ctx);
+        assert_eq!(w.app.web_page().as_deref(), page);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let button = ctx.read_response(egui::Id::unique(("icon button", Icon::Website as u8))).unwrap();
+        assert_eq!(button.sense.senses_click(), page.is_some());
+    }
 }

@@ -1,0 +1,93 @@
+# Builds the packages for every system. A tag such as v0.2.0 also publishes them as a release.
+# Started by hand, the packages are only attached to the run.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag has to be the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but the version is $version"; exit 1; }
+
+  check:
+    needs: version
+    uses: ./.github/workflows/check.yml
+
+  licences:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ABOUT: 0.9.3
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          name=cargo-about-$ABOUT-x86_64-unknown-linux-musl
+          curl -sSfL -o about.tar.gz "https://github.com/EmbarkStudios/cargo-about/releases/download/$ABOUT/$name.tar.gz"
+          echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  about.tar.gz" | sha256sum -c
+          tar xzf about.tar.gz --strip-components=1 "$name/cargo-about"
+          ./cargo-about generate --locked --fail -o THIRD-PARTY-LICENSES.txt about.hbs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: licences
+          path: THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+
+  build:
+    needs: licences
+    strategy:
+      matrix:
+        include:
+          # An old system, because the program needs the C library of the system it was built on, or a later one.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: actions/download-artifact@v8
+        with:
+          name: licences
+      - run: scripts/package.sh ${{ matrix.target }}
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes ./*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

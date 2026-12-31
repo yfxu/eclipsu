@@ -123,9 +123,10 @@ impl Editor {
     }
 
     /// The active slider with one control point moved. Both halves of a red point move.
-    /// The head has to stay where objects may be.
-    pub fn move_anchor(&self, index: usize, to: Point) -> Option<Preview> {
-        self.change_points(|points| {
+    /// The head has to stay where objects may be. With `free`, the slider ends at its last
+    /// control point and not on a beat snap tick.
+    pub fn move_anchor(&self, index: usize, to: Point, free: bool) -> Option<Preview> {
+        self.change_points(free, |points| {
             let group = group(points, index);
             let to = if group.start == 0 { self.clamp_position(to) } else { to };
             if points[index] == to {
@@ -139,7 +140,7 @@ impl Editor {
     /// Switches a control point between white and red. The ends of a slider have no
     /// segment to split, so they cannot be red.
     pub fn toggle_red_anchor(&mut self, index: usize) -> bool {
-        let preview = self.change_points(|points| {
+        let preview = self.change_points(false, |points| {
             let group = group(points, index);
             if group.start == 0 || group.end == points.len() {
                 return false;
@@ -157,7 +158,7 @@ impl Editor {
     /// Removes a white control point, or turns a red one white. Returns false if the
     /// slider has no other point left, or nothing changed.
     pub fn remove_anchor(&mut self, index: usize) -> bool {
-        let preview = self.change_points(|points| {
+        let preview = self.change_points(false, |points| {
             let group = group(points, index);
             if group.start == 0 {
                 return false;
@@ -186,7 +187,7 @@ impl Editor {
         // On top of a neighbour it would make a red point instead of a new one.
         let free = |p: &Point| ![points[before], points[before + 1]].contains(p);
         let new = [to_grid, false].map(|grid| self.snap_anchor(at, grid)).into_iter().find(free)?;
-        let preview = self.change_points(|points| {
+        let preview = self.change_points(false, |points| {
             points.insert(before + 1, new);
             true
         })?;
@@ -201,8 +202,8 @@ impl Editor {
     }
 
     /// Edits the active slider's points, then picks its curve type and length again
-    /// as if it had just been drawn.
-    fn change_points(&self, change: impl FnOnce(&mut Vec<Point>) -> bool) -> Option<Preview> {
+    /// as if it had just been drawn. With `free`, the length is that of the whole curve.
+    fn change_points(&self, free: bool, change: impl FnOnce(&mut Vec<Point>) -> bool) -> Option<Preview> {
         let (o, _) = self.active_slider()?;
         let mut points = all_points(o);
         if !change(&mut points) {
@@ -223,8 +224,9 @@ impl Editor {
             _ => curve_for(head, &s.points),
         };
         let natural = SliderPath::unfitted(head, s.curve, &s.points, self.map.version).natural_length;
-        s.length = self
-            .snapped_length(natural, o.time)
+        let whole = Some(natural).filter(|n| free && *n >= 1.0);
+        s.length = whole
+            .or_else(|| self.snapped_length(natural, o.time))
             .or_else(|| self.length_of_ticks(1, o.time))
             .unwrap_or(s.length);
         self.preview(object)

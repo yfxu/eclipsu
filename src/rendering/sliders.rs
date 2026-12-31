@@ -23,20 +23,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 const VERTEX: &str = "#version 330 core
 layout(location = 0) in vec3 vertex; // x and y in osu! pixels, distance from the path (0-1)
 uniform vec4 transform; // scale, offset
-out float edge; // 1 at the outside of the border; the shadow goes on to SHADOW
+uniform float reach;
+out float edge; // 1 at the outside of the border; the shadow goes on to reach
 void main() {
-    edge = vertex.z * (64.0 / 59.0);
+    edge = vertex.z * reach;
     gl_Position = vec4(vertex.xy * transform.xy + transform.zw, vertex.z * 2.0 - 1.0, 1.0);
 }";
-
-/// As in stable, a body has a faint shadow around it, up to the size of a full hit circle.
-const SHADOW: f32 = 64.0 / 59.0;
 
 const FRAGMENT: &str = "#version 330 core
 in float edge;
 uniform vec3 body;
 uniform vec3 border;
 uniform float alpha;
+uniform float reach; // how far the shadow goes, where 1 is the outside of the border
+uniform float shadow; // its opacity at the border
 out vec4 result;
 void main() {
     float soft = fwidth(edge);
@@ -46,8 +46,7 @@ void main() {
     vec3 middle = min(body * 1.125 + 0.25, 1.0);
     vec3 track = mix(middle, body / 1.1, min(edge / BORDER, 1.0));
     float a = alpha * mix(0.7, 1.0, in_border) * clamp((1.0 - edge) / soft, 0.0, 1.0);
-    const float SHADOW = 64.0 / 59.0;
-    float shade = alpha * 0.25 * clamp((SHADOW - edge) / (SHADOW - 1.0), 0.0, 1.0);
+    float shade = alpha * shadow * smoothstep(0.0, 1.0, (reach - edge) / max(reach - 1.0, 0.0001));
     // Premultiplied, like egui. The shadow is black, and below the body.
     result = vec4(mix(track, border, in_border) * a, a + (edge > BORDER ? shade * (1.0 - a) : 0.0));
 }";
@@ -58,6 +57,8 @@ in float edge;
 uniform vec3 body;
 uniform vec3 border;
 uniform float alpha;
+uniform float reach; // how far the shadow goes, where 1 is the outside of the border
+uniform float shadow; // its opacity at the border
 uniform sampler2D behind;
 uniform float brightness;
 uniform float tint; // how much of the colour, from 0 to 1
@@ -82,8 +83,7 @@ void main() {
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     track += (grain - 0.5) * 0.02;
     float a = alpha * clamp((1.0 - edge) / soft, 0.0, 1.0);
-    const float SHADOW = 64.0 / 59.0;
-    float shade = alpha * 0.25 * clamp((SHADOW - edge) / (SHADOW - 1.0), 0.0, 1.0);
+    float shade = alpha * shadow * smoothstep(0.0, 1.0, (reach - edge) / max(reach - 1.0, 0.0001));
     result = vec4(mix(clamp(track, 0.0, 1.0), border, in_border) * a, a + shade * (1.0 - a));
 }";
 
@@ -94,6 +94,7 @@ const KEEP_FRAMES: u64 = 120;
 
 struct Mesh {
     path: Arc<SliderPath>,
+    /// With the shadow.
     radius: f32,
     array: glow::VertexArray,
     buffer: glow::Buffer,
@@ -108,6 +109,8 @@ struct Uniforms {
     body: Option<glow::UniformLocation>,
     border: Option<glow::UniformLocation>,
     alpha: Option<glow::UniformLocation>,
+    reach: Option<glow::UniformLocation>,
+    shadow: Option<glow::UniformLocation>,
     /// The last three are only of glass.
     place: Option<glow::UniformLocation>,
     brightness: Option<glow::UniformLocation>,
@@ -129,6 +132,8 @@ impl Look {
             body: uniform("body"),
             border: uniform("border"),
             alpha: uniform("alpha"),
+            reach: uniform("reach"),
+            shadow: uniform("shadow"),
             place: uniform("place"),
             brightness: uniform("brightness"),
             tint: uniform("tint"),
@@ -172,6 +177,7 @@ pub struct Body {
     pub colour: Color32,
     pub border: Color32,
     pub alpha: f32,
+    pub shadow: Shadow,
     /// Screen position of the playfield origin, in points.
     pub origin: egui::Pos2,
     /// Points per osu! pixel. Negative for an axis that is turned over.
@@ -181,6 +187,15 @@ pub struct Body {
     pub brightness: f32,
     /// How much of its colour glass has, from 0 to 1.
     pub tint: f32,
+}
+
+/// The shadow around objects.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    /// How far it fades out, in osu! pixels.
+    pub blur: f32,
+    /// At the edge of the object, from 0 to 1.
+    pub opacity: f32,
 }
 
 /// How a body of frosted glass shows what is behind it.
@@ -293,12 +308,13 @@ impl Inner {
     }
 
     fn draw(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, area: Rect, body: &Body) {
+        let outside = body.radius + body.shadow.blur;
         let current = self
             .meshes
             .get(&body.id)
-            .is_some_and(|m| Arc::ptr_eq(&m.path, &body.path) && m.radius == body.radius);
+            .is_some_and(|m| Arc::ptr_eq(&m.path, &body.path) && m.radius == outside);
         if !current {
-            match upload(gl, &body.path, body.radius) {
+            match upload(gl, &body.path, outside) {
                 Ok(mesh) => {
                     if let Some(old) = self.meshes.insert(body.id, mesh) {
                         delete(gl, &old);
@@ -347,6 +363,8 @@ impl Inner {
             gl.uniform_3_f32_slice(u.body.as_ref(), &rgb(body.colour));
             gl.uniform_3_f32_slice(u.border.as_ref(), &rgb(body.border));
             gl.uniform_1_f32(u.alpha.as_ref(), body.alpha);
+            gl.uniform_1_f32(u.reach.as_ref(), outside / body.radius);
+            gl.uniform_1_f32(u.shadow.as_ref(), body.shadow.opacity);
             gl.bind_vertex_array(Some(array));
             gl.enable(glow::DEPTH_TEST);
             gl.depth_mask(true);
@@ -428,7 +446,7 @@ fn delete(gl: &glow::Context, mesh: &Mesh) {
 }
 
 fn upload(gl: &glow::Context, path: &Arc<SliderPath>, radius: f32) -> Result<Mesh, String> {
-    let vertices = triangles(&path.points, radius * SHADOW);
+    let vertices = triangles(&path.points, radius);
     let bytes: Vec<u8> = vertices.iter().flatten().flat_map(|v| v.to_ne_bytes()).collect();
     // SAFETY: the attribute layout matches `[f32; 3]` vertices, tightly packed.
     unsafe {
@@ -441,7 +459,7 @@ fn upload(gl: &glow::Context, path: &Arc<SliderPath>, radius: f32) -> Result<Mes
         gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
         gl.bind_buffer(glow::ARRAY_BUFFER, None);
         let vertices = vertices.len() as i32;
-        let bounds = bounds(&path.points, radius * SHADOW);
+        let bounds = bounds(&path.points, radius);
         Ok(Mesh { path: path.clone(), radius, array, buffer, vertices, bounds, last_used: 0 })
     }
 }

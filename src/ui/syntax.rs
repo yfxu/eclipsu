@@ -1,7 +1,7 @@
 //! Colours for the text of `.osu` files and storyboards. It follows the osu! wiki's page about
 //! the file format.
 
-use super::timing_window::{GREEN, RED};
+use super::timing_table::{GREEN, RED};
 use crate::layout::Colours;
 use egui::Color32;
 use std::ops::Range;

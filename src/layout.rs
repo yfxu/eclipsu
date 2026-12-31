@@ -27,12 +27,16 @@ pub const MENU: Region = region("menu", Dock::Top, 26.0);
 pub const STATUS: Region = region("status", Dock::Bottom, 26.0);
 pub const EXPLORER: Region =
     Region { resizable: Some((160.0, 480.0)), ..region("explorer", Dock::Left, 232.0) };
+/// At the bottom of the explorer.
+pub const DIFFICULTIES: Region =
+    Region { resizable: Some((70.0, 400.0)), ..region("difficulties", Dock::Bottom, 164.0) };
+pub const TOOLBAR: Region = region("toolbar", Dock::Top, 30.0);
 pub const TABS: Region = region("tabs", Dock::Top, 32.0);
 pub const TIMELINE: Region = region("timeline", Dock::Top, 60.0);
 pub const SEEK: Region = region("seek", Dock::Bottom, 34.0);
 pub const PANEL: Region = Region { resizable: Some((80.0, 400.0)), ..region("panel", Dock::Bottom, 148.0) };
 pub const TOOLS: Region = region("tools", Dock::Left, 46.0);
-pub const TOGGLES: Region = region("toggles", Dock::Right, 70.0);
+pub const TOGGLES: Region = region("toggles", Dock::Right, 78.0);
 /// The rest of the window.
 pub const PLAYFIELD: &str = "playfield";
 
@@ -203,6 +207,8 @@ pub mod definition {
     pub struct Defined {
         pub id: String,
         pub dock: String,
+        /// The region that it takes its space from. Empty for the window.
+        pub parent: String,
         pub size: f32,
         pub resizable: Option<(f32, f32)>,
         pub hideable: bool,
@@ -254,6 +260,7 @@ pub mod definition {
                     let r = regions.last_mut().unwrap();
                     match key {
                         "id" => r.id = text(&value),
+                        "parent" => r.parent = text(&value),
                         "dock" => r.dock = text(&value),
                         "size" => r.size = value.parse().unwrap(),
                         "resizable" => r.resizable = Some(pair(&value)),
@@ -276,7 +283,8 @@ pub mod definition {
     fn the_constants_match_the_layout_file() {
         let d = read();
         assert_eq!(d.minimum, MINIMUM.into());
-        let regions = [MENU, STATUS, EXPLORER, TABS, TIMELINE, SEEK, PANEL, TOOLS, TOGGLES];
+        let regions =
+            [MENU, STATUS, EXPLORER, DIFFICULTIES, TOOLBAR, TABS, TIMELINE, PANEL, SEEK, TOOLS, TOGGLES];
         assert_eq!(d.regions.len(), regions.len() + 1);
         for (r, defined) in regions.iter().zip(&d.regions) {
             let dock = format!("{:?}", r.dock).to_lowercase();

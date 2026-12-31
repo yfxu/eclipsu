@@ -249,8 +249,16 @@ fn catmull(p: &[Vec2]) -> Vec<Vec2> {
     out
 }
 
+/// Part of a circle, between two angles in radians.
+pub(crate) struct Arc {
+    pub centre: Vec2,
+    pub radius: f32,
+    pub start: f64,
+    pub end: f64,
+}
+
 /// Arc through three points, or `None` when they lie on a line.
-fn circle(a: Vec2, b: Vec2, c: Vec2) -> Option<Vec<Vec2>> {
+pub(crate) fn arc(a: Vec2, b: Vec2, c: Vec2) -> Option<Arc> {
     use std::f64::consts::TAU;
     let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if cross == 0.0 {
@@ -275,6 +283,11 @@ fn circle(a: Vec2, b: Vec2, c: Vec2) -> Option<Vec<Vec2>> {
     if mid > end {
         end -= TAU;
     }
+    Some(Arc { centre, radius, start, end })
+}
+
+fn circle(a: Vec2, b: Vec2, c: Vec2) -> Option<Vec<Vec2>> {
+    let Arc { centre, radius, start, end } = arc(a, b, c)?;
     // Stable uses one segment per 8 pixels of arc.
     let arc_length = ((end - start) * f64::from(radius)).abs();
     let segments = (arc_length * 0.125) as usize;

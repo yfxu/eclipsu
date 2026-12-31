@@ -68,9 +68,9 @@ index 9f9313d..ccf4eb6 100644
  
      fn region(
 @@ -60,6 +61,7 @@ impl App {
-             add(self, ui);
          });
-         self.drawn.0.push((region.id, shown.response.rect));
+         // Before those that are in it.
+         self.drawn.0.insert(place, (region.id, shown.response.rect));
 +        crate::measure::mark(region.id);
          shown.response.rect
      }
@@ -87,14 +87,14 @@ diff --git a/src/main.rs b/src/main.rs
 index 2bfbdef..539bc68 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -11,5 +11,6 @@ mod input;
- mod layout;
+@@ -18,5 +18,6 @@ mod layout;
+ #[cfg_attr(not(target_os = "linux"), path = "links_elsewhere.rs")]
  mod links;
 +mod measure;
  mod recovery;
  mod rendering;
  mod session;
-@@ -20,6 +21,10 @@ mod ui;
+@@ -28,6 +29,10 @@ mod ui;
  use std::path::PathBuf;
  
  fn main() -> eframe::Result {

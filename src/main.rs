@@ -2,15 +2,20 @@
 
 // The only exceptions are the OpenGL code in `rendering::sliders` and `rendering::glass`.
 #![deny(unsafe_code)]
+// Windows would open a console beside the window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod aimod;
 mod app;
 mod export;
+mod feedback;
+mod folders;
 mod history;
 mod import;
 mod input;
 mod keymap;
 mod layout;
+#[cfg_attr(not(target_os = "linux"), path = "links_elsewhere.rs")]
 mod links;
 mod recovery;
 mod rendering;
@@ -26,21 +31,22 @@ fn main() -> eframe::Result {
     if path.as_deref() == Some(links::ARGUMENT.as_ref()) {
         std::process::exit(links::open(&std::env::args().nth(2).unwrap_or_default()));
     }
+    if folders::follow_rename()
+        && let Some(system) = links::System::new()
+    {
+        system.follow_rename();
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         // Used to merge the overlapping parts of each slider body.
         depth_buffer: 24,
         viewport: egui::ViewportBuilder::default()
-            .with_app_id("osu-stable-editor")
+            .with_app_id("eclipsu")
             .with_inner_size([1203.0, 802.0])
             .with_min_inner_size(layout::MINIMUM),
         ..Default::default()
     };
-    eframe::run_native(
-        "osu! editor",
-        options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc, path.as_deref())?))),
-    )
+    eframe::run_native("eclipsu", options, Box::new(|cc| Ok(Box::new(app::App::new(cc, path.as_deref())?))))
 }
 
 /// Starts another program without waiting for it.

@@ -39,7 +39,7 @@ impl Sample {
 
     /// The sample rate and frames. Mappers use empty files to silence a sound, so
     /// files that cannot be decoded are silent.
-    fn frames(&self) -> &(u32, Vec<Frame>) {
+    pub(crate) fn frames(&self) -> &(u32, Vec<Frame>) {
         self.decoded.get_or_init(|| {
             let decoder = match &self.source {
                 Source::File(path) => Decoder::open(path),

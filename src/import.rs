@@ -46,7 +46,7 @@ pub fn import(package: &Path, songs: &Path) -> Result<Imported, String> {
     std::fs::create_dir(&temporary).map_err(failed)?;
     let result = unpack(package, &temporary).and_then(|()| {
         first_map(&temporary).ok_or("there is no .osu file in it")?;
-        std::fs::rename(&temporary, &target).map_err(|e| e.to_string())
+        osu_core::editor::replace(&temporary, &target).map_err(|e| e.to_string())
     });
     if let Err(e) = result {
         // Only our own unfinished folder; nothing to do if that fails too.

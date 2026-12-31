@@ -14,26 +14,30 @@ mod mods;
 mod new_map;
 mod placement;
 mod points;
+mod shapes;
 mod sliders;
 mod sounds;
 mod transform;
 mod undo;
+mod velocity;
 mod versions;
 
 pub use breaks::Break;
 pub use clipboard::{Copied, Timestamp, timestamp};
 pub use distance::{SPACING_RANGE, is_outside};
-pub use file::{SaveError, Saved, find_file, safe_name, write_safely};
+pub use file::{SaveError, Saved, find_file, replace, safe_name, write_safely};
 pub use generate::{Generate, NewCircle};
 pub use hitsounds::{Addition, Edges, Hitsound, Part};
 pub use mods::{Mod, Mods};
 pub use new_map::{NewMap, is_romanised};
 pub use placement::curve_for;
 pub use points::{BPM_RANGE, ObjectOptions, PointChange, TimingDraft, VELOCITY_RANGE, VOLUME_RANGE};
+pub use shapes::{Grown, Side, TumourShape, Tumours};
 pub use sliders::{Preview, Previews};
 pub use sounds::{HitSound, SampleName, SampleSet};
 pub use transform::{Origin, Transform};
 use undo::{Edit, History, SectionEdit};
+pub use velocity::Stretched;
 pub use versions::Changes;
 
 use crate::beatmap::colours::{self, Combo, Rgb};
@@ -53,6 +57,8 @@ pub const GRID_SIZES: [i32; 4] = [4, 8, 16, 32];
 const FAR: f32 = 10_000.0;
 /// Default for [`Editor::snap_reach`].
 pub const SNAP_REACH: f32 = 9.0;
+/// How long spinners take to fade out, in milliseconds. They do not follow [`Editor::fade_out`].
+const SPINNER_FADE_OUT: f64 = 100.0;
 /// Default for [`Editor::fade_out`].
 pub const FADE_OUT: f64 = 700.0;
 
@@ -115,7 +121,7 @@ pub struct Editor {
     pub reverse_keeps_sounds: bool,
     /// How close to another object one has to be to snap to it, in osu! pixels. 0 turns it off.
     pub snap_reach: f32,
-    /// How long objects stay visible after they end, in milliseconds.
+    /// How long circles and sliders stay visible after they end, in milliseconds.
     pub fade_out: f64,
 }
 
@@ -297,11 +303,12 @@ impl Editor {
         // Object times are cut to whole milliseconds, so the beat tick of an object can
         // be up to 1 ms later. The object has to be visible there without any fade.
         let since_end = (self.time - d.end_time - 1.0).max(0.0);
-        if self.time < appears || since_end > self.fade_out {
+        let duration = if o.is_spinner() { SPINNER_FADE_OUT } else { self.fade_out };
+        if self.time < appears || since_end > duration {
             return None;
         }
         let fade_in = (self.time - appears) / FADE_IN;
-        let fade_out = if since_end > 0.0 { 1.0 - since_end / self.fade_out } else { 1.0 };
+        let fade_out = if since_end > 0.0 { 1.0 - since_end / duration } else { 1.0 };
         Some(fade_in.min(fade_out).clamp(0.0, 1.0) as f32)
     }
 
@@ -551,17 +558,18 @@ impl Editor {
             // Ascending inserts never shift an earlier one, so indices stay valid.
             edit.inserted.push((i, o));
         }
-        self.after_change(&edit);
+        self.after_change(std::slice::from_ref(&edit));
         let breaks = if moves_breaks { self.make_room(&edit.inserted) } else { vec![] };
         breaks.iter().for_each(|s| s.apply(&mut self.map));
         edit.settings.extend(breaks);
         self.history.push(edit);
     }
 
-    fn after_change(&mut self, edit: &Edit) {
-        let changed: Vec<ObjectId> = edit.removed.iter().chain(&edit.inserted).map(|(_, o)| o.id).collect();
+    fn after_change(&mut self, edits: &[Edit]) {
+        let objects = edits.iter().flat_map(|e| e.removed.iter().chain(&e.inserted));
+        let changed: Vec<ObjectId> = objects.map(|(_, o)| o.id).collect();
         self.revision += 1;
-        if !edit.settings.is_empty() {
+        if edits.iter().any(|e| !e.settings.is_empty()) {
             self.difficulty = self.map.difficulty();
             self.colours = self.map.combo_colours();
             self.has_own_colours = self.map.custom_colours().is_some();
@@ -602,19 +610,39 @@ impl Editor {
 
     /// Whether the next undo or redo would change timing points.
     pub fn undo_changes_timing(&self, redo: bool) -> bool {
-        self.history.next(redo).is_some_and(|edit| edit.timing.is_some())
+        self.history.next(redo).is_some_and(|edits| edits.iter().any(|e| e.timing.is_some()))
+    }
+
+    /// Whether undo or redo would do anything.
+    pub fn can_undo(&self, redo: bool) -> bool {
+        self.history.next(redo).is_some()
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(edit) = self.history.undo(&mut self.map) else { return false };
-        self.after_change(&edit);
+        let Some(edits) = self.history.undo(&mut self.map) else { return false };
+        self.after_change(&edits);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(edit) = self.history.redo(&mut self.map) else { return false };
-        self.after_change(&edit);
+        let Some(edits) = self.history.redo(&mut self.map) else { return false };
+        self.after_change(&edits);
         true
+    }
+
+    /// The newest undo step, to join later ones to it. Undo and redo do not change it.
+    pub fn newest_step(&self) -> u64 {
+        self.history.newest()
+    }
+
+    /// Makes the latest undo step a part of the one before it, if that is still this one.
+    pub fn join_step(&mut self, before: u64) {
+        self.history.join(before);
+    }
+
+    /// The number of this difficulty on the osu! website, if it was uploaded.
+    pub fn beatmap_id(&self) -> Option<u64> {
+        self.map.get("Metadata", "BeatmapID")?.trim().parse().ok().filter(|&id| id > 0)
     }
 
     // --- Navigation and snapping ---

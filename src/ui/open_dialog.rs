@@ -1,20 +1,22 @@
-//! A small file browser for `.osu` files, packages, songs and images. Built in, so it works without a
+//! A small file browser for packages, songs and images. Built in, so it works without a
 //! desktop portal under tiling window managers.
 
 use super::new_map_dialog::is_song;
+use crate::folders::{self, home, songs};
 use crate::import::is_package;
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Beatmap,
     /// For a new beatmap.
     Song,
     /// For the background.
     Image,
     /// An `.osz` file.
     Package,
+    /// The folder with all maps.
+    SongsFolder,
 }
 
 /// The two parts of the dialog. Tab switches between them.
@@ -42,23 +44,6 @@ struct Entry {
     name: String,
     path: PathBuf,
     is_folder: bool,
-}
-
-/// Where stable keeps its songs, if it can be found.
-pub fn find_songs_folder() -> Option<PathBuf> {
-    let home = home();
-    let known = [".local/share/osu-wine/osu!/Songs", ".osu/Songs"].map(|p| home.join(p));
-    let custom = std::env::var_os("OSU_SONGS_DIR").map(PathBuf::from);
-    custom.into_iter().chain(known).find(|p| p.is_dir())
-}
-
-fn home() -> PathBuf {
-    std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
-}
-
-/// Where stable keeps its songs, or the home folder.
-pub fn songs_folder() -> PathBuf {
-    find_songs_folder().unwrap_or_else(home)
 }
 
 /// Whether a file looks like an image that stable can show.
@@ -97,16 +82,6 @@ impl Keys {
 }
 
 impl OpenDialog {
-    /// Starts in the folder of the open map, or in the songs folder.
-    pub fn new(current: Option<&Path>) -> Self {
-        let folder = current.and_then(Path::parent).map_or_else(songs_folder, Path::to_path_buf);
-        let mut dialog = Self::at(Kind::Beatmap, folder);
-        if let Some(path) = current {
-            dialog.mark(path);
-        }
-        dialog
-    }
-
     /// The folder whose files are listed.
     #[cfg(test)]
     pub fn folder(&self) -> &Path {
@@ -131,7 +106,12 @@ impl OpenDialog {
         Self::at(Kind::Package, if downloads.is_dir() { downloads } else { home() })
     }
 
-    fn at(kind: Kind, folder: PathBuf) -> Self {
+    /// Chooses the songs folder, starting in the one that is used now.
+    pub fn songs() -> Self {
+        Self::at(Kind::SongsFolder, songs())
+    }
+
+    pub(crate) fn at(kind: Kind, folder: PathBuf) -> Self {
         let mut dialog = Self {
             kind,
             section: Section::List,
@@ -163,6 +143,12 @@ impl OpenDialog {
     fn refresh(&mut self) {
         self.entries.clear();
         self.error = None;
+        if self.folder.as_os_str().is_empty() {
+            let drives = folders::drives().into_iter();
+            let entry = |path: PathBuf| Entry { name: path.display().to_string(), path, is_folder: true };
+            self.entries.extend(drives.map(entry));
+            return;
+        }
         let list = match std::fs::read_dir(&self.folder) {
             Ok(list) => list,
             Err(e) => {
@@ -175,10 +161,10 @@ impl OpenDialog {
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_folder = path.is_dir();
             let fits = match self.kind {
-                Kind::Beatmap => path.extension().is_some_and(|e| e == "osu"),
                 Kind::Song => is_song(&path),
                 Kind::Image => is_image(&path),
                 Kind::Package => is_package(&path),
+                Kind::SongsFolder => false,
             };
             if !name.starts_with('.') && (is_folder || fits) {
                 self.entries.push(Entry { name, path, is_folder });
@@ -198,24 +184,32 @@ impl OpenDialog {
         let mut enter = None;
         ui.set_width(560.0_f32.min(ui.ctx().content_rect().width() - 40.0));
         ui.heading(match self.kind {
-            Kind::Beatmap => "Open beatmap",
             Kind::Song => "Choose the song for a new beatmap",
             Kind::Image => "Choose a background image",
             Kind::Package => "Import a beatmap",
+            Kind::SongsFolder => "Choose your songs folder",
         });
+        if self.kind == Kind::SongsFolder {
+            ui.weak("The folder where osu! keeps its beatmaps. It is called Songs, in the folder of osu!.");
+        }
         ui.horizontal(|ui| {
             if ui.button("Up").clicked() {
-                enter = self.folder.parent().map(Path::to_path_buf);
+                enter = folders::above(&self.folder);
             }
-            if ui.button("Songs").clicked() {
-                enter = Some(songs_folder());
+            if self.kind == Kind::SongsFolder {
+                let button = egui::Button::new("Use this folder");
+                if ui.add_enabled(!self.folder.as_os_str().is_empty(), button).clicked() {
+                    chosen = Some(self.folder.clone());
+                }
+            } else if ui.button("Songs").clicked() {
+                enter = Some(songs());
             }
             ui.add(egui::Label::new(self.folder.to_string_lossy()).truncate());
         });
         // Before the text field, which would use some of them.
         let keys = ui.input_mut(|i| Keys::take(i, &mut self.section));
         if keys.out {
-            enter = self.folder.parent().map(Path::to_path_buf);
+            enter = folders::above(&self.folder);
         }
         let (search_id, list_id) = (ui.scope_id().with("search"), ui.scope_id().with("list"));
         let focus = if self.section == Section::Search { search_id } else { list_id };
@@ -245,10 +239,10 @@ impl OpenDialog {
             self.entries.iter().filter(|e| e.name.to_lowercase().contains(&filter)).collect();
         if shown.is_empty() && self.error.is_none() {
             ui.weak(match self.kind {
-                Kind::Beatmap => "No folders or .osu files here.",
                 Kind::Song => "No folders or songs (.mp3, .ogg, .wav) here.",
                 Kind::Image => "No folders or images (.jpg, .png) here.",
                 Kind::Package => "No folders or .osz files here.",
+                Kind::SongsFolder => "No folders here.",
             });
         }
         let last = shown.len().saturating_sub(1);

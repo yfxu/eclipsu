@@ -8,7 +8,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug)]
 pub enum SaveError {
@@ -104,7 +104,7 @@ impl Editor {
                 Ok(true) => return Saved::NotRenamed(format!("{name} already exists")),
                 Err(e) => return Saved::NotRenamed(e.to_string()),
             }
-            if let Err(e) = fs::rename(&self.path, &path) {
+            if let Err(e) = replace(&self.path, &path) {
                 return Saved::NotRenamed(e.to_string());
             }
             self.path = path;
@@ -197,7 +197,27 @@ fn write_new(temporary: &Path, target: &Path, data: &[u8]) -> io::Result<()> {
     }
     file.write_all(data)?;
     file.sync_all()?;
-    fs::rename(temporary, target)
+    // Windows does not always rename a file that is open.
+    drop(file);
+    replace(temporary, target)
+}
+
+/// Renames a file or folder. Windows refuses for as long as any program reads one of them, such as
+/// a virus scanner right after it was written, so this waits a moment for them.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    const TRIES: u32 = 20;
+    for _ in 1..TRIES {
+        match fs::rename(from, to) {
+            Err(e) if cfg!(windows) && is_in_use(&e) => std::thread::sleep(Duration::from_millis(25)),
+            result => return result,
+        }
+    }
+    fs::rename(from, to)
+}
+
+/// "Access denied", "sharing violation" and "lock violation" of Windows.
+fn is_in_use(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
 impl Editor {

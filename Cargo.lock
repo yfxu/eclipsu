@@ -501,6 +501,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "eclipsu"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_glow",
+ "flate2",
+ "image",
+ "osu-audio",
+ "osu-core",
+ "zip",
+]
+
+[[package]]
 name = "ecolor"
 version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1851,20 +1865,6 @@ dependencies = [
 [[package]]
 name = "osu-core"
 version = "0.1.0"
-
-[[package]]
-name = "osu-stable-editor"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui",
- "egui_glow",
- "flate2",
- "image",
- "osu-audio",
- "osu-core",
- "zip",
-]
 
 [[package]]
 name = "parking_lot"

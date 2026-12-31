@@ -1,9 +1,11 @@
 //! Remembers the open tabs, so that they come back at the next start. They are kept in
-//! `~/.local/state/osu-stable-editor/session`, one line per tab.
+//! `~/.local/state/eclipsu/session`, one line per tab.
 
 use std::path::{Path, PathBuf};
 
-const HEADER: &str = "osu-stable-editor session 1";
+const HEADER: &str = "eclipsu session 1";
+/// From before the program was renamed.
+const OLD_HEADER: &str = "osu-stable-editor session 1";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
@@ -20,14 +22,14 @@ pub struct Entry {
 }
 
 pub fn file() -> Option<PathBuf> {
-    Some(crate::recovery::state_folder()?.join("session"))
+    Some(crate::folders::state()?.join("session"))
 }
 
 /// The tabs whose files still exist.
 pub fn load(file: &Path) -> Vec<Entry> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let mut lines = text.lines();
-    if lines.next() != Some(HEADER) {
+    if !lines.next().is_some_and(|l| [HEADER, OLD_HEADER].contains(&l)) {
         return vec![];
     }
     lines.filter_map(read).filter(|e| e.path.is_file()).collect()
@@ -58,7 +60,7 @@ pub fn save(file: &Path, entries: &[Entry]) -> std::io::Result<()> {
     }
     let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
     std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, file)
+    osu_core::editor::replace(&temporary, file)
 }
 
 #[cfg(test)]
@@ -69,11 +71,13 @@ mod tests {
     fn tabs_are_remembered_unless_their_file_is_gone() {
         let folder = std::env::temp_dir().join(format!("osu-session-{}", std::process::id()));
         let file = folder.join("state/session");
+        // Windows has no such names.
+        let name = if cfg!(windows) { "a b.osu" } else { "a\tb.osu" };
         assert_eq!(load(&file), []);
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("a\tb.osu"), "").unwrap();
+        std::fs::write(folder.join(name), "").unwrap();
         let there = Entry {
-            path: folder.join("a\tb.osu"),
+            path: folder.join(name),
             active: true,
             time: 1234.0,
             name: "Hard".into(),

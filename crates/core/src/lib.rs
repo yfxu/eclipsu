@@ -5,3 +5,4 @@
 
 pub mod beatmap;
 pub mod editor;
+pub mod storyboard;

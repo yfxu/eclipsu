@@ -1,5 +1,5 @@
 //! Older versions of each difficulty. They are kept in
-//! `~/.local/share/osu-stable-editor/history`, outside the songs folder, so that they never
+//! `~/.local/share/eclipsu/history`, outside the songs folder, so that they never
 //! end up in a package. Each difficulty has a folder there with these files:
 //!
 //! - `about`: the path of its `.osu` file and its id on the osu! website.
@@ -70,7 +70,7 @@ pub fn hash(data: &[u8]) -> u64 {
 fn write_safely(file: &Path, data: &[u8]) -> io::Result<()> {
     let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
     std::fs::write(&temporary, data)?;
-    std::fs::rename(&temporary, file)
+    osu_core::editor::replace(&temporary, file)
 }
 
 /// The versions of one difficulty.
@@ -83,9 +83,7 @@ pub struct Log {
 
 /// Where the versions of all difficulties are.
 pub fn folder() -> Option<PathBuf> {
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-    let data = data.or_else(|| Some(std::env::home_dir()?.join(".local/share")));
-    data.map(|d| d.join("osu-stable-editor/history"))
+    Some(crate::folders::data()?.join("history"))
 }
 
 struct About {

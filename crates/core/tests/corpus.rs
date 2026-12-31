@@ -305,3 +305,49 @@ fn distances_match_distance_snap() {
         println!("{name}: {hits} of {pairs}, {chance:.0} expected by chance");
     }
 }
+
+#[test]
+fn storyboards_are_read_and_shown() {
+    use osu_core::storyboard::{Storyboard, shared_name};
+    let mut seen = std::collections::HashSet::new();
+    for (path, map) in standard_maps() {
+        let name = path.file_name().and_then(|n| n.to_str()).and_then(shared_name).unwrap();
+        let shared = path.with_file_name(name);
+        let osb = std::fs::read(&shared).unwrap_or_default();
+        let events: Vec<&str> =
+            map.section("Events").map_or(vec![], |s| s.lines.iter().map(String::as_str).collect());
+        // Difficulties mostly share the file, and reading the largest takes a moment.
+        if !seen.insert((shared, events.concat())) {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let board = Storyboard::read(&String::from_utf8_lossy(&osb), events);
+        let read = started.elapsed();
+        let lines = osb.split(|b| *b == b'\n').filter(|l| l.starts_with(b"Sprite,")).count();
+        if board.is_empty() {
+            assert!(lines == 0, "{}", path.display());
+            continue;
+        }
+        let end = board.sprites.iter().map(|s| s.end).fold(0.0, f64::max);
+        let (mut most, mut slowest) = (0, std::time::Duration::ZERO);
+        for i in 0..200 {
+            let time = end * f64::from(i) / 200.0;
+            let started = std::time::Instant::now();
+            let states: Vec<_> = board.sprites.iter().filter_map(|s| s.at(time)).collect();
+            slowest = slowest.max(started.elapsed());
+            most = most.max(states.len());
+            for s in states {
+                let numbers = [s.position, s.scale, [s.rotation, s.opacity]].concat();
+                assert!(numbers.iter().all(|n| n.is_finite()), "{} at {time}", path.display());
+                assert!(s.file < board.files.len());
+            }
+        }
+        assert!(most > 0 || board.sprites.is_empty(), "{} never shows anything", path.display());
+        println!(
+            "{} sprites, at most {most} at once, {} files, read in {read:?}, slowest frame {slowest:?}: {}",
+            board.sprites.len(),
+            board.files.len(),
+            path.file_name().unwrap().to_string_lossy()
+        );
+    }
+}

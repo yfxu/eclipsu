@@ -5,7 +5,7 @@ use super::{Editor, SampleSet};
 use crate::beatmap::{HitObject, Kind, TimingPoint, timing};
 use std::collections::{BTreeSet, HashMap};
 
-const KIAI: i32 = 1;
+pub(super) const KIAI: i32 = 1;
 const OMIT_BAR_LINE: i32 = 8;
 
 pub const VOLUME_RANGE: std::ops::RangeInclusive<i32> = 5..=100;
@@ -18,6 +18,8 @@ pub const BPM_RANGE: std::ops::RangeInclusive<f64> = 1.0..=10_000.0;
 pub enum PointChange {
     /// Moves by this many milliseconds.
     Shift(i32),
+    /// Moves to this time.
+    MoveTo(f64),
     Bpm(f64),
     Meter(i32),
     /// Slider velocity multiplier.
@@ -47,6 +49,7 @@ impl PointChange {
         };
         match self {
             Self::Shift(by) => p.time += f64::from(by),
+            Self::MoveTo(time) => p.time = time,
             Self::Bpm(bpm) if p.uninherited => {
                 p.beat_length = 60_000.0 / bpm.clamp(*BPM_RANGE.start(), *BPM_RANGE.end());
             }
@@ -66,7 +69,7 @@ impl PointChange {
 
 /// Puts a point where it belongs. At the same time, red lines come before green ones,
 /// as in files saved by stable.
-fn insert(points: &mut Vec<TimingPoint>, new: TimingPoint) {
+pub(super) fn insert(points: &mut Vec<TimingPoint>, new: TimingPoint) {
     let before =
         |p: &TimingPoint| p.time < new.time || (p.time == new.time && (p.uninherited || !new.uninherited));
     let at = points.partition_point(before);
@@ -265,10 +268,20 @@ impl TimingDraft {
 
     /// Changes the selected points. Returns whether anything changed.
     pub fn change(&mut self, change: PointChange) -> bool {
+        let selection = self.selection.clone();
+        self.change_ids(&selection, &[change])
+    }
+
+    /// Changes one point in one step, whether it is selected or not.
+    pub fn change_point(&mut self, id: u32, changes: &[PointChange]) -> bool {
+        self.change_ids(&BTreeSet::from([id]), changes)
+    }
+
+    fn change_ids(&mut self, ids: &BTreeSet<u32>, changes: &[PointChange]) -> bool {
         let mut changed = vec![];
-        for p in self.selected() {
+        for p in self.points.iter().filter(|p| ids.contains(&p.id)) {
             let mut new = p.clone();
-            change.apply(&mut new);
+            changes.iter().for_each(|c| c.apply(&mut new));
             if !new.same_data(p) {
                 changed.push(new);
             }
@@ -394,6 +407,29 @@ impl Editor {
         for change in changes {
             draft.change(*change);
         }
+        self.apply_timing(&draft, ObjectOptions::default());
+        Ok(())
+    }
+
+    /// Changes one point as one undo step, and leaves the objects as they are. Returns whether
+    /// anything changed.
+    pub fn change_point(&mut self, id: u32, changes: &[PointChange]) -> bool {
+        let mut draft = TimingDraft::new(self);
+        draft.change_point(id, changes) && self.apply_timing(&draft, ObjectOptions::default())
+    }
+
+    /// Adds a red or green line at the current time as one undo step, and returns its id.
+    pub fn add_line(&mut self, uninherited: bool) -> Result<u32, &'static str> {
+        let mut draft = TimingDraft::new(self);
+        draft.add(self, uninherited)?;
+        self.apply_timing(&draft, ObjectOptions::default());
+        draft.selection().first().copied().ok_or("The line was not added.")
+    }
+
+    /// Deletes one point as one undo step, but never the last red line.
+    pub fn delete_point(&mut self, id: u32) -> Result<(), &'static str> {
+        let mut draft = TimingDraft::new(self);
+        draft.delete_ids(&BTreeSet::from([id]))?;
         self.apply_timing(&draft, ObjectOptions::default());
         Ok(())
     }

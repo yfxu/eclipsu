@@ -2,7 +2,8 @@
 
 use super::background::Background;
 use super::skin::{CIRCLE, Skin};
-use super::sliders::{Blur, Body, SliderRenderer};
+use super::sliders::{Blur, Body, Shadow, SliderRenderer};
+use super::storyboard;
 use super::{EDGE, SELECTED, colour};
 use crate::settings::SliderLook;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
@@ -60,8 +61,12 @@ pub struct Scene<'a> {
     pub area: Rect,
     pub view: View,
     pub background: &'a Background,
+    /// `None` if there is none, or if it is turned off.
+    pub storyboard: Option<&'a storyboard::Frame>,
     /// How bright the background is, from 0 to 1.
     pub brightness: f32,
+    /// How much of the background image is seen, from 0 to 1. The rest is one colour.
+    pub background_opacity: f32,
     /// How far the selection is being dragged, in osu! pixels.
     pub drag: (i32, i32),
     /// A slider whose shape is being changed.
@@ -75,6 +80,7 @@ pub struct Scene<'a> {
     pub node_size: f32,
     /// How bright glass shows what is behind it. 1 is normal.
     pub glass_brightness: f32,
+    pub shadow: Shadow,
     /// How much of the combo colour glass has, from 0 to 1.
     pub glass_colour: f32,
     /// Whether the circle around a moving slider ball is shown.
@@ -88,7 +94,14 @@ pub struct Scene<'a> {
 impl Scene<'_> {
     pub fn paint(&self, painter: &Painter, ghosts: &[Ghost]) {
         painter.rect_filled(self.area, 0.0, Color32::from_gray(18));
-        self.background.paint(painter, self.area, self.brightness);
+        if self.storyboard.is_none_or(|s| !s.hides_background) {
+            self.background.paint(painter, self.area, self.brightness, self.background_opacity);
+        }
+        let is_wide = self.editor.map().get("General", "WidescreenStoryboard") == Some("1");
+        let field = storyboard::field(self.view.origin, self.view.scale, is_wide);
+        if let Some(storyboard) = self.storyboard {
+            storyboard.paint_behind(painter, field);
+        }
         self.paint_grid(painter);
         if let Some(skin) = self.skin {
             skin.set_circle_size(self.skin_scale(self.view) * CIRCLE * painter.pixels_per_point());
@@ -113,13 +126,17 @@ impl Scene<'_> {
         for (o, d, opacity) in visible.iter().rev() {
             self.paint_object(painter, o, d, *opacity);
         }
+        if let Some(storyboard) = self.storyboard {
+            storyboard.paint_in_front(painter, field);
+        }
         for (o, d, _) in &visible {
             if self.is_selected(o) {
                 self.paint_selection(painter, o, d);
             }
             let is_only = self.is_selected(o) && self.editor.selection().len() == 1;
             if let Some(slider) = o.slider().filter(|_| is_only || self.hovered == Some(o.id)) {
-                paint_control_points(painter, self.view_of(o, d), self.node_size, o.pos, &slider.points);
+                let look = (self.node_size, self.ink(150));
+                paint_control_points(painter, self.view_of(o, d), look, o.pos, &slider.points);
             }
         }
         for ghost in ghosts {
@@ -127,6 +144,15 @@ impl Scene<'_> {
         }
         if let Some(sliders) = self.sliders {
             sliders.end_frame(painter, self.area);
+        }
+    }
+
+    /// For thin lines, which have to be seen on a background that was made white too.
+    fn ink(&self, alpha: u8) -> Color32 {
+        if self.brightness * (1.0 - self.background_opacity) > 0.45 {
+            Color32::from_black_alpha(alpha.saturating_mul(2))
+        } else {
+            Color32::from_white_alpha(alpha)
         }
     }
 
@@ -139,7 +165,7 @@ impl Scene<'_> {
         let size = vec2(PLAYFIELD.x as f32, PLAYFIELD.y as f32) * self.view.scale;
         let field = Rect::from_min_size(self.view.origin, size);
         let step = self.editor.grid_size;
-        let line = |major: bool| Stroke::new(1.0, Color32::from_white_alpha(if major { 34 } else { 12 }));
+        let line = |major: bool| Stroke::new(1.0, self.ink(if major { 34 } else { 12 }));
         for x in (step..PLAYFIELD.x).step_by(step as usize) {
             let at = self.view.origin.x + x as f32 * self.view.scale;
             painter.vline(at, field.y_range(), line(x == PLAYFIELD.x / 2));
@@ -225,6 +251,7 @@ impl Scene<'_> {
             colour: track.unwrap_or(tint),
             border,
             alpha,
+            shadow: self.shadow,
             origin: view.to_screen(Vec2::default()),
             scale: vec2(view.scale, if view.flipped { -view.scale } else { view.scale }),
             brightness: self.glass_brightness,
@@ -255,6 +282,11 @@ impl Scene<'_> {
         let centre = view.to_screen(Vec2::from(o.pos));
         let radius = self.editor.shown_difficulty().visible_radius() * view.scale;
         let white = Color32::WHITE.gamma_multiply(opacity);
+        if !o.is_slider() {
+            // At a slider, that of the body goes around both.
+            let strength = self.shadow.opacity * opacity;
+            paint_shadow(painter, centre, radius, self.shadow.blur * view.scale, strength);
+        }
         let remaining = f64::from(o.time) - self.editor.time;
         let has_approach = remaining > 0.0 && !self.editor.mods().hidden;
         let progress = (remaining / self.editor.shown_difficulty().preempt()) as f32;
@@ -521,8 +553,8 @@ impl Scene<'_> {
         places.sort_unstable();
         places.dedup();
         // A whole map would be one yellow area. Fainter ones show where most of its objects are.
-        const FULL: f32 = 100.0;
-        let tint = SELECTED.gamma_multiply((FULL / places.len() as f32).clamp(0.06, 1.0));
+        const FULL: f32 = 400.0;
+        let tint = SELECTED.gamma_multiply((FULL / places.len() as f32).clamp(0.15, 1.0));
         let (texture, half) = outline_texture(painter, radius);
         let mut mesh = egui::Mesh::with_texture(texture.id());
         // Eight-sided rings instead of squares leave out most of the empty middle.
@@ -570,10 +602,10 @@ impl Scene<'_> {
             self.paint_body(painter, None, path, self.view, Color32::GRAY, 0.6);
         }
         let head = self.view.to_screen(Vec2::from(ghost.head));
-        let fill = Color32::from_white_alpha(25);
-        painter.circle(head, radius - 2.0, fill, Stroke::new(2.0, Color32::from_white_alpha(140)));
+        painter.circle(head, radius - 2.0, self.ink(25), Stroke::new(2.0, self.ink(140)));
         if !ghost.points.is_empty() {
-            paint_control_points(painter, self.view, self.node_size, ghost.head, &ghost.points);
+            let look = (self.node_size, self.ink(150));
+            paint_control_points(painter, self.view, look, ghost.head, &ghost.points);
         }
     }
 }
@@ -655,17 +687,51 @@ fn outline_texture(painter: &Painter, radius: f32) -> (egui::TextureHandle, f32)
     (texture, half / scale)
 }
 
-/// Control points and the lines between them. Repeated points are red.
-fn paint_control_points(painter: &Painter, view: View, size: f32, head: Point, points: &[Point]) {
+/// Control points and the lines between them. Repeated points are red. `size` is that of the points,
+/// and `line` the colour of the lines.
+fn paint_control_points(
+    painter: &Painter,
+    view: View,
+    (size, line): (f32, Color32),
+    head: Point,
+    points: &[Point],
+) {
     let all: Vec<Point> = std::iter::once(head).chain(points.iter().copied()).collect();
     let screen: Vec<Pos2> = all.iter().map(|&p| view.to_screen(Vec2::from(p))).collect();
-    painter.line(screen.clone(), Stroke::new(1.0, Color32::from_white_alpha(150)));
+    painter.line(screen.clone(), Stroke::new(1.0, line));
     for (i, at) in screen.iter().enumerate() {
         let red = (i > 0 && all[i - 1] == all[i]) || all.get(i + 1) == Some(&all[i]);
         let fill = if red { Color32::from_rgb(230, 60, 60) } else { Color32::from_gray(230) };
         let rect = Rect::from_center_size(pos2(at.x, at.y), vec2(size, size));
         painter.rect(rect, 0.0, fill, Stroke::new(1.0, Color32::BLACK), StrokeKind::Outside);
     }
+}
+
+/// A shadow around a circle, like that of slider bodies.
+fn paint_shadow(painter: &Painter, centre: Pos2, radius: f32, blur: f32, opacity: f32) {
+    const CORNERS: u32 = 64;
+    /// Between them the shade changes evenly, which comes close enough to the curve.
+    const RINGS: u32 = 6;
+    if blur <= 0.0 || opacity <= 0.0 {
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    for ring in 0..=RINGS {
+        let left = 1.0 - ring as f32 / RINGS as f32;
+        let shade = Color32::from_black_alpha((opacity * left * left * (3.0 - 2.0 * left) * 255.0) as u8);
+        // The first one lies a little under the edge, which is soft.
+        let distance = if ring == 0 { radius - 1.0 } else { radius + (1.0 - left) * blur };
+        for corner in 0..CORNERS {
+            let angle = corner as f32 / CORNERS as f32 * std::f32::consts::TAU;
+            mesh.colored_vertex(centre + distance * vec2(angle.cos(), angle.sin()), shade);
+            if ring > 0 {
+                let (here, next) = (ring * CORNERS + corner, ring * CORNERS + (corner + 1) % CORNERS);
+                mesh.add_triangle(here, next, here - CORNERS);
+                mesh.add_triangle(next, next - CORNERS, here - CORNERS);
+            }
+        }
+    }
+    painter.add(mesh);
 }
 
 fn paint_approach_circle(

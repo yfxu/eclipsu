@@ -76,8 +76,9 @@ impl TimingEdit {
 
 #[derive(Default)]
 pub struct History {
-    done: VecDeque<(u64, Edit)>,
-    undone: Vec<(u64, Edit)>,
+    /// Each step has the edits that are undone together.
+    done: VecDeque<(u64, Vec<Edit>)>,
+    undone: Vec<(u64, Vec<Edit>)>,
     last_id: u64,
     /// State before the oldest remembered edit.
     base: u64,
@@ -93,45 +94,72 @@ fn swap(objects: &mut Vec<HitObject>, out: &[(usize, HitObject)], back: &[(usize
     }
 }
 
+impl Edit {
+    fn revert(&self, map: &mut Beatmap) {
+        swap(&mut map.objects, &self.inserted, &self.removed);
+        if let Some(timing) = &self.timing {
+            timing.revert(&mut map.timing_points);
+        }
+        // Backwards, because one edit can change a section twice.
+        self.settings.iter().rev().for_each(|s| s.revert(map));
+    }
+
+    fn repeat(&self, map: &mut Beatmap) {
+        swap(&mut map.objects, &self.removed, &self.inserted);
+        if let Some(timing) = &self.timing {
+            timing.apply(&mut map.timing_points);
+        }
+        self.settings.iter().for_each(|s| s.apply(map));
+    }
+}
+
 impl History {
     pub fn push(&mut self, edit: Edit) {
-        self.last_id += 1;
-        self.done.push_back((self.last_id, edit));
-        self.undone.clear();
+        // Before it is added, so that a step that is joined later does not push out an old one.
         if self.done.len() > LIMIT
             && let Some((id, _)) = self.done.pop_front()
         {
             self.base = id;
         }
+        self.last_id += 1;
+        self.done.push_back((self.last_id, vec![edit]));
+        self.undone.clear();
     }
 
-    /// The edit that undo or redo would run on.
-    pub fn next(&self, redo: bool) -> Option<&Edit> {
-        if redo { self.undone.last() } else { self.done.back() }.map(|(_, edit)| edit)
+    /// The id of the newest step that was ever added. Undo and redo do not change it.
+    pub fn newest(&self) -> u64 {
+        self.last_id
     }
 
-    /// Reverts the latest edit and returns it.
-    pub fn undo(&mut self, map: &mut Beatmap) -> Option<Edit> {
-        let (id, edit) = self.done.pop_back()?;
-        swap(&mut map.objects, &edit.inserted, &edit.removed);
-        if let Some(timing) = &edit.timing {
-            timing.revert(&mut map.timing_points);
+    /// Makes the latest step a part of the one before it, if that is the one with this id.
+    pub fn join(&mut self, before: u64) {
+        if self.done.iter().rev().nth(1).is_some_and(|(id, _)| *id == before)
+            && let Some((id, edits)) = self.done.pop_back()
+            && let Some(last) = self.done.back_mut()
+        {
+            last.0 = id;
+            last.1.extend(edits);
         }
-        // Backwards, because one edit can change a section twice.
-        edit.settings.iter().rev().for_each(|s| s.revert(map));
-        self.undone.push((id, edit.clone()));
-        Some(edit)
     }
 
-    pub fn redo(&mut self, map: &mut Beatmap) -> Option<Edit> {
-        let (id, edit) = self.undone.pop()?;
-        swap(&mut map.objects, &edit.removed, &edit.inserted);
-        if let Some(timing) = &edit.timing {
-            timing.apply(&mut map.timing_points);
-        }
-        edit.settings.iter().for_each(|s| s.apply(map));
-        self.done.push_back((id, edit.clone()));
-        Some(edit)
+    /// The edits that undo or redo would run on.
+    pub fn next(&self, redo: bool) -> Option<&[Edit]> {
+        if redo { self.undone.last() } else { self.done.back() }.map(|(_, edits)| edits.as_slice())
+    }
+
+    /// Reverts the latest step and returns its edits.
+    pub fn undo(&mut self, map: &mut Beatmap) -> Option<Vec<Edit>> {
+        let (id, edits) = self.done.pop_back()?;
+        edits.iter().rev().for_each(|edit| edit.revert(map));
+        self.undone.push((id, edits.clone()));
+        Some(edits)
+    }
+
+    pub fn redo(&mut self, map: &mut Beatmap) -> Option<Vec<Edit>> {
+        let (id, edits) = self.undone.pop()?;
+        edits.iter().for_each(|edit| edit.repeat(map));
+        self.done.push_back((id, edits.clone()));
+        Some(edits)
     }
 
     fn state(&self) -> u64 {

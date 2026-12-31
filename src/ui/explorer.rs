@@ -87,6 +87,8 @@ pub enum Request {
     /// Shows the file's folder in the file manager.
     ShowFolder(PathBuf),
     Hide,
+    /// Asks for the songs folder.
+    ChooseSongs,
 }
 
 #[derive(Default)]
@@ -101,6 +103,8 @@ pub struct Explorer {
     /// The file that was last made visible.
     revealed: Option<PathBuf>,
     scroll_to: Option<usize>,
+    /// Where the list has to be scrolled to, in points from its top.
+    offset: Option<f32>,
     /// The rows that were last on screen.
     visible: std::ops::Range<usize>,
     /// The file or folder that the keys act on, while the list has them.
@@ -393,7 +397,10 @@ impl Explorer {
         });
         ui.add_space(4.0);
         if self.root.is_none() {
-            ui.add(egui::Label::new("The songs folder was not found. Set OSU_SONGS_DIR to it.").wrap());
+            ui.add(egui::Label::new("The songs folder of osu! was not found.").wrap());
+            if ui.button("Choose folder…").clicked() {
+                request = Some(Request::ChooseSongs);
+            }
             return request;
         }
         if self.rows.is_empty() {
@@ -427,13 +434,18 @@ impl Explorer {
         if let Some(row) = self.scroll_to.take() {
             area = area.vertical_scroll_offset((row as f32 * ROW - ui.available_height() / 2.0).max(0.0));
         }
-        area.show_rows(ui, ROW, self.rows.len(), |ui, rows| {
+        if let Some(offset) = self.offset.take() {
+            area = area.vertical_scroll_offset(offset.max(0.0));
+        }
+        let shown = area.show_rows(ui, ROW, self.rows.len(), |ui, rows| {
             // The first and last one can be cut off.
             self.visible = rows.start + 1..rows.end.saturating_sub(2);
             if let Some(marked) = reveal {
                 // It may be outside the rows that are drawn.
                 let top = ui.max_rect().top() + (marked as f32 - rows.start as f32) * ROW;
-                let place = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + ROW);
+                // The folders around it stay at the top and would cover it.
+                let above = self.rows[marked].depth as f32 * ROW;
+                let place = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - above..=top + ROW);
                 // At once, to keep up with a key that is held.
                 ui.scroll_to_rect_animation(place, None, egui::style::ScrollAnimation::none());
             }
@@ -452,24 +464,67 @@ impl Explorer {
                 } else if response.clicked() {
                     request = Some(Request::Open { path: row.path.clone(), keep: false });
                 }
-                response.context_menu(|ui| {
-                    if matches!(row.kind, Kind::Difficulty | Kind::OtherMode)
-                        && ui.button("Open as text").clicked()
-                    {
-                        request = Some(Request::OpenAsText(row.path.clone()));
-                        ui.close();
-                    }
-                    if ui.button("Show in file manager").clicked() {
-                        request = Some(Request::ShowFolder(row.path.clone()));
-                        ui.close();
-                    }
-                });
+                show_menu(&response, row, &mut request);
             }
         });
+        let (view, offset) = (shown.inner_rect, shown.state.clamped_offset().y);
+        for (place, row, y) in self.folders_above(offset) {
+            let row = &self.rows[row];
+            let rect = Rect::from_min_size(view.min + vec2(0.0, y), vec2(view.width(), ROW));
+            let builder = egui::UiBuilder::new().max_rect(rect).id_salt(("folder above", place));
+            let response = ui
+                .scope_builder(builder, |ui| {
+                    ui.set_clip_rect(view.intersect(ui.clip_rect()));
+                    ui.painter().rect_filled(rect, 0.0, layout::colours(ui.ctx()).sunken);
+                    let is_marked = in_list && self.marked.as_ref() == Some(&row.path);
+                    let response = show_row(ui, row, false, is_marked);
+                    ui.painter().hline(rect.x_range(), rect.bottom(), (1.0, layout::colours(ui.ctx()).line));
+                    response
+                })
+                .inner;
+            if response.clicked() {
+                self.marked = Some(row.path.clone());
+                toggle = Some(row.path.clone());
+                // Its closed row takes the place where it was clicked.
+                let at = self.rows.iter().position(|r| r.path == row.path).unwrap_or(0);
+                self.offset = Some((at - place) as f32 * ROW);
+                ui.ctx().request_repaint();
+            }
+            show_menu(&response, row, &mut request);
+        }
         if let Some(path) = toggle {
             self.toggle(&path);
         }
         request
+    }
+
+    /// The open folders whose files are in view while they are scrolled out of it themselves: how
+    /// many are above each, its row, and how far from the top it is shown. The files that
+    /// follow the last one of a folder push it out.
+    fn folders_above(&self, offset: f32) -> Vec<(usize, usize, f32)> {
+        let mut found: Vec<(usize, usize, f32)> = vec![];
+        loop {
+            let place = found.len();
+            let top = place as f32 * ROW;
+            let at = ((offset + top) / ROW).floor() as usize;
+            let Some(row) = self.rows.get(at) else { return found };
+            // The row itself, or the folder around it at this depth.
+            let folder = if row.depth < place {
+                None
+            } else {
+                self.rows[..=at].iter().rposition(|r| r.depth == place)
+            };
+            let Some(folder) = folder.filter(|&f| self.rows[f].kind == Kind::Folder && self.rows[f].open)
+            else {
+                return found;
+            };
+            if folder as f32 * ROW >= offset + top {
+                return found;
+            }
+            let after = self.rows[folder + 1..].iter().position(|r| r.depth <= place);
+            let end = after.map_or(self.rows.len(), |n| folder + 1 + n) as f32 * ROW - offset;
+            found.push((place, folder, top.min(end - ROW)));
+        }
     }
 
     #[cfg(test)]
@@ -493,6 +548,20 @@ impl Explorer {
         self.filter = filter.into();
         self.make_rows();
     }
+}
+
+/// What a right click on a row offers.
+fn show_menu(response: &egui::Response, row: &Row, request: &mut Option<Request>) {
+    response.context_menu(|ui| {
+        if matches!(row.kind, Kind::Difficulty | Kind::OtherMode) && ui.button("Open as text").clicked() {
+            *request = Some(Request::OpenAsText(row.path.clone()));
+            ui.close();
+        }
+        if ui.button("Show in file manager").clicked() {
+            *request = Some(Request::ShowFolder(row.path.clone()));
+            ui.close();
+        }
+    });
 }
 
 /// Lets the next keys go to the list, and not move the focus.

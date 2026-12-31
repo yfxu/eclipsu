@@ -33,7 +33,9 @@ pub struct SoundLibrary {
 impl SoundLibrary {
     /// `songs` is where stable's songs are, for maps that are kept somewhere else.
     pub fn new(map_folder: &Path, songs: &Path) -> Self {
-        let game = game_folder(map_folder, songs);
+        let game = game_folder(map_folder, songs).map(Path::to_path_buf);
+        // The songs can be on another drive than the game.
+        let game = game.or_else(|| crate::folders::games().into_iter().find(|g| g.join(GAME_FILE).is_file()));
         let built_in = game.map(|g| built_in_sounds(&g.join(GAME_FILE))).unwrap_or_default();
         Self { map_folder: map_folder.to_path_buf(), skin: None, built_in, files: HashMap::new() }
     }
@@ -68,6 +70,21 @@ impl SoundLibrary {
                 }
             };
             out.extend(sample.map(|sample| Sound { time: s.time, until: s.until, volume: s.volume, sample }));
+        }
+        out
+    }
+
+    /// The sounds of a storyboard. Those without a file are left out.
+    pub fn storyboard(&mut self, sounds: &[osu_core::storyboard::Sound]) -> Vec<Sound> {
+        let mut found: HashMap<&str, Option<Arc<Sample>>> = HashMap::new();
+        let mut out = vec![];
+        for s in sounds {
+            let sample = found.entry(&s.file).or_insert_with(|| {
+                let file = osu_core::editor::find_file(&self.map_folder, &s.file);
+                file.map(|f| self.load(&f))
+            });
+            let sample = sample.clone();
+            out.extend(sample.map(|sample| Sound { time: s.time, until: None, volume: s.volume, sample }));
         }
         out
     }
@@ -108,7 +125,8 @@ fn game_folder<'a>(map_folder: &'a Path, songs: &'a Path) -> Option<&'a Path> {
 
 /// Where stable keeps its skins.
 pub fn skins_folder(songs: &Path) -> Option<PathBuf> {
-    game_folder(songs, songs).map(|g| g.join("Skins"))
+    let beside = game_folder(songs, songs).map(|g| g.join("Skins"));
+    beside.or_else(|| crate::folders::games().iter().map(|g| g.join("Skins")).find(|p| p.is_dir()))
 }
 
 /// Finds the hitsounds in the game file. Returns nothing if it has another format.
@@ -242,7 +260,7 @@ mod tests {
             let sound = HitSound { time: 0.0, until: None, sample: name, volume: 1.0 };
             library.resolve(vec![sound]);
             let mut used: Vec<_> = library.files.drain().map(|(p, _)| p).collect();
-            used.pop().unwrap().strip_prefix(&game.0).unwrap().to_string_lossy().into_owned()
+            used.pop().unwrap().strip_prefix(&game.0).unwrap().to_string_lossy().replace('\\', "/")
         };
         assert_eq!(path(0), "Skins/Mine/soft-hitclap.WAV", "index 0 ignores the map");
         assert_eq!(path(1), "Songs/map/Soft-HitClap.ogg");

@@ -116,20 +116,20 @@ def main():
         env.update(XDG_DATA_HOME=home + "/data", XDG_RUNTIME_DIR=home)
         settings = [s[4:] for s in steps if s.startswith("set ")]
         steps = [s for s in steps if not s.startswith("set ")]
-        os.makedirs(home + "/config/osu-stable-editor")
-        with open(home + "/config/osu-stable-editor/settings.conf", "w") as file:
+        os.makedirs(home + "/config/eclipsu")
+        with open(home + "/config/eclipsu/settings.conf", "w") as file:
             file.write("\n".join(settings))
         server = subprocess.Popen(["Xephyr", DISPLAY, "-screen", "1203x802"], **quiet)
         editor = None
         try:
             time.sleep(1)
-            editor = subprocess.Popen([ROOT + "/target/release/osu-stable-editor", map_file], env=env)
+            editor = subprocess.Popen([ROOT + "/target/release/eclipsu", map_file], env=env)
             time.sleep(2)
             screen = Screen()
             screen.focus()
             for step in steps:
                 if step.startswith("link "):
-                    editor_file = ROOT + "/target/release/osu-stable-editor"
+                    editor_file = ROOT + "/target/release/eclipsu"
                     subprocess.run([editor_file, "--open-link", step[5:]], env=env, check=True)
                 else:
                     screen.run(step)

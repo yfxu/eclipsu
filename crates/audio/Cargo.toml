@@ -2,9 +2,12 @@
 name = "osu-audio"
 version = "0.1.0"
 edition = "2024"
-description = "Song playback for the osu! editor"
+license = "MIT"
+publish = false
+description = "Song playback for eclipsu"
 
 [dependencies]
-# Output through ALSA, which PipeWire and PulseAudio both provide.
+# Output through WASAPI on Windows, Core Audio on macOS, and ALSA on Linux, which PipeWire and
+# PulseAudio both provide.
 cpal = { version = "0.18", default-features = false }
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "id3v2", "ogg", "vorbis", "wav", "pcm", "adpcm"] }

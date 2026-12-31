@@ -8,7 +8,7 @@
 [window]
 reference = [1203, 802]      # the user's screen: 2256x1504 at 180 dpi, as in Xft.dpi
 minimum = [960, 600]         # proposed
-remember = ["explorer.size", "explorer.open", "panel.size", "panel.open", "panel.tab"]  # in settings.conf
+remember = ["explorer.size", "explorer.open", "difficulties.size", "difficulties.open", "panel.size", "panel.open", "panel.tab"]  # in settings.conf
 
 [[region]]
 id = "menu"
@@ -16,7 +16,7 @@ dock = "top"
 size = 26
 items = ["File", "Edit", "View", "Song setup", "Timing", "Settings"]
 centre = ["artist - title [difficulty]"]
-right = ["AiMod icon, with a badge for the count", "Export .osz icon", "Open folder icon"]
+right = ["AiMod icon, with a badge for the count", "History icon", "Timing lines icon", "Export .osz icon", "Beatmap page icon, grey without a beatmap ID", "Open folder icon"]
 
 [[region]]
 id = "status"
@@ -41,6 +41,24 @@ double_click = "permanent tab"
 highlight = "file of the active tab"
 
 [[region]]
+id = "difficulties"          # takes the lower part of the explorer
+parent = "explorer"
+dock = "bottom"
+size = 164
+resizable = [70, 400]
+open = true                  # at first; a click on its title folds it up to one row
+items = ["title with the count, which folds it", "difficulties of the open map, by name"]
+click = "preview tab"
+double_click = "permanent tab"
+
+[[region]]
+id = "toolbar"
+dock = "top"
+size = 30
+items = ["new difficulty, new beatmapset", "|", "everything in the Edit menu, in the same groups"]
+show = "icons, with name and shortcut in a tooltip; grey if there is nothing to use them on"
+
+[[region]]
 id = "tabs"
 dock = "top"
 size = 32
@@ -58,21 +76,23 @@ size = 60
 items = ["objects, breaks, ticks and timing lines"]
 
 [[region]]
-id = "seek"
-dock = "bottom"
-size = 34
-items = ["time, a click copies it", "play", "seek bar"]
-right = ["mods to show the map with: EZ, HR, HD", "speed, as a handle on a line", "speed in percent, a click types", "Volume"]
-
-[[region]]
 id = "panel"
 dock = "bottom"
 size = 148
 resizable = [80, 400]        # proposed; the user asked for the explorer only
 hideable = true
 open = false                 # at first; it takes height, which limits the playfield
-tabs = ["AiMod, with count", "History"]
+bar = "brighter than the content below, with a line under it; the open tab is filled with active"
+tabs = ["AiMod, with count", "History", "Timing", "Song setup, only if it is attached"]
+timing = ["table of the timing lines, as in the timing window", "buttons to add and delete lines"]
 aimod = ["filter by kind", "messages: severity, timestamp link, text", "count of hidden kinds"]
+
+[[region]]
+id = "seek"
+dock = "bottom"
+size = 34
+items = ["time, a click copies it", "play", "seek bar"]
+right = ["mods to show the map with: EZ, HR, HD", "speed, as a handle on a line", "speed in percent, a click types", "Volume"]
 
 [[region]]
 id = "tools"
@@ -84,9 +104,10 @@ show = "icon and shortcut; full name in a tooltip"
 [[region]]
 id = "toggles"
 dock = "right"
-size = 70
+size = 78
 items = ["New combo Q", "Whistle W", "Finish E", "Clap R", "|", "Grid snap T", "Distance Y", "Lock notes L", "|", "Sample set", "Additions"]
 show = "full name in small text, and shortcut or value"
+sets = "Auto, Normal, Soft and Drum under each of the last two names, all to be clicked at once; only initials if there is little room"
 colours = "the combo colours as outlined dots under New combo, two in a row, with a ring around the current one"
 
 [[region]]
@@ -110,7 +131,7 @@ dim = "#787878"
 active = "#005c80"           # chosen tool, toggle or row
 accent = "#0092cc"           # line at the active tab
 selected = "#ffd23c"         # selected objects, on the playfield in both themes
-edge = "#5ab4ff"             # selected edges of a slider
+edge = "#ff3c3c"             # selected edges of a slider
 
 [light]
 background = "#f3f3f3"

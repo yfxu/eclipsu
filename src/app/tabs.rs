@@ -31,6 +31,10 @@ pub struct MapTab {
     pub drag: Drag,
     /// What the current drag would change, for the drags that say so.
     pub preview: Option<Previews>,
+    /// Set if the end of a slider is dragged so that its velocity changes and not its shape.
+    pub stretched: Option<Stretched>,
+    /// The undo step of the key that is held. What its repeats change becomes a part of it.
+    pub held_step: Option<u64>,
     /// Control points pressed in a row, to tell a double click on one from a double
     /// click that first selected the slider.
     pub anchor_presses: u32,
@@ -50,9 +54,13 @@ pub struct MapTab {
     /// Start and end of the slider that is being placed, for the timeline.
     pub draft_times: Option<(f64, f64)>,
     pub timing: TimingWindow,
+    pub timing_panel: TimingPanel,
     pub setup: SetupWindow,
     pub transform: Option<TransformWindow>,
     pub generate: Option<GenerateWindow>,
+    pub tumours: Option<TumourWindow>,
+    /// What was drawn over the playfield. It is not saved.
+    pub pens: Pens,
     /// The map's background image, even if it is hidden, and its name in the map.
     pub background_file: Option<PathBuf>,
     pub background_name: Option<String>,
@@ -69,6 +77,8 @@ impl Default for MapTab {
             draft: Draft::None,
             drag: Drag::None,
             preview: None,
+            stretched: None,
+            held_step: None,
             anchor_presses: 0,
             hovered: None,
             pressed_edges: None,
@@ -78,9 +88,12 @@ impl Default for MapTab {
             snaps_outside: false,
             draft_times: None,
             timing: TimingWindow::default(),
+            timing_panel: TimingPanel::default(),
             setup: SetupWindow::default(),
             transform: None,
             generate: None,
+            tumours: None,
+            pens: Pens::default(),
             background_file: None,
             background_name: None,
             recovery: Recovery::default(),
@@ -111,7 +124,7 @@ impl MapTab {
     /// Ends what the mouse was doing.
     fn release(&mut self) {
         self.drag = Drag::None;
-        self.preview = None;
+        (self.preview, self.stretched) = (None, None);
         self.pressed_edges = None;
         self.pressed_range = None;
     }
@@ -122,7 +135,7 @@ enum Content {
     Unread(f64),
     /// While the tab is active, its map is in `App::tab` and this one is empty.
     Map(Box<MapTab>),
-    File(FileView),
+    File(Box<FileView>),
 }
 
 pub struct Tab {
@@ -273,7 +286,7 @@ impl App {
             match open_view(&path, as_text) {
                 Ok(view) => {
                     let (name, song) = file_labels(&path, as_text);
-                    self.add_tab(&path, keep, name, song, Content::File(view), ctx);
+                    self.add_tab(&path, keep, name, song, Content::File(Box::new(view)), ctx);
                     if let Some(tab) = self.tabs.list.get_mut(self.tabs.active) {
                         tab.as_text = as_text;
                     }
@@ -427,7 +440,7 @@ impl App {
                     if let Some(audio) = view.audio() {
                         audio.time = time;
                     }
-                    tab.content = Content::File(view);
+                    tab.content = Content::File(Box::new(view));
                     self.show_active_map();
                 }
                 Ok(Ok(mut editor)) => {

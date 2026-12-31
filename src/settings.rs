@@ -1,5 +1,5 @@
 //! Settings of this editor that stable does not have. They are kept in
-//! `~/.config/osu-stable-editor/settings.conf`, one `name = value` per line.
+//! `~/.config/eclipsu/settings.conf`, one `name = value` per line.
 
 use crate::keymap::Keymap;
 use osu_core::editor::{FADE_OUT, SNAP_REACH};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 /// milliseconds. Measured with `crates/audio/examples/align.rs`.
 pub const MEASURED_OFFSET: i32 = 23;
 pub const OFFSET_RANGE: RangeInclusive<i32> = -500..=500;
-pub const BRIGHTNESS_RANGE: RangeInclusive<i32> = 5..=100;
+pub const BRIGHTNESS_RANGE: RangeInclusive<i32> = 0..=100;
 pub const FADE_RANGE: RangeInclusive<i32> = 0..=5000;
 pub const REACH_RANGE: RangeInclusive<i32> = 0..=50;
 
@@ -18,10 +18,29 @@ pub const BLUR_RANGE: RangeInclusive<i32> = 1..=20;
 /// How many times as far the wheel goes back while the song plays.
 pub const REWIND_RANGE: RangeInclusive<i32> = 1..=10;
 pub const GLASS_RANGE: RangeInclusive<i32> = 25..=200;
-pub const NODE_RANGE: RangeInclusive<i32> = 4..=20;
+/// Of the shadow around objects, in osu! pixels.
+pub const SHADOW_RANGE: RangeInclusive<i32> = 0..=30;
+pub const NODE_RANGE: RangeInclusive<i32> = 2..=20;
 
 /// Comes before the name of a command in the file.
 const KEY: &str = "key.";
+
+/// What the lower panel shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PanelTab {
+    #[default]
+    AiMod,
+    History,
+    /// The timing lines.
+    Timing,
+    /// Song setup, if it is attached.
+    Setup,
+}
+
+impl PanelTab {
+    /// Their numbers in the file are their places here.
+    const ALL: [Self; 4] = [Self::AiMod, Self::History, Self::Timing, Self::Setup];
+}
 
 /// What the bodies of sliders look like.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,8 +84,14 @@ pub struct Settings {
     /// Whether everything around the playfield is light.
     pub light_theme: bool,
     pub show_background: bool,
+    /// Whether storyboards are shown, and their sounds played.
+    pub storyboard: bool,
+    /// Whether the timeline shows how loud the song is.
+    pub waveform: bool,
     /// How bright the background image is, in percent.
     pub background_brightness: i32,
+    /// In percent. What is missing is filled with white, which the brightness then makes darker.
+    pub background_opacity: i32,
     pub slider_look: SliderLook,
     /// How strongly frosted glass blurs, in osu! pixels.
     pub slider_blur: i32,
@@ -74,6 +99,10 @@ pub struct Settings {
     pub glass_brightness: i32,
     /// How much frosted glass has of the combo colour, in percent.
     pub glass_colour: i32,
+    /// How far the shadow around objects fades out, in osu! pixels.
+    pub shadow_blur: i32,
+    /// In percent, at the edge of the object.
+    pub shadow_opacity: i32,
     /// Width of a slider's control points, in points.
     pub node_size: i32,
     /// Whether the circle around a moving slider ball is shown.
@@ -87,19 +116,30 @@ pub struct Settings {
     pub master: i32,
     pub music: i32,
     pub effects: i32,
+    /// Of the clicks after a value was changed with a key or the wheel.
+    pub feedback: i32,
+    /// Whether a whistle, finish or clap is played when it is added.
+    pub play_additions: bool,
     /// Folder name of the skin whose hitsounds are used. Empty for only osu!'s own.
     pub hitsound_skin: String,
     /// Folder name of the skin that the playfield looks like. Empty for this editor's look.
     pub skin: String,
     /// The folder with the skins. Empty for stable's own.
     pub skins_folder: String,
+    /// Where the maps are. Empty for the folder that is found.
+    pub songs_folder: String,
     pub explorer_open: bool,
     /// Width of the explorer in points.
     pub explorer_size: i32,
-    /// The panel for AiMod and the history.
+    /// Whether the list of difficulties under the explorer is unfolded.
+    pub difficulties_open: bool,
+    pub difficulties_size: i32,
+    /// The panel at the bottom.
     pub panel_open: bool,
     pub panel_size: i32,
-    pub panel_history: bool,
+    pub panel_tab: PanelTab,
+    /// Whether the windows for song setup and timing are shown in the panel instead.
+    pub attach_windows: bool,
     /// Kinds of AiMod messages that are not shown, by `Check::id`.
     pub hidden_checks: Vec<String>,
     /// Whether AiMod compares distances with distance snap.
@@ -122,11 +162,17 @@ impl Default for Settings {
             rewind: 2,
             light_theme: false,
             show_background: true,
+            storyboard: false,
+            waveform: false,
             background_brightness: 40,
+            background_opacity: 100,
             slider_look: SliderLook::Solid,
             slider_blur: 6,
             glass_brightness: 100,
             glass_colour: 40,
+            // About as in stable.
+            shadow_blur: 3,
+            shadow_opacity: 25,
             node_size: 8,
             follow_circle: true,
             follow_points: true,
@@ -135,14 +181,20 @@ impl Default for Settings {
             master: 100,
             music: 60,
             effects: 80,
+            feedback: 50,
+            play_additions: true,
             hitsound_skin: "User".into(),
             skin: "User".into(),
             skins_folder: String::new(),
+            songs_folder: String::new(),
             explorer_open: true,
             explorer_size: crate::layout::EXPLORER.size as i32,
+            difficulties_open: true,
+            difficulties_size: crate::layout::DIFFICULTIES.size as i32,
             panel_open: false,
             panel_size: crate::layout::PANEL.size as i32,
-            panel_history: false,
+            panel_tab: PanelTab::AiMod,
+            attach_windows: false,
             hidden_checks: vec![],
             check_spacing: false,
             creator: String::new(),
@@ -153,9 +205,8 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Self {
-        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-        let config = config.or_else(|| Some(std::env::home_dir()?.join(".config")));
-        config.map_or_else(Self::default, |c| Self::from_file(&c.join("osu-stable-editor/settings.conf")))
+        let config = crate::folders::config();
+        config.map_or_else(Self::default, |c| Self::from_file(&c.join("settings.conf")))
     }
 
     fn from_file(file: &Path) -> Self {
@@ -171,6 +222,7 @@ impl Settings {
                 "hitsound_skin" => settings.hitsound_skin = value.trim().into(),
                 "skin" => settings.skin = value.trim().into(),
                 "skins_folder" => settings.skins_folder = value.trim().into(),
+                "songs_folder" => settings.songs_folder = value.trim().into(),
                 "hidden_checks" => {
                     settings.hidden_checks = value.split_whitespace().map(str::to_string).collect();
                 }
@@ -188,8 +240,12 @@ impl Settings {
                 "snap_reach" => settings.snap_reach = within(REACH_RANGE),
                 "rewind" => settings.rewind = within(REWIND_RANGE),
                 "show_background" => settings.show_background = value != 0,
+                "storyboard" => settings.storyboard = value != 0,
+                "waveform" => settings.waveform = value != 0,
+                "play_additions" => settings.play_additions = value != 0,
                 "light_theme" => settings.light_theme = value != 0,
                 "background_brightness" => settings.background_brightness = within(BRIGHTNESS_RANGE),
+                "background_opacity" => settings.background_opacity = within(0..=100),
                 "slider_look" => {
                     let look = usize::try_from(value).ok().and_then(|i| SliderLook::ALL.get(i));
                     settings.slider_look = look.copied().unwrap_or_default();
@@ -197,6 +253,8 @@ impl Settings {
                 "slider_blur" => settings.slider_blur = within(BLUR_RANGE),
                 "glass_brightness" => settings.glass_brightness = within(GLASS_RANGE),
                 "glass_colour" => settings.glass_colour = percent,
+                "shadow_blur" => settings.shadow_blur = within(SHADOW_RANGE),
+                "shadow_opacity" => settings.shadow_opacity = within(0..=100),
                 "node_size" => settings.node_size = within(NODE_RANGE),
                 "follow_circle" => settings.follow_circle = value != 0,
                 "follow_points" => settings.follow_points = value != 0,
@@ -205,11 +263,20 @@ impl Settings {
                 "explorer_size" => settings.explorer_size = value,
                 "panel_open" => settings.panel_open = value != 0,
                 "panel_size" => settings.panel_size = value,
-                "panel_history" => settings.panel_history = value != 0,
+                // From before there were more than two.
+                "panel_history" if value != 0 => settings.panel_tab = PanelTab::History,
+                "panel_tab" => {
+                    let tab = usize::try_from(value).ok().and_then(|i| PanelTab::ALL.get(i));
+                    settings.panel_tab = tab.copied().unwrap_or_default();
+                }
+                "attach_windows" => settings.attach_windows = value != 0,
+                "difficulties_open" => settings.difficulties_open = value != 0,
+                "difficulties_size" => settings.difficulties_size = value,
                 "check_spacing" => settings.check_spacing = value != 0,
                 "master_volume" => settings.master = percent,
                 "music_volume" => settings.music = percent,
                 "effects_volume" => settings.effects = percent,
+                "feedback_volume" => settings.feedback = percent,
                 _ => {}
             }
         }
@@ -222,7 +289,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let mut text = format!(
-            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nreverse_keeps_sounds = {}\nsnap_reach = {}\nrewind = {}\nlight_theme = {}\nshow_background = {}\nbackground_brightness = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nglass_colour = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nexplorer_open = {}\nexplorer_size = {}\npanel_open = {}\npanel_size = {}\npanel_history = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
+            "song_offset_ms = {}\nfade_out_ms = {}\nclamp_to_playfield = {}\nspacing_from_previous = {}\nreverse_keeps_sounds = {}\nsnap_reach = {}\nrewind = {}\nlight_theme = {}\nshow_background = {}\nstoryboard = {}\nwaveform = {}\nbackground_brightness = {}\nbackground_opacity = {}\nslider_look = {}\nslider_blur = {}\nglass_brightness = {}\nglass_colour = {}\nshadow_blur = {}\nshadow_opacity = {}\nnode_size = {}\nfollow_circle = {}\nfollow_points = {}\nslow_playback = {}\nmaster_volume = {}\nmusic_volume = {}\neffects_volume = {}\nfeedback_volume = {}\nplay_additions = {}\nhitsound_skin = {}\nskin = {}\nskins_folder = {}\nsongs_folder = {}\nexplorer_open = {}\nexplorer_size = {}\ndifficulties_open = {}\ndifficulties_size = {}\npanel_open = {}\npanel_size = {}\npanel_tab = {}\nattach_windows = {}\nhidden_checks = {}\ncheck_spacing = {}\ncreator = {}\n",
             self.song_offset,
             self.fade_out,
             i32::from(self.clamp_to_playfield),
@@ -232,11 +299,16 @@ impl Settings {
             self.rewind,
             i32::from(self.light_theme),
             i32::from(self.show_background),
+            i32::from(self.storyboard),
+            i32::from(self.waveform),
             self.background_brightness,
+            self.background_opacity,
             self.slider_look as i32,
             self.slider_blur,
             self.glass_brightness,
             self.glass_colour,
+            self.shadow_blur,
+            self.shadow_opacity,
             self.node_size,
             i32::from(self.follow_circle),
             i32::from(self.follow_points),
@@ -244,14 +316,20 @@ impl Settings {
             self.master,
             self.music,
             self.effects,
+            self.feedback,
+            i32::from(self.play_additions),
             self.hitsound_skin,
             self.skin,
             self.skins_folder,
+            self.songs_folder,
             i32::from(self.explorer_open),
             self.explorer_size,
+            i32::from(self.difficulties_open),
+            self.difficulties_size,
             i32::from(self.panel_open),
             self.panel_size,
-            i32::from(self.panel_history),
+            self.panel_tab as i32,
+            i32::from(self.attach_windows),
             self.hidden_checks.join(" "),
             i32::from(self.check_spacing),
             self.creator
@@ -278,6 +356,11 @@ impl Settings {
     pub fn volume(&self) -> osu_audio::Volume {
         let part = |percent: i32| (self.master * percent) as f32 / 10_000.0;
         osu_audio::Volume { music: part(self.music), effects: part(self.effects) }
+    }
+
+    /// The volume of the clicks, from 0 to 1.
+    pub fn feedback_volume(&self) -> f32 {
+        (self.master * self.feedback) as f32 / 10_000.0
     }
 
     pub fn remember_creator(&mut self, name: &str) -> Result<(), String> {
@@ -316,7 +399,7 @@ impl Settings {
         let folder = if self.skins_folder.is_empty() {
             // Tests do not depend on what is installed.
             self.file.as_ref()?;
-            crate::sounds::skins_folder(&crate::ui::open_dialog::songs_folder())
+            crate::sounds::skins_folder(&crate::folders::songs())
         } else {
             Some(PathBuf::from(&self.skins_folder))
         };
@@ -336,11 +419,15 @@ mod tests {
         assert_eq!(settings.song_offset, 0);
         settings.song_offset = -12;
         settings.effects = 35;
+        settings.feedback = 15;
         settings.creator = "a = b".into();
         assert_eq!(settings.hitsound_skin, "User");
         settings.hitsound_skin.clear();
         (settings.skin, settings.skins_folder) = ("A B".into(), folder.to_string_lossy().into());
         std::fs::create_dir_all(folder.join("A B")).unwrap();
+        settings.background_opacity = 0;
+        (settings.shadow_blur, settings.shadow_opacity) = (12, 60);
+        settings.songs_folder = "/x y/Songs".into();
         settings.fade_out = 0;
         settings.snap_reach = 12;
         assert!(settings.clamp_to_playfield);
@@ -362,8 +449,19 @@ mod tests {
         settings.keys.load("undo", "Ctrl+Equals F9");
         (settings.explorer_open, settings.panel_size) = (false, 222);
         settings.hidden_checks = vec!["a".into(), "b_c".into()];
+        assert!(!settings.storyboard && !settings.waveform && settings.play_additions);
+        (settings.storyboard, settings.waveform, settings.play_additions) = (true, true, false);
+        (settings.panel_tab, settings.attach_windows) = (PanelTab::Setup, true);
+        (settings.difficulties_open, settings.difficulties_size) = (false, 99);
         settings.save().unwrap();
         let loaded = Settings::from_file(&file);
+        assert_eq!(loaded.feedback, 15);
+        assert!(loaded.storyboard && loaded.waveform && !loaded.play_additions);
+        assert_eq!((loaded.panel_tab, loaded.attach_windows), (PanelTab::Setup, true));
+        assert_eq!((loaded.difficulties_open, loaded.difficulties_size), (false, 99));
+        let old = folder.join("old.conf");
+        std::fs::write(&old, "panel_history = 1\n").unwrap();
+        assert_eq!(Settings::from_file(&old).panel_tab, PanelTab::History);
         assert_eq!((loaded.song_offset, loaded.effects, loaded.music), (-12, 35, 60));
         assert_eq!((loaded.glass_colour, loaded.light_theme), (77, true));
         assert_eq!((loaded.node_size, loaded.rewind, loaded.glass_brightness), (13, 5, 140));
@@ -371,8 +469,10 @@ mod tests {
         assert_eq!(loaded.keys, settings.keys);
         assert_eq!(loaded.keys.changed().count(), 2);
         assert_eq!((settings.fade_out, loaded.fade_out), (0, 0));
-        assert_eq!(loaded.snap_reach, 12);
+        assert_eq!((loaded.snap_reach, loaded.songs_folder.as_str()), (12, "/x y/Songs"));
         assert_eq!((loaded.show_background, loaded.background_brightness), (false, 70));
+        assert_eq!(loaded.background_opacity, 0);
+        assert_eq!((loaded.shadow_blur, loaded.shadow_opacity), (12, 60));
         assert_eq!(loaded.creator, "a = b");
         assert_eq!((loaded.explorer_open, loaded.panel_size), (false, 222));
         assert_eq!(loaded.hidden_checks, ["a", "b_c"]);

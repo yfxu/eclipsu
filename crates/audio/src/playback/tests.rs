@@ -64,13 +64,13 @@ impl Fake {
             .send(Command::Start(Start { run, position: from, speed, offset: OFFSET, output }))
             .unwrap();
         // Give the worker time to replace old chunks, as it would have in between callbacks.
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(200));
     }
 
     fn fill(&mut self, heard: Instant) -> Vec<f32> {
         let mut out = vec![0.0; 400];
         self.feed.fill(&mut out, heard);
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(50));
         out.chunks(2).map(|f| f[0]).collect()
     }
 }

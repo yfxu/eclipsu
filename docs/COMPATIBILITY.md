@@ -104,9 +104,13 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 
 ## Deliberate differences
 
-- The background image fills the whole area around the playfield. Its position in the file is ignored, and videos and
-  storyboards are not shown. The settings can hide or dim it.
-- Unsaved changes are copied to `~/.local/state/osu-stable-editor/recovery` after 5 seconds, and offered when the
+- The background image fills the whole area around the playfield. Its position in the file is ignored, and videos are
+  not shown. The settings can hide or dim it, or replace it by one colour from black to white.
+- Storyboards are off by default. If shown, they fill 640 by 480 osu! pixels, or 854 by 480 with `WidescreenStoryboard`.
+  The Pass layer is always shown and the Fail layer never. Commands that wait for a trigger (`T`) are skipped. Hard Rock
+  does not turn them upside down. The background image is left out if the storyboard uses the same file.
+- Spinners always fade out in 100 ms, whatever the fade-out duration in the settings is. The user says that stable does this.
+- Unsaved changes are copied to `~/.local/state/eclipsu/recovery` (other systems: see the [README](../README.md)) after 5 seconds, and offered when the
   difficulty is opened after a crash. Staged changes in a window are not included.
 - A chosen background is copied next to the map and never replaces a file. It changes only the open difficulty.
 - An export contains every file in the map's folder, except hidden ones and packages. Unsaved changes have to be
@@ -115,10 +119,14 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
 - The look of the playfield comes from a skin chosen in the settings, `User` at first. Of its animations only
   those of the slider ball and the follow points are used. `hitcircleselect` is not, and the timeline keeps this editor's look.
 - Objects pasted into a map with other red lines keep their beats instead of milliseconds.
+- `Ctrl+N` makes a new difficulty, and `Ctrl+Shift+N` a new beatmapset.
 - `Ctrl+W` closes a tab. In stable it is the normal sample set for additions, which is `Ctrl+Shift+W` here.
 - `Ctrl+Tab` switches tabs. In stable it is live mapping mode, which this editor does not have.
+- Not in stable: `Alt` on control points and slider ends, `Ctrl+=` and `Ctrl+-` for the slider velocity, merging
+  sliders, tumours, and pens. See [KEYBINDINGS.md](KEYBINDINGS.md#slider-velocity). Merged sliders and tumours are
+  ordinary Bezier sliders in the file, and have not been opened in stable yet.
 - AiMod runs by itself, each kind of message can be hidden, and HP and OD suggestions are left out.
-- Every save is kept in the version history, in `~/.local/share/osu-stable-editor/history`.
+- Every save is kept in the version history, in `~/.local/share/eclipsu/history`.
 - Clicked `osu://edit` links can go to this editor instead of osu!. This is off by default.
 - `Shift` + click selects a range of objects.
 - The playfield can be shown with Easy, Hard Rock and Hidden. Sizes, times and the flip are those of the osu! wiki, and

@@ -9,7 +9,7 @@ use std::time::SystemTime;
 const MAX_SIZE: (u32, u32) = (1920, 1080);
 
 /// An image and its size in the file.
-type Read = (ColorImage, (u32, u32));
+pub(super) type Read = (ColorImage, (u32, u32));
 
 /// How many images are kept, with about 8 MB each at most.
 const KEPT: usize = 8;
@@ -94,11 +94,19 @@ impl Background {
         self.kept.retain(|image| is_needed(&image.file));
     }
 
-    /// Fills `area` with the image, cutting off what does not fit. Brightness is from 0 to 1.
-    pub fn paint(&self, painter: &Painter, area: Rect, brightness: f32) {
-        let Some(Image { texture, .. }) = &self.shown else { return };
+    /// Fills `area` with the image, cutting off what does not fit. As it gets less opaque, white
+    /// shows through. The brightness makes both darker. All values are from 0 to 1.
+    pub fn paint(&self, painter: &Painter, area: Rect, brightness: f32, opacity: f32) {
+        let grey = Color32::from_gray((brightness * 255.0).round() as u8);
+        let Some(Image { texture, .. }) = &self.shown else {
+            painter.rect_filled(area, 0.0, grey.gamma_multiply(1.0 - opacity));
+            return;
+        };
+        if opacity < 1.0 {
+            painter.rect_filled(area, 0.0, grey);
+        }
         let part = visible_part(texture.resolution_vec2(), area.size());
-        painter.image(texture.id(), area, part, Color32::from_gray((brightness * 255.0).round() as u8));
+        painter.image(texture.id(), area, part, grey.gamma_multiply(opacity));
     }
 
     /// The image and its size in the file, once it was read.
@@ -124,7 +132,7 @@ fn visible_part(image: egui::Vec2, area: egui::Vec2) -> Rect {
     Rect::from_center_size(pos2(0.5, 0.5), size)
 }
 
-fn read(file: &Path) -> Result<Read, String> {
+pub(super) fn read(file: &Path) -> Result<Read, String> {
     // Files with the wrong extension exist.
     let reader = image::ImageReader::open(file).and_then(|r| r.with_guessed_format());
     let mut image = reader.map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string())?;

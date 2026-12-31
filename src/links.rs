@@ -19,7 +19,9 @@ pub const ARGUMENT: &str = "--open-link";
 const LONGEST: usize = 1024;
 const TIMEOUT: Duration = Duration::from_secs(1);
 const SCHEME: &str = "x-scheme-handler/osu";
-const DESKTOP_FILE: &str = "osu-stable-editor-links.desktop";
+const DESKTOP_FILE: &str = "eclipsu-links.desktop";
+/// From before the program was renamed.
+const OLD_DESKTOP_FILE: &str = "osu-stable-editor-links.desktop";
 
 /// The timestamp in a link, with its `%20` and the like resolved.
 fn timestamp_in(link: &str) -> Option<String> {
@@ -48,7 +50,7 @@ fn timestamp_in(link: &str) -> Option<String> {
 
 fn socket() -> Option<PathBuf> {
     let folder = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute())?;
-    Some(folder.join("osu-stable-editor.sock"))
+    Some(folder.join("eclipsu.sock"))
 }
 
 /// Receives links. The editor that was started or used last gets them.
@@ -166,12 +168,12 @@ impl System {
     }
 
     /// Remembers which program handled the links before.
-    fn previous_file(&self) -> PathBuf {
-        self.data.join("osu-stable-editor/previous-link-handler")
+    fn previous_file() -> Option<PathBuf> {
+        Some(crate::folders::data()?.join("previous-link-handler"))
     }
 
     fn previous(&self) -> Option<String> {
-        let id = std::fs::read_to_string(self.previous_file()).ok()?.trim().to_string();
+        let id = std::fs::read_to_string(Self::previous_file()?).ok()?.trim().to_string();
         is_id(&id).then_some(id)
     }
 
@@ -183,14 +185,16 @@ impl System {
     pub fn install(&self) -> Result<(), String> {
         let program = std::env::current_exe().map_err(|e| e.to_string())?;
         let program = program.to_str().ok_or("the path of this program has unusual characters")?;
-        let before = current().filter(|id| id != DESKTOP_FILE && is_id(id));
+        let before =
+            current().filter(|id| ![DESKTOP_FILE, OLD_DESKTOP_FILE].contains(&id.as_str()) && is_id(id));
         let write = |file: PathBuf, text: String| -> std::io::Result<()> {
             std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
             std::fs::write(file, text)
         };
         let explain = |e: std::io::Error| e.to_string();
         if let Some(id) = &before {
-            write(self.previous_file(), id.clone()).map_err(explain)?;
+            let file = Self::previous_file().ok_or("there is no home folder")?;
+            write(file, id.clone()).map_err(explain)?;
         }
         write(self.desktop_file(), desktop_entry(program)).map_err(explain)?;
         choose(DESKTOP_FILE).inspect_err(|_| {
@@ -200,6 +204,17 @@ impl System {
             }
             let _ = std::fs::remove_file(self.desktop_file());
         })
+    }
+
+    /// Takes over the links from the program with the old name, if it had them.
+    pub fn follow_rename(&self) {
+        let old = self.data.join("applications").join(OLD_DESKTOP_FILE);
+        if old.is_file() && current().as_deref() == Some(OLD_DESKTOP_FILE) {
+            match self.install() {
+                Ok(()) => drop(std::fs::remove_file(old)),
+                Err(e) => eprintln!("Clicked links still go to the old program: {e}"),
+            }
+        }
     }
 
     /// Gives the links back to the program that had them before.
@@ -212,7 +227,7 @@ impl System {
 
     /// The command that another program's desktop file has for a link.
     fn command(&self, id: &str, link: &str) -> Option<Command> {
-        if id == DESKTOP_FILE {
+        if [DESKTOP_FILE, OLD_DESKTOP_FILE].contains(&id) {
             return None;
         }
         let folders = std::iter::once(&self.data).chain(&self.shared);
@@ -264,7 +279,7 @@ fn desktop_entry(program: &str) -> String {
         quoted = format!("\"{quoted}\"");
     }
     format!(
-        "[Desktop Entry]\nType=Application\nName=osu! editor (links)\nExec={quoted} {ARGUMENT} %u\n\
+        "[Desktop Entry]\nType=Application\nName=eclipsu (links)\nExec={quoted} {ARGUMENT} %u\n\
          MimeType={SCHEME};\nNoDisplay=true\nStartupNotify=false\n"
     )
 }

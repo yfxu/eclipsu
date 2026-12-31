@@ -3,13 +3,17 @@
 Source: the osu! wiki's [keyboard shortcut reference](https://osu.ppy.sh/wiki/en/Client/Keyboard_shortcuts)
 and [compose page](https://osu.ppy.sh/wiki/en/Client/Beatmap_editor/Compose), read on 2026-12-28.
 They are defined in `src/keymap.rs`. These are the defaults: **Settings → Keybinds** changes them.
+On macOS, Cmd does what Ctrl does here.
 
 ## Implemented
 
 | Shortcut | Action |
 | :-- | :-- |
 | `1` `2` `3` `4` | Select, circle, slider, spinner |
-| `Ctrl+O` / `Ctrl+S` | Open / save |
+| `Ctrl+O` | Go to the list of difficulties, see [below](#difficulties) |
+| `Ctrl+S` | Save |
+| `Ctrl+Shift+I` | Import a beatmap |
+| `Ctrl+N` / `Ctrl+Shift+N` | New difficulty / new beatmapset |
 | `Ctrl+Shift+O` | Open or close the settings |
 | `Ctrl+F` or `Ctrl+K` | Search songs: go to the filter of the explorer, and show the explorer if it is hidden. `Enter` there goes to the first result |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
@@ -17,7 +21,7 @@ They are defined in `src/keymap.rs`. These are the defaults: **Settings → Keyb
 | `Ctrl+Shift+E` | Show or hide the explorer |
 | `Ctrl+Shift+A` | Show or hide AiMod |
 | `Ctrl+Shift+H` | Show or hide the version history |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo. What a held key changes until it is released is one step |
 | `Ctrl+A` / `Delete` | Select all / delete |
 | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / copy / paste at the current time |
 | `Ctrl+D` | Clone the selection one measure and one tick after it ends |
@@ -34,6 +38,8 @@ They are defined in `src/keymap.rs`. These are the defaults: **Settings → Keyb
 | `Ctrl+Shift+R` / `Ctrl+Shift+S` | Rotate / scale the selection by any amount. `Enter` applies, `Esc` cancels |
 | `Ctrl+Shift+D` | Create a polygon of circles from the current time. `Enter` applies, `Esc` cancels |
 | `Ctrl+Shift+F` | Convert the selected slider to a stream. `Enter` applies, `Esc` cancels |
+| `Ctrl+Shift+M` | Merge the selected sliders into one, see [below](#merging-sliders-and-tumours) (not in stable) |
+| `Ctrl+=` / `Ctrl+-`, with `Shift` | Slider velocity by 0.01x, by 0.1x, see [below](#slider-velocity) (not in stable) |
 | `T`, hold `Shift` | Grid snap, temporary toggle. The grid stays visible |
 | `Y`, hold `Alt` | Distance snap, temporary toggle |
 | `Alt+wheel` on the playfield, with `Shift` | Distance spacing by 0.1x, by 0.01x |
@@ -89,15 +95,29 @@ as `Ctrl+Z` for its own undo.
 | `Right` / `Left` in the list | Open the folder / close it, or go to the folder around it |
 | `Esc` | Leave the explorer |
 
-### Open dialog
+### Difficulties
+
+The list below the explorer has the difficulties of the open mapset. A click on its title folds it.
+
+| Keys after `Ctrl+O` | Action |
+| :-- | :-- |
+| `Up` / `Down` | Open the difficulty above or below in the preview tab, at the same time of the song |
+| `Enter` | Keep the tab, and leave the list |
+| `Esc` | Leave the list |
+
+All other shortcuts keep working. A click opens a difficulty too, and a double click keeps its tab.
+
+### Dialogs for files
+
+These choose a song, a background, a beatmap to import or the songs folder.
 
 | Keys | Action |
 | :-- | :-- |
 | `Tab` | Switch between the search and the list. It starts in the list |
-| `Up` / `Down` in the list | Mark another file or folder. The open map is marked at first |
+| `Up` / `Down` in the list | Mark another file or folder. |
 | `Left` or `Backspace` in the list | Leave the folder. It is marked in the one above |
 | `Right` in the list | Go into the marked folder |
-| `Enter` | Open what is marked. A map replaces the active tab if that is the preview tab |
+| `Enter` | Take what is marked |
 | Letters in the search | Filter the list. The arrow keys move the text cursor |
 
 ### Distance snap
@@ -137,6 +157,43 @@ sliders show no points.
 | Right click a control point | Remove it, or turn a red one white. On the first one it deletes the slider |
 | Drag the end on the timeline, where the cursor changes | Add or remove repeats, or change a spinner's end |
 | `Shift` + drag the end on the timeline | Change the length in beat snap ticks (not in stable) |
+| `Alt` + drag a control point | The slider ends at its last control point, and not on a beat snap tick (not in stable) |
+| `Alt` + drag the end on the timeline | Change the duration and keep the shape, by changing the slider velocity. With `Shift` too, the end leaves the beat snap ticks (not in stable) |
+
+### Slider velocity
+
+`Ctrl+=` and `Ctrl+-` change the velocity of the selected sliders, or with nothing selected the one at the current time.
+The sliders last as long as before, so they get longer or shorter. `Alt` + drag changes the duration instead.
+
+Both use the green line at the slider, or add one. All other sliders keep their velocity: where it would change,
+another green line is added. Everything is one undo step. Both are refused while the timing window has staged changes.
+
+### Merging sliders and tumours
+
+These are in the **Edit** menu and the toolbar. Stable has neither.
+
+**Merge sliders** makes one slider of the selected ones. Each has to start where the one before it ends, up to 5 osu!
+pixels away, and none may have repeats. The new slider has the velocity, combo and body hitsound of the first one, and
+the end hitsound of the last one.
+
+**Slider tumours** opens a window for the shape, side, number and size of the tumours, and the part of the slider that has
+them. The playfield shows the result right away. `Enter` applies, `Esc` cancels. The slider velocity goes up so that
+the slider lasts as long as before, unless that is turned off.
+
+### Drawing
+
+**View → Draw on the playfield**, or the pen in the toolbar, opens a window with pens.
+
+| Mouse | Action |
+| :-- | :-- |
+| **Brush**: drag | Draw by hand |
+| **Line**: drag | Draw a straight line |
+| **Curve**: drag, then move and click | Draw a line, then bend it |
+| Right click a line | Remove it |
+| **Edit map** | The mouse edits the map again. The drawing stays |
+
+**Undo** removes the last line and **Clear** all of them. The drawing stays when the window is closed. It belongs to its tab
+and is never saved.
 
 ### Combo colours
 
@@ -152,7 +209,7 @@ means its body and every edge. With nothing selected they apply to the objects p
 
 To change one edge of a slider, select the slider, then click its head, a repeat or its end on the timeline.
 Clicking its head or tail on the playfield selects every edge in that place, so with repeats it can be
-several. Selected edges get a blue outline. Click them again, or click the slider's body, to go back to the
+several. Selected edges get a red outline. Click them again, or click the slider's body, to go back to the
 whole slider.
 
 ### Status bar
@@ -189,9 +246,11 @@ click on the number lets you type any whole percentage from 25 to 200.
 | Mouse and keys | Action |
 | :-- | :-- |
 | Click, `Ctrl` + click, `Shift` + click | Select one line, add or remove a line, select up to a line |
-| Double click | Go to the line's time |
+| Click the coloured dot | Go to the line's time |
+| Double click a value | Type another one. `Enter` takes it, `Esc` keeps the old one. Kiai is turned on or off |
 | `−` / `+` for the offset | 2 ms. `Ctrl`: 1 ms, `Shift`: 10 ms |
 | `−` / `+` for the BPM | 1 BPM. `Ctrl`: 0.25, `Shift`: 5 |
+| **Show current** | Select the line in effect at the current time, and scroll to it |
 | `Ctrl+A` / `Delete` | Select all lines / delete the selected ones, if the window was clicked last |
 
 Changes apply to all selected lines. A new offset moves all of them by the same distance.
@@ -201,9 +260,15 @@ Changes are staged, shown in yellow, until **Apply** puts them into the map as o
 and `Ctrl+Y` undo and redo staged changes. Closing the window, opening another map or quitting asks first if
 changes would be lost.
 
+### Timing tab
+
+The **Timing** tab of the lower panel has the same table, also with **Show current**. Its changes apply at once, and each is one undo step. It opens
+with **View → Timing lines** or its button in the top right corner, and can get a shortcut in the settings.
+
 ### Song setup
 
-Changes are staged until **Apply**, as in the timing window.
+Changes are staged until **Apply**, as in the timing window. **Settings → Behaviour** can attach both windows to the
+lower panel.
 
 ### Breaks
 

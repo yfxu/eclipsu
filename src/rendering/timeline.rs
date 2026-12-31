@@ -1,9 +1,10 @@
 //! Draws the object timeline at the top of the editor.
 
 use super::playfield::paint_reverse_arrow;
-use super::{EDGE, colour};
+use super::{EDGE, colour, waveform};
 use crate::layout::colours;
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
+use osu_audio::waveform::Detail;
 use osu_core::beatmap::{HitObject, ObjectId, timing};
 use osu_core::editor::{Break, Derived, Editor, Previews};
 
@@ -124,11 +125,25 @@ impl Timeline<'_> {
     }
 
     /// `dragged` is a break that is being changed, and where it would be. `draft` is the start
-    /// and end of a slider that is being placed.
-    pub fn paint(&self, painter: &Painter, dragged: Option<(usize, Break)>, draft: Option<(f64, f64)>) {
+    /// and end of a slider that is being placed. `wave` is the song, and how far it runs ahead.
+    pub fn paint(
+        &self,
+        painter: &Painter,
+        dragged: Option<(usize, Break)>,
+        draft: Option<(f64, f64)>,
+        wave: Option<(&Detail, f64)>,
+    ) {
         let theme = colours(painter.ctx());
         painter.rect_filled(self.area, 0.0, theme.grey(28));
         self.paint_breaks(painter, dragged);
+        if let Some((wave, offset)) = wave {
+            let half = (self.centre() - self.area.top()) * 0.95;
+            let y = self.centre() - half..=self.centre() + half;
+            let area = Rect::from_x_y_ranges(self.area.x_range(), y);
+            let from = self.time(self.area.left()) + offset;
+            let colour = theme.accent.gamma_multiply(0.55);
+            waveform::paint(painter, wave, area, from, self.zoom, colour);
+        }
         self.paint_ticks(painter);
         for (o, d) in self.visible().collect::<Vec<_>>().into_iter().rev() {
             self.paint_object(painter, o, d);

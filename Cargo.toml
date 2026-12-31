@@ -2,9 +2,11 @@
 members = ["crates/audio", "crates/core"]
 
 [package]
-name = "osu-stable-editor"
+name = "eclipsu"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+publish = false
 description = "Lightweight osu!standard beatmap editor compatible with osu!stable"
 
 [dependencies]
@@ -33,3 +35,12 @@ opt-level = 2
 panic = "abort"
 incremental = true
 debug = "line-tables-only"
+
+# What is published. Takes longer to build, and is smaller.
+[profile.dist]
+inherits = "release"
+incremental = false
+codegen-units = 1
+lto = "thin"
+debug = false
+strip = true

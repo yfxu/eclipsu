@@ -36,7 +36,7 @@ pub fn export(folder: &Path, target: &Path) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(failed)?;
     }
-    let result = pack(folder, &temporary).and_then(|()| std::fs::rename(&temporary, target));
+    let result = pack(folder, &temporary).and_then(|()| osu_core::editor::replace(&temporary, target));
     if result.is_err() {
         // Only our own half-written file; nothing to do if that fails too.
         let _ = std::fs::remove_file(&temporary);

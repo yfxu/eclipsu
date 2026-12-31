@@ -37,7 +37,7 @@ impl NewMapDialog {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui) -> Option<Request> {
-        ui.heading("New beatmap");
+        ui.heading("New beatmapset");
         ui.set_width(440.0);
         let map = &mut self.map;
         let file = map.audio.file_name().unwrap_or_default().to_string_lossy();
@@ -61,7 +61,7 @@ impl NewMapDialog {
         });
         let problem = match &self.songs {
             Some(_) => map.problem(),
-            None => Some("The songs folder was not found. Set OSU_SONGS_DIR and start again."),
+            None => Some("The songs folder was not found. Choose it under Settings → Folders."),
         };
         ui.label(problem.unwrap_or("The song is copied to a new folder in your songs folder."));
         let mut request = None;
