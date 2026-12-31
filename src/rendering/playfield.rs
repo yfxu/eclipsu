@@ -8,7 +8,7 @@ use super::{EDGE, SELECTED, colour};
 use crate::settings::SliderLook;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use osu_core::beatmap::path::{SliderPath, Vec2};
-use osu_core::beatmap::{HitObject, Kind, ObjectId, Point};
+use osu_core::beatmap::{CurveType, HitObject, Kind, ObjectId, Point};
 use osu_core::editor::{Derived, Edges, Editor, PLAYFIELD, Previews};
 use std::sync::Arc;
 
@@ -136,7 +136,7 @@ impl Scene<'_> {
             let is_only = self.is_selected(o) && self.editor.selection().len() == 1;
             if let Some(slider) = o.slider().filter(|_| is_only || self.hovered == Some(o.id)) {
                 let look = (self.node_size, self.ink(150));
-                paint_control_points(painter, self.view_of(o, d), look, o.pos, &slider.points);
+                paint_control_points(painter, self.view_of(o, d), look, o.pos, &slider.points, slider.curve);
             }
         }
         for ghost in ghosts {
@@ -605,7 +605,7 @@ impl Scene<'_> {
         painter.circle(head, radius - 2.0, self.ink(25), Stroke::new(2.0, self.ink(140)));
         if !ghost.points.is_empty() {
             let look = (self.node_size, self.ink(150));
-            paint_control_points(painter, self.view, look, ghost.head, &ghost.points);
+            paint_control_points(painter, self.view, look, ghost.head, &ghost.points, CurveType::Bezier);
         }
     }
 }
@@ -687,21 +687,26 @@ fn outline_texture(painter: &Painter, radius: f32) -> (egui::TextureHandle, f32)
     (texture, half / scale)
 }
 
-/// Control points and the lines between them. Repeated points are red. `size` is that of the points,
-/// and `line` the colour of the lines.
+/// Control points and the lines between them. Repeated points are red, and those of
+/// Catmull curves green. `size` is that of the points, and `line` the colour of the lines.
 fn paint_control_points(
     painter: &Painter,
     view: View,
     (size, line): (f32, Color32),
     head: Point,
     points: &[Point],
+    curve: CurveType,
 ) {
     let all: Vec<Point> = std::iter::once(head).chain(points.iter().copied()).collect();
     let screen: Vec<Pos2> = all.iter().map(|&p| view.to_screen(Vec2::from(p))).collect();
     painter.line(screen.clone(), Stroke::new(1.0, line));
     for (i, at) in screen.iter().enumerate() {
         let red = (i > 0 && all[i - 1] == all[i]) || all.get(i + 1) == Some(&all[i]);
-        let fill = if red { Color32::from_rgb(230, 60, 60) } else { Color32::from_gray(230) };
+        let fill = match curve {
+            CurveType::Catmull => Color32::from_rgb(70, 200, 110),
+            _ if red => Color32::from_rgb(230, 60, 60),
+            _ => Color32::from_gray(230),
+        };
         let rect = Rect::from_center_size(pos2(at.x, at.y), vec2(size, size));
         painter.rect(rect, 0.0, fill, Stroke::new(1.0, Color32::BLACK), StrokeKind::Outside);
     }

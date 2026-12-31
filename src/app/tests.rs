@@ -238,8 +238,12 @@ fn edits_control_points_with_the_mouse() {
     w.time += 1.0;
     w.modifiers = Modifiers::CTRL;
     w.click(160, 260, LEFT);
+    assert!(w.slider().contains("C|160:260|232:300"), "ctrl+click makes it Catmull: {}", w.slider());
+    assert_eq!(w.app.message, "The whole slider is a Catmull curve now.");
+    w.time += 1.0;
+    w.click(160, 260, LEFT);
     w.modifiers = NONE;
-    assert!(w.slider().contains("P|160:260|232:300"), "ctrl+click makes it white: {}", w.slider());
+    assert!(w.slider().contains("P|160:260|232:300"), "and then white: {}", w.slider());
 
     w.click(160, 260, RIGHT);
     assert_eq!(w.slider(), "100,300,1000,2,0,L|232:300,1,125");
@@ -247,6 +251,29 @@ fn edits_control_points_with_the_mouse() {
     assert_eq!(w.slider(), "", "removing the last point deletes the slider");
     w.key(Modifiers::CTRL, Key::Z);
     assert_eq!(w.slider(), "100,300,1000,2,0,L|232:300,1,125");
+}
+
+#[test]
+fn ctrl_click_beside_the_slider_adds_a_control_point() {
+    let mut w = window_with_slider();
+    let time = w.editor().time;
+    w.editor().time = time + 400.0;
+    w.editor().place_circle(Point::new(300, 100), false);
+    w.editor().time = time;
+    w.click(150, 300, LEFT);
+    w.time += 1.0;
+    w.modifiers = Modifiers::CTRL;
+    w.click(152, 200, LEFT);
+    assert!(w.slider().contains("P|152:200|200:300"), "{}", w.slider());
+    // Another object is added to the selection instead.
+    w.time += 1.0;
+    let before = w.lines();
+    w.click(300, 100, LEFT);
+    assert_eq!((w.lines(), w.editor().selection().len()), (before.clone(), 2));
+    // And with several objects selected, nothing is added.
+    w.time += 1.0;
+    w.click(400, 200, LEFT);
+    assert_eq!(w.lines(), before);
 }
 
 #[test]
@@ -297,6 +324,7 @@ fn locked_sliders_keep_their_control_points() {
     w.click(200, 300, RIGHT);
     w.modifiers = Modifiers::CTRL;
     w.click(150, 300, LEFT);
+    w.click(150, 200, LEFT);
     assert_eq!(w.lines(), before);
 }
 
@@ -498,6 +526,22 @@ fn places_a_slider_and_undoes_it() {
 }
 
 #[test]
+fn alt_lets_a_new_slider_end_off_the_beat() {
+    let mut w = Window::new();
+    w.editor().seek(2000.0);
+    w.key(NONE, Key::Num3);
+    w.click(100, 300, LEFT);
+    let (to, end) = (w.at(213, 300), |w: &Window| w.app.tab.draft_times.unwrap().1);
+    w.frame(vec![Event::PointerMoved(to)]);
+    let snapped = end(&w);
+    w.modifiers = Modifiers::ALT;
+    w.frame(vec![]);
+    assert!(end(&w) > snapped, "the preview follows the key");
+    w.click(213, 300, RIGHT);
+    assert_eq!(w.lines()[2], "100,300,2000,2,0,L|212:300,1,112");
+}
+
+#[test]
 fn places_a_spinner_between_two_times() {
     let mut w = Window::new();
     w.editor().seek(2000.0);
@@ -523,8 +567,49 @@ fn selects_moves_and_deletes_with_the_mouse() {
     w.drag(from, to);
     assert_eq!(w.editor().selection().len(), 2, "box selection");
 
+    w.editor().clear_selection();
     w.click(152, 100, RIGHT);
     assert_eq!(w.lines(), ["200,200,1200,1,0,0:0:0:0:"]);
+}
+
+#[test]
+fn right_click_deletes_the_whole_selection() {
+    let mut w = Window::new();
+    w.editor().time = 1400.0;
+    w.editor().place_circle(Point::new(400, 100), false);
+    // All three are visible here.
+    w.editor().time = 1200.0;
+    w.frame(vec![]);
+    let before = w.lines();
+    assert_eq!(before.len(), 3);
+    let ids: Vec<_> = w.editor().map().objects.iter().map(|o| o.id).collect();
+    w.editor().select_only(ids[0]);
+    w.editor().toggle_selected(ids[1]);
+    let selected = w.editor().selection().clone();
+    let last = w.editor().map().objects[2].pos;
+    // One that is not selected goes alone, and comes back without being selected.
+    w.click(last.x, last.y, RIGHT);
+    assert_eq!((w.lines().len(), w.editor().selection()), (2, &selected));
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!((w.lines(), w.editor().selection()), (before.clone(), &selected));
+    // One of the selection takes the rest with it.
+    let first = w.editor().map().objects[0].pos;
+    w.click(first.x, first.y, RIGHT);
+    assert_eq!(w.lines(), before[2..]);
+    // Whatever was selected meanwhile, undo highlights what comes back.
+    w.editor().select_only(ids[2]);
+    w.key(Modifiers::CTRL, Key::Z);
+    assert_eq!((w.lines(), w.editor().selection()), (before.clone(), &selected));
+    w.key(Modifiers::CTRL, Key::Y);
+    assert!(w.lines() == before[2..] && w.editor().selection().is_empty());
+    w.key(Modifiers::CTRL, Key::Z);
+    // The same on the timeline, where the object at the current time is in the middle.
+    w.editor().time = f64::from(w.app.tab.editor.as_ref().unwrap().map().objects[0].time);
+    w.frame(vec![]);
+    let head = w.app.timeline_area.center();
+    w.button(head, RIGHT, true);
+    w.button(head, RIGHT, false);
+    assert_eq!(w.lines(), before[2..]);
 }
 
 #[test]
@@ -1702,6 +1787,56 @@ fn tabs_keep_their_own_changes_and_positions() {
 }
 
 #[test]
+fn tabs_are_reordered_by_dragging() {
+    // The list of difficulties has the same names on the left.
+    let tab_at = |w: &mut Window, name: &str| {
+        let found = w.text_positions(name);
+        found.into_iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
+    };
+    let dir = temporary("tab-order");
+    let files = maps(&dir, &["One", "Two", "Three"]);
+    let mut w = Window::new();
+    files.iter().for_each(|f| w.load(f));
+    w.frame(vec![]);
+    let lines = w.lines();
+    let (none, one, three) = (tab_at(&mut w, "(no name)"), tab_at(&mut w, "One"), tab_at(&mut w, "Three"));
+    // The others make room at once, but the order changes when the button is released.
+    w.button(none, LEFT, true);
+    w.frame(vec![Event::PointerMoved(three + egui::vec2(60.0, 0.0))]);
+    w.frame(vec![]);
+    assert!(tab_at(&mut w, "One").x < one.x);
+    assert_eq!(tab_names(&w), ["(no name)", "One", "Two", "*Three"]);
+    w.button(three + egui::vec2(60.0, 0.0), LEFT, false);
+    assert_eq!(tab_names(&w), ["One", "Two", "*Three", "(no name)"]);
+    assert_eq!(w.lines(), lines, "the same map is shown");
+    // The active one, to the front.
+    w.time += 1.0;
+    w.frame(vec![]);
+    let (one, three) = (tab_at(&mut w, "One"), tab_at(&mut w, "Three"));
+    w.drag(three, one - egui::vec2(10.0, 0.0));
+    assert_eq!(tab_names(&w), ["*Three", "One", "Two", "(no name)"]);
+    assert_eq!(w.lines(), lines);
+    // `Esc` puts it back.
+    w.time += 1.0;
+    w.frame(vec![]);
+    let (three, none) = (tab_at(&mut w, "Three"), tab_at(&mut w, "(no name)"));
+    w.button(three, LEFT, true);
+    w.frame(vec![Event::PointerMoved(none)]);
+    w.frame(vec![]);
+    w.key(NONE, Key::Escape);
+    w.button(none, LEFT, false);
+    assert_eq!(tab_names(&w), ["*Three", "One", "Two", "(no name)"]);
+    // A click still switches.
+    w.time += 1.0;
+    w.frame(vec![]);
+    let two = tab_at(&mut w, "Two");
+    w.button(two, LEFT, true);
+    w.button(two, LEFT, false);
+    assert_eq!(tab_names(&w), ["Three", "One", "*Two", "(no name)"]);
+    remove(&dir);
+}
+
+#[test]
 fn the_preview_tab_is_reused_until_it_is_edited() {
     let dir = temporary("preview");
     let files = maps(&dir, &["One", "Two", "Three", "Four"]);
@@ -2464,7 +2599,13 @@ fn a_click_on_the_time_copies_it() {
     w.frame(vec![]);
     // The status bar can show the same time.
     let at = w.last_text_position("00:01:200");
+    let before = w.app.seek_area;
+    w.frame(vec![Event::PointerMoved(at)]);
+    w.frame(vec![]);
+    assert_eq!(w.app.seek_area, before, "the mouse does not move the seek bar");
     w.button(at, LEFT, true);
+    w.frame(vec![]);
+    assert_eq!(w.app.seek_area, before, "nor does a press");
     w.button(at, LEFT, false);
     assert_eq!(w.app.message, "Copied 00:01:200.");
 }
@@ -3126,6 +3267,77 @@ fn a_package_is_imported_and_opened() {
     assert!(w.app.message.contains("already"));
     assert_eq!(std::fs::read_to_string(&map).unwrap(), "edited");
     remove(&dir);
+}
+
+#[test]
+fn a_slider_in_a_larger_selection_shows_its_points_under_the_mouse() {
+    let mut w = window_with_slider();
+    let id = w.editor().active_slider().unwrap().0.id;
+    w.editor().place_slider(Point::new(300, 200), &[Point::new(400, 200)], 1400, false);
+    let other = w.editor().map().objects.iter().find(|o| o.time == 1400).unwrap().id;
+    w.editor().time = 1200.0;
+    w.editor().select_only(id);
+    w.editor().toggle_selected(other);
+    for (x, y, expected) in [(150, 300, Some(id)), (350, 200, Some(other)), (20, 20, None)] {
+        let at = w.at(x, y);
+        w.frame(vec![Event::PointerMoved(at)]);
+        assert_eq!(w.app.tab.hovered, expected);
+    }
+    // A drag beside the points moves the whole selection, and a click on a point keeps it.
+    w.drag_field((150, 300), (150, 320));
+    let lines = w.lines();
+    let has = |start: &str, curve: &str| lines.iter().any(|l| l.starts_with(start) && l.contains(curve));
+    assert!(has("100,320,", "L|200:320") && has("300,220,", "L|400:220"), "{lines:?}");
+    w.click(200, 320, LEFT);
+    w.time += 1.0;
+    assert_eq!((w.lines(), w.editor().selection().len()), (lines.clone(), 2));
+    // A drag on a point selects only its slider and moves the point.
+    w.drag_field((200, 320), (232, 320));
+    assert_eq!(w.editor().selection().iter().copied().collect::<Vec<_>>(), [id]);
+    let after = w.lines();
+    let has = |start: &str, curve: &str| after.iter().any(|l| l.starts_with(start) && l.contains(curve));
+    assert!(has("100,320,", "L|232:320") && has("300,220,", "L|400:220"), "{after:?}");
+}
+
+#[test]
+fn a_selected_object_is_used_before_the_one_that_covers_it() {
+    let mut w = Window::new();
+    // Partly under the circle at 100,100, which is earlier.
+    w.editor().time = 1400.0;
+    w.editor().place_circle(Point::new(120, 100), false);
+    w.editor().time = 1200.0;
+    w.frame(vec![]);
+    let ids: Vec<_> = w.editor().map().objects.iter().map(|o| o.id).collect();
+    let picked = |w: &mut Window| w.editor().pick(Vec2::new(108.0, 100.0));
+    w.editor().clear_selection();
+    assert_eq!(picked(&mut w), Some(ids[0]), "the topmost, if none is selected");
+    w.editor().select_only(ids[2]);
+    assert_eq!(picked(&mut w), Some(ids[2]));
+    w.drag_field((108, 100), (108, 140));
+    let places: Vec<_> = w.editor().map().objects.iter().map(|o| (o.pos.x, o.pos.y)).collect();
+    assert_eq!(places, [(100, 100), (200, 200), (120, 140)]);
+    w.click(108, 120, RIGHT);
+    let left: Vec<_> = w.editor().map().objects.iter().map(|o| o.id).collect();
+    assert_eq!(left, ids[..2]);
+}
+
+#[test]
+fn the_timeline_uses_a_selected_object_first_too() {
+    let mut w = Window::new();
+    w.editor().time = 1000.0;
+    w.frame(vec![]);
+    // So close together that their circles overlap.
+    let mut near = w.editor().map().objects[1].clone();
+    near.time = 1010;
+    w.editor().delete(near.id);
+    w.editor().insert(vec![near]);
+    let ids: Vec<_> = w.editor().map().objects.iter().map(|o| o.id).collect();
+    w.editor().select_only(ids[1]);
+    let at = w.app.timeline_area.center();
+    w.button(at, RIGHT, true);
+    w.button(at, RIGHT, false);
+    let left: Vec<_> = w.editor().map().objects.iter().map(|o| o.id).collect();
+    assert_eq!(left, ids[..1]);
 }
 
 #[test]

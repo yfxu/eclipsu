@@ -888,8 +888,16 @@ impl App {
         let Some(editor) = &mut self.tab.editor else { return };
         ui.horizontal_centered(|ui| {
             // Everything here has a constant width, so that the seek bar does not change its size.
-            let text = RichText::new(timestamp(editor.time)).monospace().size(15.0);
-            let time = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click()));
+            // That is also why the time is no button: those change their margins under the mouse.
+            let font = egui::FontId::monospace(15.0);
+            let text = ui.painter().layout_no_wrap(timestamp(editor.time), font, ui.visuals().text_color());
+            let (rect, time) =
+                ui.allocate_exact_size(egui::vec2(text.size().x.ceil() + 14.0, 24.0), Sense::click());
+            let theme = layout::colours(ui.ctx());
+            let border = egui::Stroke::new(1.0, theme.grey(if time.hovered() { 160 } else { 100 }));
+            ui.painter().rect_stroke(rect, 3.0, border, egui::StrokeKind::Inside);
+            let colour = if time.hovered() { theme.strong } else { theme.text };
+            ui.painter().galley_with_override_text_color(rect.center() - text.size() / 2.0, text, colour);
             let percent = editor.time / editor.length().max(1.0) * 100.0;
             let time = time.on_hover_cursor(egui::CursorIcon::PointingHand);
             if time.on_hover_text(format!("{percent:.1}%. Click to copy the time.")).clicked() {

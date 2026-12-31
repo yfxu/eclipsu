@@ -184,6 +184,10 @@ be looked at later. The ones most worth a look come first.
 - Changing the velocity of a slider adds a second green line where the next slider would change too.
 - `Ctrl+=` and `Ctrl+-` keep the duration of the sliders and change their length, so that their ends stay on the beat.
 - `Alt` + drag of the end still snaps the end to the beat. `Shift` turns that off.
+- `Alt` while a slider is drawn counts at the moment of the right click that finishes it. Such a slider can be shorter
+  than one beat snap tick.
+- A Catmull point makes the whole slider a Catmull curve, because files cannot say it for one point. Its other red points
+  are remembered until the editor is closed, and come back when the slider stops being one.
 - Merged sliders may be up to 5 osu! pixels apart. The new one is cut to a beat snap tick, as if it had just been drawn.
 - Merged sliders and tumours are Bezier curves, with control points in whole pixels. Arcs become curves too.
 - Tumours raise the slider velocity to keep the duration, unless this is turned off. More than 10x is refused.

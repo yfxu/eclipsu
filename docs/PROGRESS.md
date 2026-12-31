@@ -1,16 +1,15 @@
 # Progress and next steps
 
-For picking up the work in a new session. Last updated 2026-12-30.
+For picking up the work in a new session. Last updated 2026-12-31.
 
 Read first: [DESIGN.md](../DESIGN.md) (goals and phases), [COMPATIBILITY.md](COMPATIBILITY.md) (what is known about
 stable, and what is only assumed), [KEYBINDINGS.md](KEYBINDINGS.md) (shortcuts, and those still missing).
 
 ## State
 
-Everything below works. All 336 tests pass, clippy is clean, and the release build is current.
+Everything below works. All 346 tests pass, clippy is clean, and the release build is current.
 
-**V2 is built** in the git branch `v2`, which has been merged into `master` once. The user tries each build, and new
-requests go into `v2`.
+**V2 is built.** The user tries each build. All work goes into `master`; the branch `v2` was deleted on 2026-12-31.
 
 Windows, macOS and GitHub Actions support is written, but only partly tried: see "Before the public release".
 
@@ -40,7 +39,8 @@ All are done, but the user has not tried them yet. What was decided without aski
 
 ### Additions to stable from 2026-12-30
 
-Done, but not tried by the user yet: `Alt` on control points and slider ends, keys for the slider velocity, merging
+Done, but not tried by the user yet: `Alt` on control points and slider ends and while drawing sliders, Catmull points,
+keys for the slider velocity, merging
 sliders, tumours, drawing on the playfield, **Show current** in the timing tables, and buttons for the history, the timing
 lines and the beatmap page. All that a held key changes is one undo step. What was decided without asking is in [ASSUMPTIONS.md](ASSUMPTIONS.md#additions-to-stable-2026-12-30).
 

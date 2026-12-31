@@ -8,7 +8,7 @@ use crate::ui::file_view::is_map;
 use crate::ui::text_view::TextView;
 use osu_core::beatmap::Beatmap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabId(u64);
 
 /// What the user asked for in the tab bar or with a shortcut.
@@ -18,6 +18,8 @@ pub enum TabRequest {
     Close(TabId),
     /// Makes a preview tab permanent.
     Keep(TabId),
+    /// Moves a tab to this place in the row.
+    Move(TabId, usize),
     /// Opens a map in the editor, or with `true` as text.
     Open(PathBuf, bool),
     ShowFolder(PathBuf),
@@ -45,6 +47,9 @@ pub struct MapTab {
     pub pressed_edges: Option<(Pos2, Option<Edges>)>,
     /// An object that was pressed with `Shift`. A click selects up to it, and a drag moves it.
     pub pressed_range: Option<(Pos2, ObjectId)>,
+    /// A control point that was pressed in a selection of several objects, and its slider. A drag
+    /// selects only the slider and moves the point.
+    pub pressed_point: Option<(Vec2, ObjectId)>,
     /// Where such a range starts: the object that was last clicked.
     pub range_start: Option<ObjectId>,
     /// Whether the next placed object starts a combo.
@@ -83,6 +88,7 @@ impl Default for MapTab {
             hovered: None,
             pressed_edges: None,
             pressed_range: None,
+            pressed_point: None,
             range_start: None,
             new_combo: false,
             snaps_outside: false,
@@ -127,6 +133,7 @@ impl MapTab {
         (self.preview, self.stretched) = (None, None);
         self.pressed_edges = None;
         self.pressed_range = None;
+        self.pressed_point = None;
     }
 }
 
@@ -168,6 +175,8 @@ pub struct Tabs {
     /// Index of the tab that is shown. Meaningless without tabs.
     active: usize,
     last_id: u64,
+    /// The tab that is dragged, and how far from its left side it was grabbed.
+    dragged: Option<(TabId, f32)>,
 }
 
 impl Tabs {
@@ -227,6 +236,15 @@ impl Tabs {
     #[cfg(test)]
     pub fn unread(&self) -> usize {
         self.list.iter().filter(|t| matches!(t.content, Content::Unread(_))).count()
+    }
+
+    /// Moves a tab to another place. The same one stays active.
+    fn move_to(&mut self, id: TabId, to: usize) {
+        let Some(from) = self.index(id) else { return };
+        let active = self.active().map(|t| t.id);
+        let tab = self.list.remove(from);
+        self.list.insert(to.min(self.list.len()), tab);
+        self.active = active.and_then(|id| self.index(id)).unwrap_or(self.active);
     }
 
     fn new_id(&mut self) -> TabId {
@@ -735,6 +753,10 @@ impl App {
                     self.save_session();
                 }
             }
+            TabRequest::Move(id, to) => {
+                self.tabs.move_to(id, to);
+                self.save_session();
+            }
         }
         ctx.request_repaint();
     }
@@ -833,13 +855,54 @@ impl App {
             if wheel != 0.0 && ui.ui_contains_pointer() {
                 ui.scroll_with_delta(egui::vec2(wheel, 0.0));
             }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                for (i, tab) in self.tabs.list.iter().enumerate() {
-                    let width = (natural[i] * shrink).max(MIN_TAB_WIDTH.min(natural[i]));
-                    let shown = show_tab(ui, tab, i == active, dirty[i], egui::vec2(width, height));
-                    request = shown.or(request.take());
-                }
+            let widths: Vec<f32> = natural.iter().map(|&w| (w * shrink).max(MIN_TAB_WIDTH.min(w))).collect();
+            let size = egui::vec2(widths.iter().sum(), height);
+            let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+            let pointer = ui.input(|i| i.pointer.latest_pos()).map(|p| p.x);
+            let dragged = self.tabs.dragged.and_then(|(id, grabbed)| {
+                let (i, x) = (self.tabs.index(id)?, pointer?);
+                Some((i, (x - grabbed).min(row.right() - widths[i]).max(row.left())))
             });
+            let (lefts, place) = place_tabs(&widths, row.left(), dragged);
+            // The dragged one is drawn over the others.
+            let mut order: Vec<usize> = (0..widths.len()).collect();
+            order.sort_by_key(|&i| dragged.is_some_and(|(d, _)| d == i));
+            for i in order {
+                let tab = &self.tabs.list[i];
+                let rect =
+                    Rect::from_min_size(egui::pos2(lefts[i], row.top()), egui::vec2(widths[i], height));
+                let is_dragged = dragged.is_some_and(|(d, _)| d == i);
+                let (response, shown) = show_tab(ui, tab, i == active, dirty[i], is_dragged, rect);
+                request = shown.or(request.take());
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    let from = ui.input(|i| i.pointer.press_origin()).map_or(rect.left(), |p| p.x);
+                    self.tabs.dragged = Some((tab.id, from - rect.left()));
+                    ui.ctx().request_repaint();
+                } else if is_dragged && !response.dragged() {
+                    self.tabs.dragged = None;
+                    // `Esc` ends it too, but without a release.
+                    if place != i && response.drag_stopped_by(egui::PointerButton::Primary) {
+                        request = Some(TabRequest::Move(tab.id, place));
+                    }
+                    ui.ctx().request_repaint();
+                }
+            }
+            // Beside the ends of the row, the rest of it comes into view.
+            if let (Some(_), Some(x)) = (dragged, pointer) {
+                let (clip, step) = (ui.clip_rect(), ui.input(|i| i.stable_dt.min(0.1)) * SCROLL_SPEED);
+                let by = if x < clip.left() + SCROLL_EDGE && row.left() < clip.left() {
+                    step
+                } else if x > clip.right() - SCROLL_EDGE && row.right() > clip.right() {
+                    -step
+                } else {
+                    0.0
+                };
+                if by != 0.0 {
+                    let animation = egui::style::ScrollAnimation::none();
+                    ui.scroll_with_delta_animation(egui::vec2(by, 0.0), animation);
+                    ui.ctx().request_repaint();
+                }
+            }
         });
         if request.is_some() {
             self.tab_request = request;
@@ -847,6 +910,33 @@ impl App {
     }
 }
 
+/// The left side of each tab in a row that starts at `left`, and the place in the row that the
+/// dragged one would get. That one has its left side at the given position, and the others make room.
+fn place_tabs(widths: &[f32], left: f32, dragged: Option<(usize, f32)>) -> (Vec<f32>, usize) {
+    let mut lefts = vec![0.0; widths.len()];
+    let (mut x, mut place) = (left, 0);
+    for (i, &width) in widths.iter().enumerate() {
+        match dragged {
+            Some((d, at)) if d == i => lefts[i] = at,
+            // Another tab gives way when half of it is covered.
+            Some((d, at)) => {
+                let is_before = x + width / 2.0 <= at;
+                place += usize::from(is_before);
+                lefts[i] = if is_before { x } else { x + widths[d] };
+                x += width;
+            }
+            None => {
+                lefts[i] = x;
+                x += width;
+            }
+        }
+    }
+    (lefts, place)
+}
+
+/// How close to the ends of the row a dragged tab scrolls it, and by how much in a second.
+const SCROLL_EDGE: f32 = 24.0;
+const SCROLL_SPEED: f32 = 600.0;
 const MIN_TAB_WIDTH: f32 = 84.0;
 const TAB_PADDING: f32 = 12.0;
 const TAB_GAP: f32 = 8.0;
@@ -869,8 +959,16 @@ fn tab_width(ui: &egui::Ui, tab: &Tab) -> f32 {
     (2.0 * TAB_PADDING + width(false) + song + CLOSE_WIDTH).ceil()
 }
 
-fn show_tab(ui: &mut egui::Ui, tab: &Tab, active: bool, dirty: bool, size: egui::Vec2) -> Option<TabRequest> {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+fn show_tab(
+    ui: &mut egui::Ui,
+    tab: &Tab,
+    active: bool,
+    dirty: bool,
+    dragged: bool,
+    rect: Rect,
+) -> (egui::Response, Option<TabRequest>) {
+    // Named after the tab and not its place, which changes while it is dragged.
+    let response = ui.interact(rect, ui.scope_id().with(tab.id), Sense::click_and_drag());
     let response = response.on_hover_text(tab.path.to_string_lossy());
     let close_area = Rect::from_center_size(
         egui::pos2(rect.right() - TAB_PADDING + 2.0, rect.center().y),
@@ -880,13 +978,18 @@ fn show_tab(ui: &mut egui::Ui, tab: &Tab, active: bool, dirty: bool, size: egui:
     // No clip area of its own: each one is sent to the graphics chip separately.
     let painter = ui.painter().clone();
     let visuals = ui.visuals();
-    if active {
+    if active || dragged {
         painter.rect_filled(rect, 0.0, visuals.panel_fill);
+    }
+    if active {
         painter.rect_filled(rect.with_max_y(rect.top() + 2.0), 0.0, visuals.selection.stroke.color);
-    } else if response.hovered() || close.hovered() {
+    } else if dragged || response.hovered() || close.hovered() {
         painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
     }
     painter.vline(rect.right() - 0.5, rect.y_range(), visuals.widgets.noninteractive.bg_stroke);
+    if dragged {
+        painter.vline(rect.left() - 0.5, rect.y_range(), visuals.widgets.noninteractive.bg_stroke);
+    }
     let text = if active { visuals.strong_text_color() } else { visuals.text_color() };
     let room = close_area.left() - rect.left() - TAB_PADDING;
     let name = painter.layout_job(tab_text(tab, false, text, room));
@@ -936,7 +1039,7 @@ fn show_tab(ui: &mut egui::Ui, tab: &Tab, active: bool, dirty: bool, size: egui:
         item("Show in file manager", "", TabRequest::ShowFolder(tab.path.clone()));
         item("Close", "", TabRequest::Close(tab.id));
     });
-    if chosen.is_some() {
+    let request = if chosen.is_some() {
         chosen
     } else if close.clicked() || response.middle_clicked() {
         Some(TabRequest::Close(tab.id))
@@ -944,7 +1047,8 @@ fn show_tab(ui: &mut egui::Ui, tab: &Tab, active: bool, dirty: bool, size: egui:
         Some(TabRequest::Keep(tab.id))
     } else {
         response.clicked().then_some(TabRequest::Activate(tab.id))
-    }
+    };
+    (response, request)
 }
 
 fn shown_id() -> egui::Id {

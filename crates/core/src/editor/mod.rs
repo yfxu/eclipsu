@@ -86,6 +86,8 @@ pub struct Editor {
     selection: BTreeSet<ObjectId>,
     /// The slider edges picked last. Only valid while their slider is selected alone.
     edges: Option<(ObjectId, Edges)>,
+    /// The slider that was made a Catmull curve last, and where its red points were.
+    catmull_reds: Option<(ObjectId, Vec<Point>)>,
     /// For objects that are placed next.
     next_hitsound: Hitsound,
     /// The colour of the next new combo, as a place in `combo_colours`, if one was chosen.
@@ -147,6 +149,7 @@ impl Editor {
             history: History::default(),
             selection: BTreeSet::new(),
             edges: None,
+            catmull_reds: None,
             next_hitsound: Hitsound::default(),
             next_colour: None,
             derived: vec![],
@@ -312,20 +315,31 @@ impl Editor {
         Some(fade_in.min(fade_out).clamp(0.0, 1.0) as f32)
     }
 
-    /// The topmost visible object at a playfield position.
+    /// The visible object at a playfield position: a selected one if possible, or else the topmost.
     pub fn pick(&self, at: Vec2) -> Option<ObjectId> {
         let radius = self.shown.radius();
-        // Earlier objects are drawn on top, so the first match is the topmost.
-        self.objects()
-            .filter(|(o, d)| self.opacity(o, d).is_some())
-            .find(|(o, d)| {
-                let p = at - d.shown_offset;
-                match &d.path {
+        let hits = self.objects().filter(|(o, d)| {
+            let p = at - d.shown_offset;
+            self.opacity(o, d).is_some()
+                && match &d.path {
                     Some(path) => path.distance_to(p) <= radius,
                     None => p.distance(Vec2::from(o.pos)) <= radius,
                 }
-            })
-            .map(|(o, _)| o.id)
+        });
+        // Earlier objects are drawn on top, so the first match is the topmost.
+        self.selected_or_first(hits.map(|(o, _)| o.id))
+    }
+
+    /// Of objects in one place, a selected one if there is any, and otherwise the first.
+    pub fn selected_or_first(&self, ids: impl Iterator<Item = ObjectId>) -> Option<ObjectId> {
+        let mut first = None;
+        for id in ids {
+            if self.selection.contains(&id) {
+                return Some(id);
+            }
+            first = first.or(Some(id));
+        }
+        first
     }
 
     // --- Selection ---
@@ -432,24 +446,31 @@ impl Editor {
     }
 
     pub fn delete_selection(&mut self) {
+        self.delete_all(&self.selection.clone(), true);
+    }
+
+    fn delete_all(&mut self, ids: &BTreeSet<ObjectId>, selected: bool) {
         let removed: Vec<_> = self
             .map
             .objects
             .iter()
             .enumerate()
-            .filter(|(_, o)| self.selection.contains(&o.id))
+            .filter(|(_, o)| ids.contains(&o.id))
             .map(|(i, o)| (i, o.clone()))
             .collect();
         if !removed.is_empty() {
-            self.commit(Edit { removed, ..Edit::default() }, vec![]);
+            let deselected = if selected { removed.iter().map(|(_, o)| o.id).collect() } else { vec![] };
+            self.commit(Edit { removed, deselected, ..Edit::default() }, vec![]);
         }
     }
 
+    /// Deletes an object, and the whole selection if it is a part of it.
     pub fn delete(&mut self, id: ObjectId) {
-        let keep = std::mem::replace(&mut self.selection, BTreeSet::from([id]));
-        self.delete_selection();
-        self.selection = keep;
-        self.selection.remove(&id);
+        if self.selection.contains(&id) {
+            self.delete_selection();
+        } else {
+            self.delete_all(&BTreeSet::from([id]), false);
+        }
     }
 
     /// Adds new objects and selects nothing, as stable does after placement.
@@ -620,6 +641,11 @@ impl Editor {
 
     pub fn undo(&mut self) -> bool {
         let Some(edits) = self.history.undo(&mut self.map) else { return false };
+        let back: BTreeSet<ObjectId> = edits.iter().flat_map(|e| e.deselected.iter().copied()).collect();
+        if !back.is_empty() {
+            self.selection = back;
+            self.edges = None;
+        }
         self.after_change(&edits);
         true
     }

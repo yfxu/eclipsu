@@ -1,6 +1,6 @@
 //! Undo history. Each step stores only what it touched.
 
-use crate::beatmap::{Beatmap, HitObject, Section, TimingPoint};
+use crate::beatmap::{Beatmap, HitObject, ObjectId, Section, TimingPoint};
 use std::collections::VecDeque;
 
 const LIMIT: usize = 1000;
@@ -14,6 +14,8 @@ pub struct Edit {
     pub inserted: Vec<(usize, HitObject)>,
     pub timing: Option<TimingEdit>,
     pub settings: Vec<SectionEdit>,
+    /// Objects that were deleted while they were selected. Undo selects them again.
+    pub deselected: Vec<ObjectId>,
 }
 
 /// A change to a section with settings, before and after. `None` where the section does not

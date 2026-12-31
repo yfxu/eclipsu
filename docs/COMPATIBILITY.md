@@ -69,6 +69,7 @@ linear, Bezier and perfect curves, so it comes from the maps rather than from th
   other tools are lost at that point, but not when the slider is only moved.
 - Adding or removing a control point picks the curve type again. Catmull and multi-point linear sliders
   keep theirs.
+- Not from stable: a control point has Catmull as a third state. Files store the curve type per slider, not per point.
 - Repeats added to a slider with edge hitsounds use the slider's own hitsound and sample sets.
 - A spinner counts as number 1 in a copied timestamp.
 - Within a map, pasted objects keep their distances in whole milliseconds and sliders keep their length, so they can be

@@ -65,6 +65,7 @@ size = 32
 items = ["show explorer button, if hidden", "tabs"]
 tab = ["difficulty or file name", "song title, dimmed", "close button, or dot if unsaved"]
 preview_tab = "italic name; double click makes it permanent"
+drag = "moves a tab in the row"
 
 # The regions below belong to the active tab. This is for .osu files; images, audio and text
 # replace all of them with one view.
@@ -91,7 +92,7 @@ aimod = ["filter by kind", "messages: severity, timestamp link, text", "count of
 id = "seek"
 dock = "bottom"
 size = 34
-items = ["time, a click copies it", "play", "seek bar"]
+items = ["time in a thin grey border, a click copies it", "play", "seek bar"]
 right = ["mods to show the map with: EZ, HR, HD", "speed, as a handle on a line", "speed in percent, a click types", "Volume"]
 
 [[region]]
@@ -113,6 +114,7 @@ colours = "the combo colours as outlined dots under New combo, two in a row, wit
 [[region]]
 id = "playfield"
 dock = "fill"
+nodes = "white, red where segments join, green on Catmull sliders"
 items = ["background", "grid", "objects", "banner across the middle for a moment after saving"]
 
 # Kept from V1: Esc does one thing at a time, in the order of docs/KEYBINDINGS.md.

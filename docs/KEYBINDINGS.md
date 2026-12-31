@@ -21,7 +21,7 @@ On macOS, Cmd does what Ctrl does here.
 | `Ctrl+Shift+E` | Show or hide the explorer |
 | `Ctrl+Shift+A` | Show or hide AiMod |
 | `Ctrl+Shift+H` | Show or hide the version history |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo. What a held key changes until it is released is one step |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo. Undoing a deletion selects again what was selected. What a held key changes until it is released is one step |
 | `Ctrl+A` / `Delete` | Select all / delete |
 | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / copy / paste at the current time |
 | `Ctrl+D` | Clone the selection one measure and one tick after it ends |
@@ -60,7 +60,7 @@ On macOS, Cmd does what Ctrl does here.
 | `Shift+1`–`9` | Beat snap divisor |
 | Wheel, with `Shift` | Seek one tick, four ticks. Further backward while the song plays, twice as far unless the settings say otherwise |
 | `Ctrl+wheel` / `Alt+wheel` on the timeline | Beat snap divisor / timeline zoom. Up shows a shorter time, with more room between objects |
-| Right click | Delete (select tool), toggle new combo (other tools), finish a slider or spinner |
+| Right click | Delete (select tool), and the whole selection if the object is a part of it. Toggle new combo (other tools), finish a slider or spinner |
 
 ### Changing the keys
 
@@ -77,6 +77,7 @@ not possible while two commands have the same key. **Reset all to default** is s
 | Click a file | Open it in the preview tab, which the next click uses again. Its name is in italics |
 | Double click a file or the preview tab | Open it in a tab of its own, or keep the tab |
 | Right click a file | Edit an `.osu` file as text, or show the file in the file manager |
+| Drag a tab | Move it to another place in the row. `Esc` cancels |
 | Wheel on the tabs | Scroll, if there are more than fit |
 | Drag the edge of the explorer or lower panel | Change its size |
 
@@ -134,7 +135,8 @@ The settings can switch this to the previous object's velocity.
 
 ### Selecting
 
-On the playfield and the timeline alike. A range can start in one and end in the other.
+On the playfield and the timeline alike. A range can start in one and end in the other. Where objects overlap, the mouse
+takes a selected one first, and otherwise the one on top.
 
 | Mouse | Action |
 | :-- | :-- |
@@ -147,18 +149,21 @@ On the playfield and the timeline alike. A range can start in one and end in the
 
 Point at a slider to see its control points, or select it to keep them. The points of a slider that is not selected can
 be dragged at once, except for the first one: dragging there moves the whole slider. In a selection of several objects,
-sliders show no points.
+the slider under the mouse shows its points too. Dragging one of them, except for the first, selects only that slider.
 
 | Mouse | Action |
 | :-- | :-- |
 | Drag a control point | Move it, also the first one. Beside the control points, the head, body and end move the whole slider |
-| `Ctrl` + click the body | Add a control point, which can be dragged right away |
-| Double click or `Ctrl` + click a control point | Switch it between white and red |
+| `Ctrl` + click the body, or a place without an object | Add a control point there to the only selected slider. It can be dragged right away |
+| Double click or `Ctrl` + click a control point | Switch it from white to red (a corner), to green (Catmull), and back to white. Green changes the whole slider, see below. The first and last ones stay as they are |
 | Right click a control point | Remove it, or turn a red one white. On the first one it deletes the slider |
 | Drag the end on the timeline, where the cursor changes | Add or remove repeats, or change a spinner's end |
 | `Shift` + drag the end on the timeline | Change the length in beat snap ticks (not in stable) |
-| `Alt` + drag a control point | The slider ends at its last control point, and not on a beat snap tick (not in stable) |
+| `Alt` while drawing or finishing a slider, or + drag a control point | The slider ends at its last control point, and not on a beat snap tick (not in stable) |
 | `Alt` + drag the end on the timeline | Change the duration and keep the shape, by changing the slider velocity. With `Shift` too, the end leaves the beat snap ticks (not in stable) |
+
+A `.osu` file has one curve type per slider, so one green control point makes the whole slider a Catmull curve. The
+red points it had come back when a click ends that, unless they were moved meanwhile.
 
 ### Slider velocity
 

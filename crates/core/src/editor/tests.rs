@@ -75,7 +75,7 @@ fn long_edit_sequences_stay_consistent() {
                 match random(4) {
                     0 => drop(e.add_anchor(to, true)),
                     1 => drop(e.remove_anchor(1)),
-                    2 => drop(e.toggle_red_anchor(1)),
+                    2 => drop(e.cycle_anchor(1)),
                     _ => drop(
                         e.move_anchor(1, Point::new(to.x as i32, to.y as i32), false).map(|p| e.apply(p)),
                     ),
@@ -262,21 +262,65 @@ fn anchors_change_the_curve_type() {
     let mut e = slider_editor("L|200:0");
     assert_eq!(e.add_anchor(Vec2::new(100.0, 3.0), false), Some(1));
     assert_eq!(shape(&e), "P|100:3|200:0 200");
-    assert!(e.toggle_red_anchor(1));
+    assert!(e.cycle_anchor(1));
     assert_eq!(shape(&e), "B|100:3|100:3|200:0 200");
     // Both halves of a red point move together.
     drag_anchor(&mut e, 2, 100, 100);
     assert_eq!(shape(&e), "B|100:100|100:100|200:0 275");
-    assert!(e.toggle_red_anchor(1));
+    assert!(e.cycle_anchor(1));
+    assert!(shape(&e).starts_with("C|100:100|200:0 "), "{}", shape(&e));
+    assert!(e.cycle_anchor(1));
     assert_eq!(shape(&e).split('|').next(), Some("P"));
-    assert!(e.toggle_red_anchor(1));
+    assert!(e.cycle_anchor(1));
     assert!(e.remove_anchor(2));
     assert_eq!(shape(&e).split('|').next(), Some("P"), "removing a red point turns it white first");
     assert!(e.remove_anchor(1));
     assert_eq!(shape(&e), "L|200:0 200");
     assert!(!e.remove_anchor(1), "a slider keeps at least two points");
-    assert!(!e.toggle_red_anchor(1), "the end cannot be red");
-    assert!(!e.toggle_red_anchor(0) && !e.remove_anchor(0), "nor the head");
+    assert!(!e.cycle_anchor(1), "the end cannot be red");
+    assert!(!e.cycle_anchor(0) && !e.remove_anchor(0), "nor the head");
+}
+
+#[test]
+fn anchors_added_beside_a_corner_go_into_the_nearer_side() {
+    let mut e = slider_editor("B|200:0|200:200");
+    assert_eq!(e.add_anchor(Vec2::new(260.0, -10.0), false), Some(2));
+    e.undo();
+    assert_eq!(e.add_anchor(Vec2::new(210.0, -60.0), false), Some(1));
+    // A red point stays one.
+    let mut e = slider_editor("B|200:0|200:0|200:200");
+    assert_eq!(e.add_anchor(Vec2::new(260.0, -10.0), false), Some(3));
+    e.undo();
+    assert_eq!(e.add_anchor(Vec2::new(210.0, -60.0), false), Some(1));
+}
+
+#[test]
+fn the_other_red_points_come_back_after_a_catmull_curve() {
+    let red = "B|50:50|50:50|100:0|100:0|150:50|150:50|200:0";
+    let mut e = slider_editor(red);
+    assert!(e.cycle_anchor(3));
+    assert!(shape(&e).starts_with("C|50:50|100:0|150:50|200:0 "), "{}", shape(&e));
+    // One that was moved meanwhile stays white.
+    drag_anchor(&mut e, 3, 150, 60);
+    assert!(e.cycle_anchor(2));
+    assert!(shape(&e).starts_with("B|50:50|50:50|100:0|150:60|200:0 "), "{}", shape(&e));
+    assert!(e.undo() && e.undo() && e.undo());
+    assert!(shape(&e).starts_with(red), "each click is one undo step");
+}
+
+#[test]
+fn a_free_slider_ends_at_its_last_point() {
+    let mut e = slider_editor("L|100:0");
+    let (head, points) = (Point::new(0, 0), [Point::new(113, 0)]);
+    let length = |e: &Editor, free| e.draft_slider(head, &points, 3000, free).map(|s| s.length);
+    assert_eq!((length(&e, false), length(&e, true)), (Some(100.0), Some(113.0)));
+    assert!(e.draft_end(head, &points, 3000, true) > e.draft_end(head, &points, 3000, false));
+    // Shorter than a tick is fine too, but not without any length.
+    assert!(e.draft_slider(head, &[Point::new(5, 0)], 3000, true).is_some());
+    assert!(e.draft_slider(head, &[head], 3000, true).is_none());
+    let slider = e.draft_slider(head, &points, 3000, true).unwrap();
+    assert!(e.place_drawn(head, slider, 3000, false));
+    assert!(text(&e).contains("0,0,3000,2,0,L|113:0,1,113"));
 }
 
 #[test]

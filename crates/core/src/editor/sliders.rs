@@ -86,7 +86,7 @@ impl Editor {
         point_at(o, d, at, reach)
     }
 
-    /// The slider under the mouse, which shows its control points without being selected.
+    /// The slider under the mouse, which shows its control points even if it is not the only selected object.
     /// `last` was the one before. It stays until the mouse leaves the area with its points,
     /// because they can be outside of the slider.
     pub fn hovered_slider(&self, at: Vec2, last: Option<ObjectId>) -> Option<ObjectId> {
@@ -94,9 +94,7 @@ impl Editor {
         let id = picked.or(last)?;
         let i = self.map.index_of(id)?;
         let (o, d) = (&self.map.objects[i], &self.derived[i]);
-        // Several selected objects are moved together, not changed.
-        let is_one_of_many = self.selection.len() > 1 && self.selection.contains(&id);
-        if !o.is_slider() || is_one_of_many || self.opacity(o, d).is_none() {
+        if !o.is_slider() || self.opacity(o, d).is_none() {
             return None;
         }
         let near = |points: &[Point]| {
@@ -137,22 +135,46 @@ impl Editor {
         })
     }
 
-    /// Switches a control point between white and red. The ends of a slider have no
-    /// segment to split, so they cannot be red.
-    pub fn toggle_red_anchor(&mut self, index: usize) -> bool {
-        let preview = self.change_points(false, |points| {
-            let group = group(points, index);
-            if group.start == 0 || group.end == points.len() {
-                return false;
+    /// Turns a white control point red, a red one into a Catmull point, and that one white
+    /// again. The ends of a slider join no segments, so they do not change.
+    ///
+    /// Files have one curve type per slider, so a Catmull point makes the whole slider a
+    /// Catmull curve. Its other red points come back when it stops being one.
+    pub fn cycle_anchor(&mut self, index: usize) -> bool {
+        let Some((o, _)) = self.active_slider() else { return false };
+        let (id, was_catmull) = (o.id, o.slider().is_some_and(|s| s.curve == CurveType::Catmull));
+        let mut points = all_points(o);
+        let Some(&at) = points.get(index) else { return false };
+        let group = group(&points, index);
+        if group.start == 0 || group.end == points.len() {
+            return false;
+        }
+        let mut reds = None;
+        let mut curve = None;
+        if was_catmull {
+            points.drain(group.start + 1..group.end);
+            let known = self.catmull_reds.as_ref().filter(|(of, _)| *of == id);
+            for i in (1..points.len() - 1).rev() {
+                let is_single = points[i] != points[i - 1] && points[i] != points[i + 1];
+                if is_single && points[i] != at && known.is_some_and(|(_, reds)| reds.contains(&points[i])) {
+                    points.insert(i, points[i]);
+                }
             }
-            if group.len() > 1 {
-                points.drain(group.start + 1..group.end);
-            } else {
-                points.insert(index, points[index]);
-            }
-            true
-        });
-        preview.is_some_and(|p| self.apply(p))
+            curve = Some(curve_for(points[0], &points[1..]));
+        } else if group.len() > 1 {
+            let doubled = points.windows(2).filter(|w| w[0] == w[1] && w[0] != at).map(|w| w[0]);
+            reds = Some((id, doubled.collect()));
+            // Catmull curves make a small loop at repeated points.
+            points.dedup();
+            curve = Some(CurveType::Catmull);
+        } else {
+            points.insert(index, at);
+        }
+        let changed = self.with_points(points, curve, false).is_some_and(|p| self.apply(p));
+        if changed && reds.is_some() {
+            self.catmull_reds = reds;
+        }
+        changed
     }
 
     /// Removes a white control point, or turns a red one white. Returns false if the
@@ -175,15 +197,23 @@ impl Editor {
         preview.is_some_and(|p| self.apply(p))
     }
 
-    /// Adds a control point between the two whose connecting line is closest.
-    /// Returns its index.
+    /// Adds a control point between the two whose connecting line is closest. Beside a corner
+    /// two lines are equally close, and the one that gets less longer is used. Returns its index.
     pub fn add_anchor(&mut self, at: Vec2, to_grid: bool) -> Option<usize> {
         let (o, d) = self.active_slider()?;
         let at = at - d.shown_offset;
         let points = all_points(o);
-        let distance = |w: &[Point]| segment_distance(at, w[0].into(), w[1].into()).0;
-        let (before, _) =
-            points.windows(2).map(distance).enumerate().min_by(|(_, a), (_, b)| a.total_cmp(b))?;
+        let distance = |w: &[Point]| {
+            let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+            // Rounded, so that equal distances compare as equal.
+            let distance = (segment_distance(at, a, b).0 * 16.0).round();
+            // The two halves of a red point have to stay together.
+            (w[0] == w[1], distance, at.distance(a) + at.distance(b) - a.distance(b))
+        };
+        let order = |a: &(bool, f32, f32), b: &(bool, f32, f32)| {
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))
+        };
+        let (before, _) = points.windows(2).map(distance).enumerate().min_by(|(_, a), (_, b)| order(a, b))?;
         // On top of a neighbour it would make a red point instead of a new one.
         let free = |p: &Point| ![points[before], points[before + 1]].contains(p);
         let new = [to_grid, false].map(|grid| self.snap_anchor(at, grid)).into_iter().find(free)?;
@@ -204,18 +234,20 @@ impl Editor {
     /// Edits the active slider's points, then picks its curve type and length again
     /// as if it had just been drawn. With `free`, the length is that of the whole curve.
     fn change_points(&self, free: bool, change: impl FnOnce(&mut Vec<Point>) -> bool) -> Option<Preview> {
-        let (o, _) = self.active_slider()?;
-        let mut points = all_points(o);
-        if !change(&mut points) {
-            return None;
-        }
-        let mut object = o.clone();
+        let mut points = all_points(self.active_slider()?.0);
+        if change(&mut points) { self.with_points(points, None, free) } else { None }
+    }
+
+    /// The active slider with these points and this curve type, or the one that suits them.
+    fn with_points(&self, mut points: Vec<Point>, curve: Option<CurveType>, free: bool) -> Option<Preview> {
+        let mut object = self.active_slider()?.0.clone();
         let head = points[0];
         object.pos = head;
         let Kind::Slider(s) = &mut object.kind else { return None };
         let old = s.points.len();
         s.points = points.split_off(1);
         s.curve = match s.curve {
+            _ if curve.is_some() => curve?,
             // Old types that new sliders never get. Changing them would change the shape.
             CurveType::Catmull => CurveType::Catmull,
             CurveType::Linear if old > 1 => CurveType::Linear,
@@ -224,10 +256,9 @@ impl Editor {
             _ => curve_for(head, &s.points),
         };
         let natural = SliderPath::unfitted(head, s.curve, &s.points, self.map.version).natural_length;
-        let whole = Some(natural).filter(|n| free && *n >= 1.0);
-        s.length = whole
-            .or_else(|| self.snapped_length(natural, o.time))
-            .or_else(|| self.length_of_ticks(1, o.time))
+        s.length = self
+            .drawn_length(natural, object.time, free)
+            .or_else(|| self.length_of_ticks(1, object.time))
             .unwrap_or(s.length);
         self.preview(object)
     }

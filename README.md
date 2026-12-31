@@ -62,6 +62,7 @@ Version 2 works more like an IDE:
 - The difficulties of the open mapset are listed below the explorer. `Ctrl+O`, then up and down, switches between them.
 - Timing lines can be changed in the lower panel without opening the timing window.
 - The slider velocity changes with `Ctrl+=` and `Ctrl+-`, or by dragging the end of a slider with `Alt`. Other sliders keep theirs.
+- Control points can be made Catmull, and `Alt` lets a slider end off the beat.
 - Sliders can be **merged**, and get **tumours** with a preview on the playfield.
 - A button opens the page of the open difficulty on the osu! website.
 - **Pens** draw over the playfield, for guides that are not part of the map.

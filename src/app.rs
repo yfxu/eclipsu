@@ -42,7 +42,7 @@ use crate::ui::{
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind};
 use osu_audio::Player;
 use osu_core::beatmap::path::{SliderPath, Vec2};
-use osu_core::beatmap::{HitObject, ObjectId, Point, timing};
+use osu_core::beatmap::{CurveType, HitObject, ObjectId, Point, timing};
 use osu_core::editor::{
     Addition, Break, Copied, DIVISORS, Edges, Editor, GRID_SIZES, Generate, Mod, Mods, NewMap, Part,
     Previews, SPACING_RANGE, SampleSet, SaveError, Saved, Stretched, Timestamp, Transform, curve_for,
@@ -1409,17 +1409,24 @@ impl App {
             // Points of a slider that is not selected can be dragged at once. Its head cannot,
             // because that is where whole sliders are usually grabbed.
             let mut is_new = false;
+            if pressed.is_some() {
+                self.tab.pressed_point = None;
+            }
             if let (Some(at), Some(id), None) = (pressed, self.tab.hovered, pressed_anchor)
                 && !modifiers.ctrl
                 && !modifiers.shift
                 && !self.locked
-                && !editor.selection().contains(&id)
                 && editor.has_point_at(id, at, reach / view.scale)
             {
-                editor.select_only(id);
                 self.tab.range_start = Some(id);
-                is_new = true;
-                pressed_anchor = anchor_at(editor, at);
+                if editor.selection().contains(&id) {
+                    // A click keeps the other objects selected.
+                    self.tab.pressed_point = Some((at, id));
+                } else {
+                    editor.select_only(id);
+                    is_new = true;
+                    pressed_anchor = anchor_at(editor, at);
+                }
             }
             if pressed.is_some() {
                 self.tab.anchor_presses =
@@ -1446,14 +1453,15 @@ impl App {
                 self.tab.drag = Drag::None;
                 if self.locked {
                 } else if modifiers.ctrl {
-                    editor.toggle_red_anchor(index);
+                    cycle_anchor(editor, index, &mut self.message);
                 } else if let Some(anchor) = editor.anchor(index) {
                     self.tab.drag = Drag::Anchor { index, grabbed: at, anchor, to: anchor, free: false };
                 }
             } else if let Some(at) = pressed
                 && modifiers.ctrl
                 && !self.locked
-                && editor.active_slider().is_some_and(|(o, _)| editor.pick(at) == Some(o.id))
+                // Anywhere but on another object, which is added to the selection instead.
+                && editor.active_slider().is_some_and(|(o, _)| editor.pick(at).is_none_or(|id| id == o.id))
             {
                 // The new point can be dragged right away.
                 self.tab.drag =
@@ -1463,6 +1471,8 @@ impl App {
                         }
                         None => Drag::None,
                     };
+            } else if pressed.is_some() && self.tab.pressed_point.is_some() {
+                self.tab.drag = Drag::None;
             } else if let Some(at) = pressed {
                 let hit = editor.pick(at);
                 if let Some(id) = hit.filter(|_| modifiers.shift) {
@@ -1487,6 +1497,23 @@ impl App {
                     None if hit.is_some() => Drag::None,
                     None => Drag::Box { from: at },
                 };
+            }
+            if let (Some((from, id)), Some(at)) = (self.tab.pressed_point, cursor)
+                && (at - from).length() * view.scale > CLICK_DISTANCE
+            {
+                self.tab.pressed_point = None;
+                if editor.has_point_at(id, from, reach / view.scale) {
+                    editor.select_only(id);
+                    if let Some(index) = anchor_at(editor, from)
+                        && let Some(anchor) = editor.anchor(index)
+                    {
+                        self.tab.drag =
+                            Drag::Anchor { index, grabbed: from, anchor, to: anchor, free: false };
+                    }
+                }
+            }
+            if pointer.primary_released() {
+                self.tab.pressed_point = None;
             }
             if let (Drag::Move { grabbed, .. }, Some(at)) = (self.tab.drag, cursor)
                 && (at - grabbed).length() * view.scale > CLICK_DISTANCE
@@ -1553,7 +1580,7 @@ impl App {
                 && !modifiers.ctrl
                 && !self.locked
             {
-                editor.toggle_red_anchor(index);
+                cycle_anchor(editor, index, &mut self.message);
             }
             if let Some(at) = right_pressed {
                 self.tab.drag = Drag::None;
@@ -1575,8 +1602,8 @@ impl App {
                 self.tab.tool,
                 &mut self.tab.draft,
                 &mut self.tab.new_combo,
-                left,
-                right,
+                (left, right),
+                modifiers.alt,
                 &mut self.message,
             );
         }
@@ -1586,12 +1613,12 @@ impl App {
             .map(|p| placed_at(editor, self.tab.tool, &self.tab.draft, view.to_osu(p), to_grid, by_distance))
             .and_then(|(at, outside)| {
                 snaps_outside = outside;
-                ghost(editor, self.tab.tool, &self.tab.draft, at)
+                ghost(editor, self.tab.tool, &self.tab.draft, at, modifiers.alt)
             });
         let draft_times = if let Draft::Slider { head, points, time } = &self.tab.draft {
             // Outside of the playfield, only the points that are already there count.
             let points = ghost.as_ref().map_or(points, |g| &g.points);
-            Some((f64::from(*time), editor.draft_end(*head, points, *time)))
+            Some((f64::from(*time), editor.draft_end(*head, points, *time, modifiers.alt)))
         } else {
             None
         };
@@ -2469,15 +2496,32 @@ fn toggle_next_combo(new_combo: &mut bool, editor: &mut Editor) {
     editor.next_colour = None;
 }
 
+/// Changes the kind of a control point, and says so if that changes the whole slider.
+fn cycle_anchor(editor: &mut Editor, index: usize, message: &mut String) {
+    let is_catmull = |editor: &Editor| {
+        let slider = editor.active_slider().and_then(|(o, _)| o.slider());
+        slider.is_some_and(|s| s.curve == CurveType::Catmull)
+    };
+    let before = is_catmull(editor);
+    if editor.cycle_anchor(index) && before != is_catmull(editor) {
+        *message = if before {
+            "The slider is no longer a Catmull curve.".into()
+        } else {
+            "The whole slider is a Catmull curve now.".into()
+        };
+    }
+}
+
 /// Handles clicks of a placement tool. As in stable, the right button toggles new
-/// combo, or finishes the slider or spinner being placed.
+/// combo, or finishes the slider or spinner being placed. With `free`, a slider ends at its
+/// last control point.
 fn place(
     editor: &mut Editor,
     tool: Tool,
     draft: &mut Draft,
     new_combo: &mut bool,
-    left: Option<Point>,
-    right: Option<Point>,
+    (left, right): (Option<Point>, Option<Point>),
+    free: bool,
     message: &mut String,
 ) {
     match (tool, &mut *draft, left, right) {
@@ -2497,9 +2541,12 @@ fn place(
             if points.last() != Some(&at) {
                 points.push(at);
             }
-            if editor.place_slider(*head, points, *time, *new_combo) {
+            let slider = editor.draft_slider(*head, points, *time, free);
+            if slider.is_some_and(|slider| editor.place_drawn(*head, slider, *time, *new_combo)) {
                 *new_combo = false;
                 message.clear();
+            } else if free {
+                *message = "The slider had no length.".into();
             } else {
                 *message = "The slider was shorter than one beat snap tick.".into();
             }
@@ -2526,7 +2573,7 @@ fn place(
 }
 
 /// Preview of what a click at `at` would place.
-fn ghost(editor: &Editor, tool: Tool, draft: &Draft, at: Point) -> Option<Ghost> {
+fn ghost(editor: &Editor, tool: Tool, draft: &Draft, at: Point, free: bool) -> Option<Ghost> {
     match draft {
         Draft::Slider { head, points, time } => {
             let mut points = points.clone();
@@ -2534,7 +2581,7 @@ fn ghost(editor: &Editor, tool: Tool, draft: &Draft, at: Point) -> Option<Ghost>
                 points.push(at);
             }
             let version = editor.map().version;
-            let path = match editor.draft_slider(*head, &points, *time) {
+            let path = match editor.draft_slider(*head, &points, *time, free) {
                 Some(slider) => SliderPath::new(*head, &slider, version),
                 None => SliderPath::unfitted(*head, curve_for(*head, &points), &points, version),
             };

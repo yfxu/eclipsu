@@ -53,13 +53,12 @@ impl Timeline<'_> {
 
     pub fn pick(&self, at: egui::Pos2) -> Option<ObjectId> {
         let r = self.radius();
-        self.visible()
-            .find(|(o, d)| {
-                let (start, end) = self.times(o, d);
-                let nearest = at.x.clamp(self.x(start), self.x(end).max(self.x(start)));
-                at.distance(pos2(nearest, self.centre())) <= r
-            })
-            .map(|(o, _)| o.id)
+        let hits = self.visible().filter(|(o, d)| {
+            let (start, end) = self.times(o, d);
+            let nearest = at.x.clamp(self.x(start), self.x(end).max(self.x(start)));
+            at.distance(pos2(nearest, self.centre())) <= r
+        });
+        self.editor.selected_or_first(hits.map(|(o, _)| o.id))
     }
 
     /// Whether `at` is on the end of an object that lasts, and not on its start.

@@ -43,6 +43,13 @@ impl Editor {
         if ticks >= 1.0 { self.length_of_ticks(ticks as u32, time) } else { None }
     }
 
+    /// The length of a slider with this curve. With `free` it is all of the curve, and otherwise
+    /// what fits the beat grid.
+    pub(super) fn drawn_length(&self, natural: f64, time: i32, free: bool) -> Option<f64> {
+        let whole = Some(natural).filter(|n| free && *n >= 1.0);
+        whole.or_else(|| self.snapped_length(natural, time))
+    }
+
     /// The length of a slider lasting this many beat snap ticks.
     pub(super) fn length_of_ticks(&self, ticks: u32, time: i32) -> Option<f64> {
         let sm = self.difficulty.slider_multiplier;
@@ -51,29 +58,36 @@ impl Editor {
         (length.is_finite() && length > 0.0).then_some(length)
     }
 
-    /// A slider as it would be placed now, or `None` if it is shorter than one tick.
-    pub fn draft_slider(&self, head: Point, points: &[Point], time: i32) -> Option<Slider> {
+    /// A slider as it would be placed now, or `None` if it is too short. With `free`,
+    /// it ends at its last control point and not on a beat snap tick.
+    pub fn draft_slider(&self, head: Point, points: &[Point], time: i32, free: bool) -> Option<Slider> {
         let curve = curve_for(head, points);
         let natural = SliderPath::unfitted(head, curve, points, self.map.version).natural_length;
         Some(Slider {
             curve,
             points: points.to_vec(),
             slides: 1,
-            length: self.snapped_length(natural, time)?,
+            length: self.drawn_length(natural, time, free)?,
             edge_sounds: vec![],
             edge_sets: vec![],
         })
     }
 
     /// When that slider would end. The same as its start if it is too short to be placed.
-    pub fn draft_end(&self, head: Point, points: &[Point], time: i32) -> f64 {
-        let slider = self.draft_slider(head, points, time).filter(|_| !points.is_empty());
+    pub fn draft_end(&self, head: Point, points: &[Point], time: i32, free: bool) -> f64 {
+        let slider = self.draft_slider(head, points, time, free).filter(|_| !points.is_empty());
         let duration = slider.and_then(|s| self.duration_at(&s, time));
         f64::from(time) + duration.unwrap_or(0.0).floor()
     }
 
+    /// Adds a slider that ends on a beat snap tick. Returns false if it would be too short.
     pub fn place_slider(&mut self, head: Point, points: &[Point], time: i32, new_combo: bool) -> bool {
-        let Some(slider) = self.draft_slider(head, points, time) else { return false };
+        let slider = self.draft_slider(head, points, time, false);
+        slider.is_some_and(|slider| self.place_drawn(head, slider, time, new_combo))
+    }
+
+    /// Adds a slider made by [`Self::draft_slider`].
+    pub fn place_drawn(&mut self, head: Point, slider: Slider, time: i32, new_combo: bool) -> bool {
         self.place(head, time, Kind::Slider(Box::new(slider)), new_combo);
         true
     }
